@@ -285,6 +285,12 @@ Future<void> approveBuildsAndRetry(BuildContext context, PluginInstallJob job) a
     _hostChangedNotice(context, messenger, l10n.pluginsOperationHostChanged);
     return;
   }
+  // A second archive can have the same package name but a different staged file.
+  if (job.request.localArchive &&
+      (container.read(pluginInstallsProvider)[job.request.name]?.requestId != job.requestId ||
+          container.read(pluginListViewProvider).readOnly)) {
+    return;
+  }
   unawaited(runPluginInstall(context, job.request.withApprovedBuilds(builds)));
 }
 
