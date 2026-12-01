@@ -11,10 +11,12 @@ Iterable<MdNode> _inlines(String source, {bool streaming = false}) =>
 void main() {
   test('drive paths reach image and link builders with every directory intact', () {
     const source = r'![first](E:\projects\site\.tmp\a.png) [second](E:\projects\(one)\b.md)';
+    const simple = r'![old](C:\work\chart.png) [mixed](D:\中文/dir\chart.md)';
+    expect(MarkdownBody.prepareSource(simple), simple);
     for (final streaming in [false, true]) {
       final nodes = _inlines(source, streaming: streaming);
-      expect(nodes.whereType<MdImage>().single.url, 'E:/projects/site/.tmp/a.png');
-      expect(nodes.whereType<MdLink>().single.url, 'E:/projects/(one)/b.md');
+      expect(nodes.whereType<MdImage>().single.url, r'E:\projects\site\.tmp\a.png');
+      expect(nodes.whereType<MdLink>().single.url, r'E:\projects\(one)\b.md');
     }
   });
 
@@ -25,8 +27,8 @@ void main() {
 ''';
     final images = _inlines(source).whereType<MdImage>().toList();
     expect(images.map((image) => (image.url, image.title)), [
-      ('D:/中文/.cache/a b.png', 'a.b'),
-      ('E:/projects/(shots)/.local/b.png', 'note!'),
+      (r'D:\中文\.cache\a b.png', 'a.b'),
+      (r'E:\projects\(shots)\.local\b.png', 'note!'),
     ]);
   });
 
@@ -67,7 +69,11 @@ void main() {
         final prefix = raw.substring(0, end);
         expect(cache.prepare(prefix), MarkdownBody.prepareSource(prefix), reason: prefix);
       }
-      expect(cache.prepare(raw), '$literal\n\n![real](E:/work/.tmp/b.png)');
+      expect(
+        cache.prepare(raw),
+        '$literal\n\n'
+        r'![real](E:\work&#92;.tmp\b.png)',
+      );
     }
   });
 
@@ -78,7 +84,7 @@ void main() {
       final input = '```md\n$literal\n$example\n```\n\n$real';
       final blocks = Plusparse.parse(MarkdownBody.prepareSource(input)).children;
       expect(blocks.whereType<MdCodeBlock>().single.code, '$literal\n$example');
-      expect(_inlines(input).whereType<MdImage>().single.url, 'E:/project/.tmp/a.png');
+      expect(_inlines(input).whereType<MdImage>().single.url, r'E:\project\.tmp\a.png');
     }
   });
 
@@ -98,7 +104,7 @@ void main() {
 
   test('identical paths in an example and a real image retain their own source positions', () {
     const image = r'![screen](E:\work\.tmp\a.png)';
-    const prepared = '![screen](E:/work/.tmp/a.png)';
+    const prepared = r'![screen](E:\work&#92;.tmp\a.png)';
     expect(MarkdownBody.prepareSource('`$image` $image'), '`$image` $prepared');
     for (final opaque in [
       r'\['
@@ -120,6 +126,6 @@ void main() {
   test('streaming holds an unfinished image and uses its full path once closed', () {
     const unfinished = r'![shot](E:\work\.tmp\a.png';
     expect(_inlines(unfinished, streaming: true).whereType<MdImage>(), isEmpty);
-    expect(_inlines('$unfinished)', streaming: true).whereType<MdImage>().single.url, 'E:/work/.tmp/a.png');
+    expect(_inlines('$unfinished)', streaming: true).whereType<MdImage>().single.url, r'E:\work\.tmp\a.png');
   });
 }
