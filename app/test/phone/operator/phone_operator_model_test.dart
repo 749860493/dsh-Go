@@ -9,14 +9,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
 class _Client extends http.BaseClient {
-  _Client(this.response);
+  _Client(this.response, {this.sendError});
   final Future<http.StreamedResponse> response;
+  final Object? sendError;
   final sent = Completer<http.Request>();
   bool closed = false;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
     sent.complete(request as http.Request);
+    final error = sendError;
+    if (error != null) throw error;
     return response;
   }
 
@@ -72,6 +75,48 @@ http.StreamedResponse _events(List<Object> events) =>
     http.StreamedResponse(Stream.fromIterable(events.map(_event)), 200);
 
 void main() {
+  test('prelaunch is notified after send starts without waiting for response headers', () async {
+    for (final failSynchronously in [false, true]) {
+      final response = Completer<http.StreamedResponse>();
+      final client = _Client(response.future, sendError: failSynchronously ? StateError('send failed') : null);
+      final notices = <bool>[];
+      final result = streamPhoneOperatorModel(
+        model: _model(ProviderApi.openaiCompletions),
+        rules: 'rules',
+        context: 'context',
+        cancellation: PhoneOperatorCancellation(),
+        clientFactory: () => client,
+        onSend: () => notices.add(client.sent.isCompleted),
+      ).toList();
+      if (failSynchronously) {
+        await expectLater(result, throwsA(isA<PhoneOperatorModelError>()));
+        expect(notices, isEmpty);
+      } else {
+        await client.sent.future;
+        final beforeHeaders = List<bool>.of(notices);
+        final awaitingHeaders = !response.isCompleted;
+        response.complete(
+          _events([
+            {
+              'choices': [
+                {
+                  'delta': {'content': 'ok'},
+                  'finish_reason': 'stop',
+                },
+              ],
+            },
+            '[DONE]',
+          ]),
+        );
+        expect(await result, ['ok']);
+        expect(beforeHeaders, [true]);
+        expect(awaitingHeaders, isTrue);
+        expect(notices, [true]);
+      }
+      expect(client.closed, isTrue);
+    }
+  });
+
   test('text reaches the consumer before the final Messages event exists', () async {
     final chunks = StreamController<List<int>>();
     final client = _Client(Future.value(http.StreamedResponse(chunks.stream, 200)));
