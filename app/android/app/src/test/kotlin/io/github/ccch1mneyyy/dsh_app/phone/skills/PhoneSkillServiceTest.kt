@@ -3,6 +3,8 @@ package io.github.ccch1mneyyy.dsh_app.phone.skills
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlanResult
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -138,5 +140,98 @@ class PhoneSkillServiceTest {
             service.engine(mapOf("op" to "offer", "ticket" to ticket, "response" to response), s, epoch, null)
             fail("Ticket used twice")
         } catch (e: PhoneSkillProblem) { assertEquals("changed", e.code) }
+    }
+
+    private fun installScript(s: PhoneSkillStore, revision: Int = 1, target: PhoneSkillBase? = null): PhoneSkillSaved {
+        val script = PhoneSkillScript.parse(mapOf("version" to 1, "revision" to revision,
+            "parameters" to emptyList<Any>(), "apps" to listOf(mapOf("package" to traceApp)),
+            "steps" to listOf(mapOf("do" to "tap", "on" to mapOf("text" to "Read"),
+                "expect" to mapOf("app" to traceApp)))))
+        return s.accept(s.putDraft(document, PhoneSkillOrigin(key.session, owner.taskId), target,
+            script = script.toMap()).id)
+    }
+
+    private fun scriptedAction(s: PhoneSkillStore, saved: PhoneSkillSaved): PhoneSkillScriptReplay.Reply.Finished {
+        val ready = PhoneSkillScriptReplay(s).prepare(saved.document.name, emptyMap<String, String>()) as
+            PhoneSkillScriptReplay.Preparation.Ready
+        val use = runs.beginScript(owner, ready.readStamp)
+        action(traceApp)
+        runs.finishScript(use)
+        runs.finishScript(use)
+        return ready.settle(PhonePlanResult(PlanOutcome.DONE))
+    }
+
+    @Test fun anExactReadCoveredByScriptIsScoredOnceAndDoesNotCreateAnotherDraft() {
+        val s = store()
+        val saved = installScript(s)
+        follow(s, saved)
+        val epoch = start()
+        scriptedAction(s, saved)
+        val drained = finish(epoch)
+        assertEquals(saved.document, drained.followed)
+        assertEquals(saved.readFingerprint, drained.followedFingerprint)
+        assertTrue(drained.replayOnly)
+        service.engine(mapOf("op" to "finish", "draft" to true, "observationComplete" to true), s, epoch, drained)
+        assertEquals(1L, s.get(saved.document.name).status.uses)
+        assertTrue(s.list().drafts.isEmpty())
+    }
+
+    @Test fun naturalActionsOutsideTheScriptIntervalStillReceiveTheirOwnOutcome() {
+        for (before in listOf(true, false)) {
+            val s = store()
+            val existing = s.list().skills.firstOrNull()
+            val saved = existing ?: installScript(s)
+            val uses = saved.status.uses
+            follow(s, saved)
+            val epoch = start()
+            if (before) action(traceApp)
+            scriptedAction(s, saved)
+            if (!before) action(traceApp)
+            val drained = finish(epoch)
+            assertFalse(drained.replayOnly)
+            assertEquals(saved.readFingerprint, drained.followedFingerprint)
+            service.engine(mapOf("op" to "finish", "draft" to true, "observationComplete" to true), s, epoch, drained)
+            assertEquals(uses + 2, s.get(saved.document.name).status.uses)
+            assertTrue(s.list().drafts.isEmpty())
+        }
+    }
+
+    @Test fun aSameNamedReplacementScriptDoesNotBorrowTheEarlierBodyRead() {
+        val s = store()
+        val old = installScript(s)
+        follow(s, old)
+        val epoch = start()
+        val replacement = installScript(s, revision = 2, target = old.targetSnapshot())
+        assertNotEquals(old.readFingerprint, replacement.readFingerprint)
+        scriptedAction(s, replacement)
+        val drained = finish(epoch)
+        assertNull(drained.followed)
+        assertTrue(drained.replayOnly)
+        service.engine(mapOf("op" to "finish", "draft" to true, "observationComplete" to true), s, epoch, drained)
+        assertEquals(1L, s.get(old.document.name).status.uses)
+    }
+
+    @Test fun anUncertainAccountingWriteCannotFallBackToServiceAccounting() {
+        val s = store()
+        val saved = installScript(s)
+        follow(s, saved)
+        val epoch = start()
+        val ready = PhoneSkillScriptReplay(s).prepare(saved.document.name, emptyMap<String, String>()) as
+            PhoneSkillScriptReplay.Preparation.Ready
+        val use = runs.beginScript(owner, ready.readStamp)
+        action(traceApp)
+        runs.finishScript(use)
+        val mirror = File(folder.root, "rootfs/root/.dsh/skills/${saved.document.name}/.state.json")
+        assertTrue(mirror.delete())
+        assertTrue(mirror.mkdir())
+        val obstruction = File(mirror, "obstacle").apply { writeText("hold the mirror") }
+        assertTrue(ready.settle(PhonePlanResult(PlanOutcome.DONE)).accountingUncertain)
+        val drained = finish(epoch)
+        assertTrue(drained.replayOnly)
+        // The pending mirror still cannot be published; finish must not attempt another store read.
+        service.engine(mapOf("op" to "finish", "observationComplete" to true), s, epoch, drained)
+        assertTrue(obstruction.delete())
+        assertTrue(mirror.delete())
+        assertEquals(1L, s.get(saved.document.name).status.uses)
     }
 }
