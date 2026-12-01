@@ -147,20 +147,79 @@ void main() {
   });
 
   test('a draft, and a review still asked for', () async {
-    final routes = _openRoutes(
-      pulls: [
-        _pull(
-          draft: true,
-          reviewers: [
-            {'login': 'b'},
-          ],
-        ),
+    final draft = _pull(
+      draft: true,
+      reviewers: [
+        {'login': 'b'},
       ],
-    )..['/pulls/12/reviews'] = (_) => <Object?>[];
+    );
+    final routes = {
+      ..._openRoutes(pulls: [draft]),
+      '/pulls/12': (_) => {...draft, 'mergeable_state': 'blocked'},
+      '/pulls/12/reviews': (_) => <Object?>[],
+    };
     final pull = (await GitHubPulls(_github(routes)).find(_git))!;
     expect(pull.state, PullState.draft);
     expect(pull.review, ReviewDecision.required);
   });
+
+  test('a push after the list uses the head and metadata of the PR detail', () async {
+    final seen = <http.Request>[];
+    final detail = _pull(
+      sha: 'new456',
+      draft: true,
+      reviewers: [
+        {'login': 'b'},
+      ],
+    );
+    final routes = {
+      ..._openRoutes(),
+      '/pulls/12': (_) => {...detail, 'title': 'Amended work', 'mergeable_state': 'dirty'},
+      '/commits/new456/check-runs': (_) => {
+        'check_runs': [
+          {'name': 'new check', 'status': 'completed', 'conclusion': 'failure'},
+        ],
+      },
+      '/commits/new456/status': (_) => {
+        'statuses': [
+          {'context': 'new status', 'state': 'success'},
+        ],
+      },
+      '/pulls/12/reviews': (_) => <Object?>[],
+    };
+    final pull = (await GitHubPulls(_github(routes, seen: seen)).find(_git))!;
+    expect(
+      (pull.title, pull.state, pull.review, pull.merge),
+      ('Amended work', PullState.draft, ReviewDecision.required, MergeState.conflicts),
+    );
+    expect(
+      [for (final c in pull.checks) (c.name, c.outcome)],
+      [('new check', CheckOutcome.failed), ('new status', CheckOutcome.passed)],
+    );
+    expect(seen.where((r) => r.url.path.contains('/commits/abc123/')), isEmpty);
+  });
+
+  for (final merged in [false, true]) {
+    test('the PR closed after the list (merged: $merged)', () async {
+      final seen = <http.Request>[];
+      final routes = _openRoutes()
+        ..['/pulls/12'] = (_) => _pull(state: 'closed', mergedAt: merged ? '2026-11-30T00:00:00Z' : null);
+      final pull = (await GitHubPulls(_github(routes, seen: seen)).find(_git))!;
+      expect(pull.state, merged ? PullState.merged : PullState.closed);
+      expect(pull.checks, isEmpty);
+      expect(seen.map((r) => r.url.path), ['/repos/octo/app/pulls', '/repos/octo/app/pulls/12']);
+    });
+  }
+
+  for (final (code, failure) in [(404, GitHubFailure.notFound), (503, GitHubFailure.unavailable)]) {
+    test('a failed detail read keeps its GitHub failure ($code)', () async {
+      final routes = _openRoutes()..['/pulls/12'] = (_) => http.Response('{}', code);
+      await expectLater(
+        GitHubPulls(_github(routes)).find(_git),
+        throwsA(isA<GitHubException>().having((e) => e.failure, 'failure', failure)),
+      );
+    });
+  }
 
   test('no PR on the branch is null; a fork falls back from a private parent', () async {
     expect(
@@ -281,6 +340,7 @@ void main() {
     final asked = <http.Request>[];
     expect((await GitHubPulls(_github(_openRoutes(), seen: asked)).find(pinned))?.number, 12);
     expect(asked.every((r) => r.url.path != '/repos/octo/app/pulls'), isTrue);
+    expect(asked.where((r) => r.url.path == '/repos/octo/app/pulls/12'), hasLength(1));
 
     const moved = WorkspaceGit(
       branch: 'feat/x',
@@ -313,6 +373,7 @@ void main() {
           'parent': {'full_name': 'up/app'},
         },
         '/repos/up/app/pulls' => [_pull(number: 42)],
+        '/repos/up/app/pulls/42' => _pull(number: 42),
         _ => null,
       };
       if (body != null) return http.Response(jsonEncode(body), 200);
