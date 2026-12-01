@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dsh_client/dsh_client.dart' show ProviderApi;
 import 'package:dsh_app/phone/operator/phone_operator_loop.dart';
@@ -72,6 +73,47 @@ http.StreamedResponse _events(List<Object> events) =>
     http.StreamedResponse(Stream.fromIterable(events.map(_event)), 200);
 
 void main() {
+  for (final api in ProviderApi.values) {
+    test('only the configured image model embeds a JPEG in the $api user input', () {
+      final bytes = Uint8List.fromList([2, 5, 9]);
+      for (final enabled in [false, true]) {
+        final model = PhoneOperatorModel(
+          endpoint: Uri.parse('https://example.invalid'),
+          protocol: api,
+          model: 'fixture',
+          apiKey: '',
+          supportsImages: enabled,
+        );
+        Object? content(Map<String, Object?> body) =>
+            ((body[api == ProviderApi.openaiResponses ? 'input' : 'messages'] as List).last as Map)['content'];
+        expect(content(model.body('rules', 'current')), 'current');
+        expect(
+          content(model.body('rules', 'current', jpeg: bytes)),
+          enabled
+              ? [
+                  {'type': api == ProviderApi.openaiResponses ? 'input_text' : 'text', 'text': 'current'},
+                  switch (api) {
+                    ProviderApi.anthropicMessages => {
+                      'type': 'image',
+                      'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': 'AgUJ'},
+                    },
+                    ProviderApi.openaiCompletions => {
+                      'type': 'image_url',
+                      'image_url': {'url': 'data:image/jpeg;base64,AgUJ'},
+                    },
+                    ProviderApi.openaiResponses => {
+                      'type': 'input_image',
+                      'detail': 'auto',
+                      'image_url': 'data:image/jpeg;base64,AgUJ',
+                    },
+                  },
+                ]
+              : 'current',
+        );
+      }
+    });
+  }
+
   test('text reaches the consumer before the final Messages event exists', () async {
     final chunks = StreamController<List<int>>();
     final client = _Client(Future.value(http.StreamedResponse(chunks.stream, 200)));

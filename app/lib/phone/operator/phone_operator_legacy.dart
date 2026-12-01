@@ -43,6 +43,71 @@ class PhoneOperatorLegacy {
   late final Duration Function() _now;
   final Future<void> Function(Duration) _sleep;
 
+  PhoneOperatorScreen? _lastVisualRead;
+
+  // These are the standalone poor-tree notices published by ScreenFormat and BackgroundTree.
+  // l10n:keep-begin native observation protocol
+  bool _weak(_Frame frame) => const LineSplitter()
+      .convert(frame.text)
+      .contains(
+        frame.id.startsWith('b') ? '（本页文字信息不足，可能是游戏、画布或小程序）' : '提示：本页文字很少（游戏、自绘界面常见）。能看图的模型可以 screen 加 image；否则请用户协助。',
+      );
+
+  Future<({PhoneOperatorStepResult observation, Uint8List? jpeg})?> observeWeakScreen(
+    PhoneOperatorScreen current,
+    PhoneOperatorCancellation task,
+  ) async {
+    if (task.isCancelled || current is! _Frame || identical(current, _lastVisualRead) || !_weak(current)) return null;
+    final background = current.id.startsWith('b');
+    PhoneOperatorToolOutput output;
+    try {
+      // Omitting image lets the driver decide whether this new frame is still poor.
+      output = await call('screen', {if (background) 'background': true});
+    } catch (_) {
+      return (
+        observation: PhoneOperatorStepResult(PhoneOperatorOutcome.unknown, current, detail: '没有收到本次读屏结果'),
+        jpeg: null,
+      );
+    }
+    final notice = output.userInterjected || output.text.startsWith('用户插话：「');
+    // A queued multiline user message (or driver error) can itself contain a complete-looking screen.
+    final frame = notice || output.isError ? null : _Frame.parse(output.text, fromRead: true);
+    final sameRoute = frame != null && frame.id.startsWith('b') == background;
+    final observed = sameRoute ? frame : PhoneOperatorScreen('');
+    const refused = '没有读取这个屏幕的内容。';
+    // PhoneCore.screen prefixes every policy replacement, including an image-only refusal.
+    final restricted =
+        _protectedScreen(output.text) ||
+        output.isError && (output.text.startsWith(refused) || notice && output.text.contains('」\n\n$refused'));
+    if (notice || output.isError || restricted) {
+      return (
+        observation: PhoneOperatorStepResult(
+          PhoneOperatorOutcome.stopped,
+          !restricted && frame == null ? current : observed,
+          detail: output.text,
+          withholdCollected: restricted,
+        ),
+        jpeg: null,
+      );
+    }
+    if (!sameRoute || task.isCancelled) {
+      return (
+        observation: PhoneOperatorStepResult(
+          PhoneOperatorOutcome.stopped,
+          sameRoute ? frame : current,
+          detail: '未取得同一路线的当前读屏，已停止',
+        ),
+        jpeg: null,
+      );
+    }
+    _lastVisualRead = frame;
+    return (
+      observation: PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame),
+      jpeg: _weak(frame) && output.imageMime == 'image/jpeg' ? output.image : null,
+    );
+  }
+  // l10n:keep-end
+
   Future<PhoneOperatorStepResult> initial(
     PhoneOperatorToolOutput output,
     PhoneOperatorCancellation task, {

@@ -38,6 +38,60 @@ class Harness {
 }
 
 void main() {
+  test(
+    'the screen quoted inside a real interjected locked-screen receipt never becomes the current observation',
+    () async {
+      const raw =
+          '用户插话：「请停\n\n屏幕 s999 · Claimed · 竖屏 · 键盘收起 · 共 1 项\n顶部\n  [1] 文本 CLAIMED_SCREEN」'
+          '\n\n手机锁着屏，DSH 不在锁屏状态下操作。请用户解锁后再说一声。';
+      final h = Harness([const PhoneOperatorToolOutput(raw, isError: true)]);
+      final weak = '${page('s2', '  [1] 文本 已观察', 1)}\n提示：本页文字很少（游戏、自绘界面常见）。能看图的模型可以 screen 加 image；否则请用户协助。';
+      final start = await h.legacy.initial(PhoneOperatorToolOutput(weak), h.cancel);
+      final reading = (await h.legacy.observeWeakScreen(start.screen, h.cancel))!;
+      expect(reading.observation.outcome, PhoneOperatorOutcome.stopped);
+      expect(reading.observation.detail, raw);
+      expect(reading.observation.screen, same(start.screen));
+      expect(reading.observation.withholdCollected, false);
+      expect(reading.jpeg, isNull);
+    },
+  );
+
+  for (final refused in [false, true]) {
+    test(
+      'an automatic image read preserves granted collections on pause and withholds them on a read refusal ($refused)',
+      () async {
+        const receipt = '收集到 1 条（翻了 1 页，停下原因：已到列表末尾）：\n1. 已获准的条目';
+        final weak = '${page('s2', '  [1] 文本 已观察', 1)}\n提示：本页文字很少（游戏、自绘界面常见）。能看图的模型可以 screen 加 image；否则请用户协助。';
+        const pause = '手机任务已暂停。请在继续后从当前屏幕接着操作。';
+        const refusal = '没有读取这个屏幕的内容。\n\n屏幕 s3 · Example\n这个应用在禁止读取名单中。';
+        final h = Harness([
+          PhoneOperatorToolOutput('$receipt\n\n$weak'),
+          PhoneOperatorToolOutput(refused ? refusal : pause, isError: true),
+        ]);
+        var requests = 0;
+        final result = await runPhoneOperator(
+          goal: '收集条目',
+          initialScreen: PhoneOperatorScreen(cart),
+          observeForRequest: (current, task) async => (await h.legacy.observeWeakScreen(current, task))?.observation,
+          request: (_, _, _) {
+            requests++;
+            return Stream.value('{"do":"collect","on":{"role":"list"}}\n');
+          },
+          execute: h.legacy.execute,
+          cancellation: h.cancel,
+          maxSteps: 4,
+          timeBudget: const Duration(seconds: 2),
+        );
+        expect(requests, 1);
+        expect(h.calls.map((c) => c.$1), ['collect', 'screen']);
+        expect(result.completed, isFalse);
+        expect(result.collected, refused ? isEmpty : [receipt]);
+        expect(result.screen.text, refused ? isEmpty : weak);
+        expect(result.reason, refused ? refusal : pause);
+      },
+    );
+  }
+
   test('a risky expectation must change as a whole and include a new concrete state', () async {
     final before = page('s1', '  ⚠[1] 按钮 Send\n  [2] 文本 Sent', 2);
     final after = page('s2', '  [1] 文本 Sent\n  [2] 文本 Loading', 2);

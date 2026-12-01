@@ -109,6 +109,8 @@ Future<PhoneOperatorResult> runPhoneOperator({
     PhoneOperatorCancellation task,
   )
   execute,
+  Future<PhoneOperatorStepResult?> Function(PhoneOperatorScreen current, PhoneOperatorCancellation task)?
+  observeForRequest,
   required PhoneOperatorCancellation cancellation,
   required int maxSteps,
   required Duration timeBudget,
@@ -139,6 +141,20 @@ Future<PhoneOperatorResult> runPhoneOperator({
       StreamIterator<PhoneOperatorCommand>? commands;
       final unlink = task.onCancel(round.cancel);
       try {
+        if (observeForRequest != null) {
+          final observation = await observeForRequest(context.current, task);
+          if (observation != null) {
+            // The capture has its own numbered targets. Its pixels never enter screen history.
+            context.replaceCurrent(observation.screen);
+            if (observation.withholdCollected) context.withholdCollections();
+            if (observation.outcome != PhoneOperatorOutcome.done) {
+              final reason = interrupted();
+              return handoff([?reason, if (observation.detail.isNotEmpty) observation.detail].join('\n'));
+            }
+            seen.add(observation.screen.identity);
+          }
+          if (interrupted() case final reason?) return handoff(reason);
+        }
         final stream = request(phoneOperatorRules, context.takeModelInput(), round);
         commands = StreamIterator(
           parsePhoneOperatorStream(stream, background: context.current.text.startsWith('屏幕 b') ? true : null),

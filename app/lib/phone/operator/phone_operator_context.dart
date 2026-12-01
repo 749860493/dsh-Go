@@ -23,12 +23,16 @@ class PhoneOperatorScreen {
   static final _element = RegExp(r'^\s*(?:(?:列表\s+|(?:\+ *)?(?:⚠ *)?)\[\d+\]\s+\S|V\d+\s+")');
   static final _captureId = RegExp(r'^(屏幕\s+[sb])\d+\b');
   static final _newElement = RegExp(r'^([ \t]*)\+ *(?=(?:⚠ *)?\[\d+\])');
+  // An automatic capture can supply the same UI at a different wall-clock time.
+  // l10n:keep native MainScreenDriver capture metadata
+  static final _shotTime = RegExp(r'^截图时间：[^\n]+（系统截图时间戳，设备时钟）。$');
   static final _newJoinedElement = RegExp(r' {3}\+(?=⚠?\[\d+\])');
 
   /// Capture ids and the transient "+" mark change even on a revisit.
   late final String identity = text
       .replaceFirstMapped(_captureId, (m) => m[1]!)
       .split('\n')
+      .where((line) => !_shotTime.hasMatch(line))
       .map((line) {
         if (!_element.hasMatch(line)) return line;
         final row = line.replaceFirstMapped(_newElement, (m) => m[1]!);
@@ -68,11 +72,17 @@ class PhoneOperatorContext {
 
   PhoneOperatorScreen get current => _screens.last;
 
+  void replaceCurrent(PhoneOperatorScreen screen) => _screens.last = screen;
+
+  void withholdCollections() {
+    collected.clear();
+    _pendingData.clear();
+  }
+
   void record(String summary, PhoneOperatorScreen screen, {String? data, bool withholdCollected = false}) {
     if (withholdCollected) {
       // Earlier collections carry no per-item source to recheck for this invocation.
-      collected.clear();
-      _pendingData.clear();
+      withholdCollections();
     } else if (data != null && data.isNotEmpty) {
       collected.add(data);
       _pendingData.add(data);

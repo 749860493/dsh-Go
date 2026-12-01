@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dsh_client/dsh_client.dart' show ProviderApi;
 import 'package:http/http.dart' as http;
@@ -41,12 +42,36 @@ final class PhoneOperatorModel {
   final Map<String, Object?> completionsOptions;
   final bool supportsImages;
 
-  Map<String, Object?> body(String rules, String context) => switch (protocol) {
+  Object _userContent(String context, Uint8List? jpeg) {
+    if (!supportsImages || jpeg == null || jpeg.isEmpty) return context;
+    final data = base64Encode(jpeg);
+    final responses = protocol == ProviderApi.openaiResponses;
+    return [
+      {'type': responses ? 'input_text' : 'text', 'text': context},
+      switch (protocol) {
+        ProviderApi.anthropicMessages => {
+          'type': 'image',
+          'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': data},
+        },
+        ProviderApi.openaiCompletions => {
+          'type': 'image_url',
+          'image_url': {'url': 'data:image/jpeg;base64,$data'},
+        },
+        ProviderApi.openaiResponses => {
+          'type': 'input_image',
+          'detail': 'auto',
+          'image_url': 'data:image/jpeg;base64,$data',
+        },
+      },
+    ];
+  }
+
+  Map<String, Object?> body(String rules, String context, {Uint8List? jpeg}) => switch (protocol) {
     ProviderApi.anthropicMessages => {
       'model': model,
       'system': rules,
       'messages': [
-        {'role': 'user', 'content': context},
+        {'role': 'user', 'content': _userContent(context, jpeg)},
       ],
       'max_tokens': maxOutputTokens,
       'thinking': {'type': 'disabled'},
@@ -56,7 +81,7 @@ final class PhoneOperatorModel {
       'model': model,
       'messages': [
         {'role': 'system', 'content': rules},
-        {'role': 'user', 'content': context},
+        {'role': 'user', 'content': _userContent(context, jpeg)},
       ],
       maxTokensField: maxOutputTokens,
       if (supportsStore) 'store': false,
@@ -69,7 +94,7 @@ final class PhoneOperatorModel {
       'model': model,
       'instructions': rules,
       'input': [
-        {'role': 'user', 'content': context},
+        {'role': 'user', 'content': _userContent(context, jpeg)},
       ],
       'max_output_tokens': maxOutputTokens,
       'store': false,
@@ -98,6 +123,7 @@ Stream<String> streamPhoneOperatorModel({
   required String rules,
   required String context,
   required PhoneOperatorCancellation cancellation,
+  Uint8List? jpeg,
   http.Client Function()? clientFactory,
   Duration idleTimeout = const Duration(seconds: 45),
   String? requestId,
@@ -121,7 +147,7 @@ Stream<String> streamPhoneOperatorModel({
         'authorization': 'Bearer ${model.apiKey}',
       ...model.headers,
     })
-    ..body = jsonEncode(model.body(rules, context));
+    ..body = jsonEncode(model.body(rules, context, jpeg: jpeg));
   final client = (clientFactory ?? http.Client.new)();
   final readTime = now ?? () => _requestClock.elapsed;
   final wire = _PhoneOperatorWire(model.protocol, requiresFinishReason: model.requiresFinishReason);

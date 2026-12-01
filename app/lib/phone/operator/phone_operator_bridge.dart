@@ -119,6 +119,7 @@ class PhoneOperatorBridge {
         cancel(true);
         return stoppedHandoff();
       }
+      Uint8List? currentJpeg;
       enteredLoop = true;
       final result = await runPhoneOperator(
         goal: goal,
@@ -128,20 +129,37 @@ class PhoneOperatorBridge {
         maxSteps: 32,
         timeBudget: remaining,
         cancellation: task,
-        request: (rules, input, round) => streamPhoneOperatorModel(
-          model: model,
-          // l10n:keep model protocol
-          rules: legacy.supportsRun
-              ? '$rules 每次 tap 都要带 expect，写明目标新出现、消失或文字变为指定值。单用 changed 或点击前已满足的条件无法确认结果。'
-              : rules,
-          context: input,
-          cancellation: round,
-          clientFactory: clientFactory,
-          requestId: '$id/${++requestOrdinal}',
-          nativeTaskId: taskId,
-          now: requestLog.now,
-          onReceipt: requestLog.record,
-        ),
+        observeForRequest: model.supportsImages
+            ? (screen, dispatch) async {
+                final unlink = dispatch.onCancel(() => cancel(true));
+                try {
+                  final reading = await legacy.observeWeakScreen(screen, dispatch);
+                  currentJpeg = reading?.jpeg;
+                  return reading?.observation;
+                } finally {
+                  unlink();
+                }
+              }
+            : null,
+        request: (rules, input, round) {
+          final jpeg = currentJpeg;
+          currentJpeg = null;
+          return streamPhoneOperatorModel(
+            jpeg: jpeg,
+            model: model,
+            // l10n:keep model protocol
+            rules: legacy.supportsRun
+                ? '$rules 每次 tap 都要带 expect，写明目标新出现、消失或文字变为指定值。单用 changed 或点击前已满足的条件无法确认结果。'
+                : rules,
+            context: input,
+            cancellation: round,
+            clientFactory: clientFactory,
+            requestId: '$id/${++requestOrdinal}',
+            nativeTaskId: taskId,
+            now: requestLog.now,
+            onReceipt: requestLog.record,
+          );
+        },
         execute: (step, current, dispatch) async {
           final unlink = dispatch.onCancel(() => cancel(true));
           try {

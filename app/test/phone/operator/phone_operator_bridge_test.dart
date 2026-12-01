@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dsh_client/dsh_client.dart' show ProviderApi;
 import 'package:dsh_app/phone/operator/phone_operator_bridge.dart';
@@ -110,6 +111,122 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(calls.last.arguments, {'ready': false});
   });
+
+  for (final background in [false, true]) {
+    test(
+      'weak tree sends only the new public screen and its JPEG in the next request (background=$background)',
+      () async {
+        final prefix = background ? 'b' : 's';
+        final weak = background ? '（本页文字信息不足，可能是游戏、画布或小程序）' : '提示：本页文字很少（游戏、自绘界面常见）。能看图的模型可以 screen 加 image；否则请用户协助。';
+        String weakPage(int id, String label) => '${page('$prefix$id', label)}\n$weak';
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          if (call.method != 'operatorStep') return true;
+          final args = call.arguments as Map;
+          if (args['name'] == 'screen') {
+            expect(args['arguments'], {if (background) 'background': true});
+            return {
+              'text': weakPage(2, '当前'),
+              'isError': false,
+              'image': Uint8List.fromList([2, 5, 9]),
+              'imageMime': 'image/jpeg',
+            };
+          }
+          expect(args['name'], 'tap');
+          expect(args['arguments']['screen'], '${prefix}2');
+          return {'text': page('${prefix}3', '完成'), 'isError': false};
+        });
+        var requests = 0;
+        bridge = PhoneOperatorBridge(
+          requestLog: log,
+          loadModel: (_) async => PhoneOperatorModel(
+            endpoint: model.endpoint,
+            protocol: model.protocol,
+            model: 'visual',
+            apiKey: '',
+            supportsImages: true,
+          ),
+          clientFactory: () => MockClient((request) async {
+            final content = jsonDecode(request.body)['messages'].last['content'];
+            if (++requests == 1) {
+              expect(content[0]['text'], contains('屏幕 ${prefix}2 '));
+              expect(content[1], {
+                'type': 'image_url',
+                'image_url': {'url': 'data:image/jpeg;base64,AgUJ'},
+              });
+              return response('{"do":"tap","on":{"screen":"${prefix}2","id":1}}\n');
+            }
+            expect(content, isA<String>());
+            expect(content, isNot(contains('AgUJ')));
+            return response('{"done":true,"evidence":["[1] 文本 完成"]}\n');
+          }),
+        )..attach();
+        final result = await push('operatorStart', {
+          ...start('visual'),
+          'background': background,
+          'initialOutput': {'text': weakPage(1, '原屏'), 'isError': false},
+        }) as Map;
+        expect(result['text'], contains('证据：'));
+        expect(requests, 2);
+        expect(log.take(73), hasLength(2));
+        expect(calls.where((e) => e.method == 'operatorStep').map((e) => e.arguments['name']), ['screen', 'tap']);
+      },
+    );
+  }
+
+  for (final scenario in ['weak-to-rich', 'text-only', 'refused', 'interjection', 'wrong-route']) {
+    test('weak tree $scenario respects the new observation and terminal boundary', () async {
+      const weak = '提示：本页文字很少（游戏、自绘界面常见）。能看图的模型可以 screen 加 image；否则请用户协助。';
+      final old = '${page('s1', '原屏')}\n$weak';
+      final current = page('s2', '普通页');
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method != 'operatorStep') return true;
+        expect(call.arguments['name'], 'screen');
+        expect(call.arguments['arguments'], isEmpty);
+        return {
+          'text': switch (scenario) {
+            'refused' => '没有读取这个屏幕的内容。\n\n屏幕 s2 · Fixture\n安全窗口（禁止截屏 / 读取）。要操作请 handoff。',
+            'interjection' => '用户插话：「先停一下」\n\n$current',
+            'wrong-route' => page('b2', '其它屏'),
+            _ => current,
+          },
+          'isError': scenario == 'refused',
+          'image': Uint8List.fromList([2, 5, 9]),
+          'imageMime': 'image/jpeg',
+        };
+      });
+      var requests = 0;
+      bridge = PhoneOperatorBridge(
+        loadModel: (_) async => PhoneOperatorModel(
+          endpoint: model.endpoint,
+          protocol: model.protocol,
+          model: 'fixture',
+          apiKey: '',
+          supportsImages: scenario != 'text-only',
+        ),
+        requestLog: log,
+        clientFactory: () => MockClient((request) async {
+          requests++;
+          final content = jsonDecode(request.body)['messages'].last['content'];
+          expect(content, isA<String>());
+          final screens = jsonDecode(content as String)['screens'] as List;
+          expect(screens.last, scenario == 'text-only' ? old : current);
+          return response('{"done":true,"evidence":["[1] 文本 ${scenario == 'text-only' ? '原屏' : '普通页'}"]}\n');
+        }),
+      )..attach();
+      final result = await push('operatorStart', {
+        ...start('weak'),
+        'initialOutput': {'text': old, 'isError': false},
+      }) as Map;
+      final completed = scenario == 'weak-to-rich' || scenario == 'text-only';
+      expect(requests, completed ? 1 : 0);
+      expect(result['text'].startsWith('已完成：'), completed);
+      expect(calls.where((e) => e.method == 'operatorStep'), hasLength(scenario == 'text-only' ? 0 : 1));
+      if (scenario == 'refused') expect(result['text'], isNot(contains('原屏')));
+      if (scenario == 'interjection') expect(result['text'], contains('先停一下'));
+    });
+  }
 
   for (final version in <Object?>[null, 1, 1.0, 2]) {
     test('selects native run only for advertised typed contract version ${version.runtimeType}/$version', () async {
