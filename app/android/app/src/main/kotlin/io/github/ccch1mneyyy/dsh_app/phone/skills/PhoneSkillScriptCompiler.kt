@@ -105,7 +105,7 @@ internal object PhoneSkillScriptCompiler {
             val encoded = URLEncoder.encode(value, Charsets.UTF_8.name())
             if (encoded == value) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
         }.distinct()
-        fun containsPrivate(value: String) = privateText.any(value::contains) ||
+        fun containsPrivate(value: String) = privateText.any { value.contains(it, ignoreCase = true) } ||
             encodedText.any { value.contains(it, ignoreCase = true) }
         val names = linkedSetOf<String>()
         val named = mutableMapOf<Pair<Int, String>, Binding>()
@@ -137,20 +137,30 @@ internal object PhoneSkillScriptCompiler {
             }
         }
         fun selector(value: PlanSelector, index: Int): Map<String, Any?> {
-            val literal = value as? PlanSelector.Literal ?: reject(Reason.MISSING_RESOLUTION)
-            val fields = linkedMapOf<String, Any?>()
-            for ((field, text) in listOf("text" to literal.text, "desc" to literal.desc, "view_id" to literal.viewId)) {
-                if (text == null) continue
-                val parameter = exact(text, index)
-                // Literal retention is a policy; equal text alone does not establish semantic provenance.
-                if (parameter != null) fields[field] = reference(parameter)
-                else if (!containsPrivate(text)) fields[field] = text
+            fun project(value: PlanSelector): Pair<Map<String, Any?>, Boolean> {
+                val literal = value as? PlanSelector.Literal ?: reject(Reason.MISSING_RESOLUTION)
+                val fields = linkedMapOf<String, Any?>()
+                var reduced = false
+                for ((field, text) in listOf("text" to literal.text, "desc" to literal.desc, "view_id" to literal.viewId)) {
+                    if (text == null) continue
+                    val parameter = exact(text, index)
+                    // Literal retention is a policy; equal text alone does not establish semantic provenance.
+                    if (parameter != null) fields[field] = reference(parameter)
+                    else if (!containsPrivate(text)) fields[field] = text
+                    else reduced = true
+                }
+                literal.role?.let { fields["role"] = it }
+                if (fields.isEmpty()) reject(Reason.EMPTY_SELECTOR)
+                literal.within?.let {
+                    val (parent, parentReduced) = project(it)
+                    fields["in"] = parent
+                    reduced = reduced || parentReduced
+                }
+                // An ordinal belongs to the full predicate and its enclosing scopes.
+                if (!reduced) literal.index?.let { fields["index"] = it }
+                return fields to reduced
             }
-            literal.role?.let { fields["role"] = it }
-            if (fields.isEmpty()) reject(Reason.EMPTY_SELECTOR)
-            literal.within?.let { fields["in"] = selector(it, index) }
-            literal.index?.let { fields["index"] = it }
-            return fields
+            return project(value).first
         }
         fun condition(value: PlanCondition, index: Int): Map<String, Any?> = when (value) {
             is PlanCondition.Exists -> mapOf("exists" to selector(value.selector, index))
