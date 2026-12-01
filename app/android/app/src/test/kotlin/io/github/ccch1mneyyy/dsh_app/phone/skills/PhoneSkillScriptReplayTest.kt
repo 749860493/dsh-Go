@@ -96,6 +96,15 @@ class PhoneSkillScriptReplayTest {
         assertEquals(0L, runtime.clockMs)
     }
 
+    @Test fun unexpectedParametersAreRejectedWithoutDispatchOrScoring() {
+        val runtime = FakeRuntime(PhoneSkillScriptReplay.RunResult.Done("unused"))
+        val result = PhoneSkillScriptReplay(runtime) { _, _ -> fail("No invocation to score") }
+            .replay(script(), mapOf("query" to "value", "extra" to "PRIVATE_EXTRA"), true) as PhoneSkillScriptReplay.Reply.NotStarted
+        assertEquals(PhoneSkillScriptReplay.NotStartedReason.INVALID_PARAMETERS, result.reason)
+        assertEquals(0, runtime.calls)
+        assertFalse(result.toString().contains("PRIVATE_EXTRA"))
+    }
+
     @Test fun changedVersionOrSignatureDoesNotBlockAndOnlyDeviationRequiresRelearning() {
         for (current in listOf(updated, reinstalled)) {
             val runtime = FakeRuntime(PhoneSkillScriptReplay.RunResult.Done("Results"))
@@ -135,6 +144,20 @@ class PhoneSkillScriptReplayTest {
         assertEquals(1, runtime.calls)
         assertEquals(4, result.completed.size)
         assertEquals(listOf(skipped), result.result.steps)
+    }
+
+    @Test fun uncertainAccountingKeepsTheStoppedScreenAndNeverRepeatsTheRuntime() {
+        val stopped = PhoneSkillScriptReplay.RunResult.Stopped(PhoneSkillScriptReplay.Stop.EXPECT_FAILED, 1, "Actual page")
+        val runtime = FakeRuntime(stopped)
+        var records = 0
+        val reply = PhoneSkillScriptReplay(runtime) { _, _ -> records++; throw java.io.IOException("Write interrupted") }
+            .replay(script(), mapOf("query" to "value"), true) as PhoneSkillScriptReplay.Reply.Finished
+        assertSame(stopped, reply.result)
+        assertTrue(reply.accountingUncertain)
+        assertEquals(1, runtime.calls)
+        assertEquals(1, records)
+        assertEquals(1, reply.completed.size)
+        assertEquals(1, reply.remaining.size)
     }
 
     @Test fun runtimeExceptionRecordsUncertaintyOnceAndPropagatesWithoutRetry() {

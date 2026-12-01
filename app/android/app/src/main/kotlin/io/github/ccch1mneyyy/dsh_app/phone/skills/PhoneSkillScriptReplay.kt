@@ -30,7 +30,7 @@ internal class PhoneSkillScriptReplay(
         /** Templates retain parameter references; actual values are only passed to the runtime. */
         data class Finished(val result: RunResult, val completed: List<Map<String, Any?>>,
             val failed: Map<String, Any?>?, val remaining: List<Map<String, Any?>>,
-            val needsRelearn: Boolean) : Reply
+            val needsRelearn: Boolean, val accountingUncertain: Boolean = false) : Reply
     }
 
     fun replay(script: PhoneSkillScript, values: Map<String, String>, enabled: Boolean,
@@ -60,7 +60,13 @@ internal class PhoneSkillScriptReplay(
         val reply = Reply.Finished(result, script.steps.take(completed),
             if (stopped == null) null else script.steps[completed],
             if (stopped == null) emptyList() else script.steps.drop(completed + 1), needsRelearn)
-        record(if (stopped == null) "ok" else if (deviated) "miss" else "void", needsRelearn)
-        return reply
+        return try {
+            record(if (stopped == null) "ok" else if (deviated) "miss" else "void", needsRelearn)
+            reply
+        } catch (_: Exception) {
+            // The store may have committed before its reply failed. Preserve the physical result;
+            // neither actions nor an uncertain count are repeated here.
+            reply.copy(accountingUncertain = true)
+        }
     }
 }
