@@ -41,6 +41,27 @@ class _Run {
 }
 
 void main() {
+  test('stream cleanup failure cannot replace the chosen handoff context', () async {
+    final run = _Run();
+    final chunks = StreamController<String>(
+      onCancel: () async {
+        throw StateError('cleanup failed');
+      },
+    );
+    final result = run.run(
+      (_) => chunks.stream,
+      (_, _) => PhoneOperatorStepResult(PhoneOperatorOutcome.ambiguous, _screen(2, '两个候选')),
+    );
+    chunks.add('{"do":"read"}\n{"do":"key","key":"home"}\n');
+    final end = await result;
+    await chunks.close();
+    expect(end.completed, isFalse);
+    expect(end.message, contains('保存'));
+    expect(end.screen.text, contains('两个候选'));
+    expect(end.steps.single, contains('ambiguous'));
+    expect(run.actions, hasLength(1));
+  });
+
   test('first step dispatches while the third step has not been generated', () async {
     final run = _Run();
     final chunks = StreamController<String>();

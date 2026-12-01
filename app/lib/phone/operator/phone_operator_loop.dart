@@ -193,7 +193,11 @@ Future<PhoneOperatorResult> runPhoneOperator({
       } finally {
         unlink();
         round.cancel();
-        await commands?.cancel();
+        try {
+          await commands?.cancel();
+        } catch (_) {
+          // Cleanup cannot replace the completed action's result or handoff.
+        }
       }
     }
   } finally {
