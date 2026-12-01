@@ -105,7 +105,7 @@ internal object PhoneSkillScriptCompiler {
             val encoded = URLEncoder.encode(value, Charsets.UTF_8.name())
             if (encoded == value) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
         }.distinct()
-        fun containsPrivate(value: String) = privateText.any(value::contains) ||
+        fun containsPrivate(value: String) = privateText.any { value.contains(it, ignoreCase = true) } ||
             encodedText.any { value.contains(it, ignoreCase = true) }
         val names = linkedSetOf<String>()
         val named = mutableMapOf<Pair<Int, String>, Binding>()
@@ -127,44 +127,54 @@ internal object PhoneSkillScriptCompiler {
             }
         }
         fun reference(binding: Binding) = mapOf("parameter" to binding.parameter.name)
-        fun exact(value: String, index: Int): Binding? {
+        fun exact(value: String): Binding? {
             val matching = bindings.filter { it.source.value == value }.distinctBy { it.parameter.name }
             return when (matching.size) {
                 0 -> null
                 1 -> matching.single()
-                else -> bindings.filter { it.source.index == index && it.source.value == value }
-                    .distinctBy { it.parameter.name }.singleOrNull() ?: reject(Reason.AMBIGUOUS_PARAMETER)
+                // The current input slot does not establish the source of another literal.
+                else -> reject(Reason.AMBIGUOUS_PARAMETER)
             }
         }
-        fun selector(value: PlanSelector, index: Int): Map<String, Any?> {
-            val literal = value as? PlanSelector.Literal ?: reject(Reason.MISSING_RESOLUTION)
-            val fields = linkedMapOf<String, Any?>()
-            for ((field, text) in listOf("text" to literal.text, "desc" to literal.desc, "view_id" to literal.viewId)) {
-                if (text == null) continue
-                val parameter = exact(text, index)
-                // Literal retention is a policy; equal text alone does not establish semantic provenance.
-                if (parameter != null) fields[field] = reference(parameter)
-                else if (!containsPrivate(text)) fields[field] = text
+        fun selector(value: PlanSelector): Map<String, Any?> {
+            fun project(value: PlanSelector): Pair<Map<String, Any?>, Boolean> {
+                val literal = value as? PlanSelector.Literal ?: reject(Reason.MISSING_RESOLUTION)
+                val fields = linkedMapOf<String, Any?>()
+                var reduced = false
+                for ((field, text) in listOf("text" to literal.text, "desc" to literal.desc, "view_id" to literal.viewId)) {
+                    if (text == null) continue
+                    val parameter = exact(text)
+                    // Literal retention is a policy; equal text alone does not establish semantic provenance.
+                    if (parameter != null) fields[field] = reference(parameter)
+                    else if (!containsPrivate(text)) fields[field] = text
+                    else reduced = true
+                }
+                literal.role?.let { fields["role"] = it }
+                if (fields.isEmpty()) reject(Reason.EMPTY_SELECTOR)
+                literal.within?.let {
+                    val (parent, parentReduced) = project(it)
+                    fields["in"] = parent
+                    reduced = reduced || parentReduced
+                }
+                // An ordinal belongs to the full predicate and its enclosing scopes.
+                if (!reduced) literal.index?.let { fields["index"] = it }
+                return fields to reduced
             }
-            literal.role?.let { fields["role"] = it }
-            if (fields.isEmpty()) reject(Reason.EMPTY_SELECTOR)
-            literal.within?.let { fields["in"] = selector(it, index) }
-            literal.index?.let { fields["index"] = it }
-            return fields
+            return project(value).first
         }
-        fun condition(value: PlanCondition, index: Int): Map<String, Any?> = when (value) {
-            is PlanCondition.Exists -> mapOf("exists" to selector(value.selector, index))
-            is PlanCondition.Gone -> mapOf("gone" to selector(value.selector, index))
+        fun condition(value: PlanCondition): Map<String, Any?> = when (value) {
+            is PlanCondition.Exists -> mapOf("exists" to selector(value.selector))
+            is PlanCondition.Gone -> mapOf("gone" to selector(value.selector))
             is PlanCondition.App -> mapOf("app" to value.packageName)
             PlanCondition.Changed -> mapOf("changed" to true)
             is PlanCondition.TextEquals -> {
-                val parameter = exact(value.text, index)
+                val parameter = exact(value.text)
                 if (parameter == null && containsPrivate(value.text)) reject(Reason.PRIVATE_LITERAL)
-                mapOf("text_equals" to mapOf("on" to selector(value.selector, index),
+                mapOf("text_equals" to mapOf("on" to selector(value.selector),
                     "text" to (parameter?.let(::reference) ?: value.text)))
             }
-            is PlanCondition.AnyOf -> mapOf("any" to value.conditions.map { condition(it, index) })
-            is PlanCondition.AllOf -> mapOf("all" to value.conditions.map { condition(it, index) })
+            is PlanCondition.AnyOf -> mapOf("any" to value.conditions.map { condition(it) })
+            is PlanCondition.AllOf -> mapOf("all" to value.conditions.map { condition(it) })
         }
         fun input(index: Int, field: String) = reference(bindings.single {
             it.source.index == index && !it.source.selector && it.source.field == field
@@ -179,22 +189,22 @@ internal object PhoneSkillScriptCompiler {
                     is OpenTarget.Url -> step["url"] = input(index, "url")
                 }
                 is PlanAction.Tap -> {
-                    step["on"] = selector(on(row, action.on)!!, index)
+                    step["on"] = selector(on(row, action.on)!!)
                     if (action.long) step["long"] = true
                 }
                 is PlanAction.Type -> {
                     step["text"] = input(index, "text")
-                    on(row, action.on)?.let { step["on"] = selector(it, index) }
+                    on(row, action.on)?.let { step["on"] = selector(it) }
                     if (action.submit) step["submit"] = true
                 }
                 is PlanAction.Scroll -> {
                     step["dir"] = action.direction.name.lowercase()
-                    on(row, action.on)?.let { step["on"] = selector(it, index) }
+                    on(row, action.on)?.let { step["on"] = selector(it) }
                 }
                 is PlanAction.Key -> step["key"] = action.key.name.lowercase()
-                is PlanAction.Wait -> step["until"] = condition(action.until, index)
+                is PlanAction.Wait -> step["until"] = condition(action.until)
                 is PlanAction.Collect -> {
-                    step["on"] = selector(on(row, action.on)!!, index)
+                    step["on"] = selector(on(row, action.on)!!)
                     step["max_pages"] = action.maxPages
                 }
                 PlanAction.Read -> Unit
@@ -203,7 +213,7 @@ internal object PhoneSkillScriptCompiler {
                 ?: rows.getOrNull(index + 1)?.result?.resolved?.let(PlanCondition::Exists)
                 ?: row.observation.foregroundPackage?.let(PlanCondition::App)
                 ?: reject(Reason.MISSING_OBSERVATION)
-            step["expect"] = condition(observed, index)
+            step["expect"] = condition(observed)
             if (row.observation.localPopup) step["optional"] = true
             row.step.timeoutMs?.let { step["timeout_ms"] = it }
             step
