@@ -19,7 +19,7 @@ internal object LocalDismissCandidates {
     fun find(frame: RuntimeFrame): ScreenElement? {
         if (frame.snapshot.secure || frame.hasSecretFields) return null
         return frame.formatted.elements.filter { element ->
-            element.kind == ElementKind.ITEM && element.clickable && !element.editable &&
+            element.kind == ElementKind.ITEM && element.clickable && element.enabled && !element.editable &&
                 !element.checkable && element.role !in checkRoles && !element.password && !element.secret &&
                 element.label in labels && !element.nativeSensitive && element.sensitiveWord == null &&
                 SensitiveWords.confirmHit(element.label, element.viewId) == null &&

@@ -121,6 +121,14 @@ class BackgroundRuntimeTest {
         assertNull(LocalDismissCandidates.find(frame(listOf(check))))
     }
 
+    @Test fun aTransmittedDisabledStateCannotYieldAnAutomaticClick() {
+        val raw = fact(1, "Skip")
+        val disabled = frame(listOf(raw.copy(element = raw.element.copy(states = listOf("不可用")))))
+        assertFalse(disabled.formatted.elements.single().enabled)
+        assertNull(LocalDismissCandidates.find(disabled))
+        assertNotNull(LocalDismissCandidates.find(frame(listOf(raw))))
+    }
+
     @Test fun absenceNeedsACompleteUntruncatedKnownApplicationRead() {
         val gone = PlanCondition.Gone(PlanSelector.Literal(text = "absent"))
         for (current in listOf(frame(emptyList(), complete = false), frame(emptyList(), hidden = 2),

@@ -49,7 +49,7 @@ internal object BackgroundRuntime {
                 checkable = false, scroll = 0, horizontal = false, viewId = e.viewId, sensitiveWord = null,
                 listId = parent, parentId = null, fingerprint = key, key = key,
                 description = null, value = null, focused = e.isEditable && fact.focused,
-                nativeSensitive = e.sensitive)
+                nativeSensitive = e.sensitive, enabled = "不可用" !in e.states) // l10n:keep native state matcher
         }
         // The wire selects one application window. Zero groups that window locally; it is not a native window id.
         val formatted = FormattedScreen(snapshot.text, elements, elements.count { it.label.isNotEmpty() },

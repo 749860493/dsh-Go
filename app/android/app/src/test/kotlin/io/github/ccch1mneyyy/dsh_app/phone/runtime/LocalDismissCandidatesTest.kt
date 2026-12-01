@@ -9,10 +9,10 @@ class LocalDismissCandidatesTest {
     private val bounds = Box(0, 0, 400, 800)
     private fun button(label: String, y: Int = 10, viewId: String? = null, description: String? = null,
                        clickable: Boolean = true, checkable: Boolean = false, role: String? = null,
-                       editable: Boolean = false, password: Boolean = false) = UiNode(
+                       editable: Boolean = false, password: Boolean = false, enabled: Boolean = true) = UiNode(
         text = label, className = "android.widget.Button", bounds = Box(10, y, 200, y + 30),
         clickable = clickable, checkable = checkable, roleHint = role, editable = editable,
-        password = password, desc = description, viewId = viewId)
+        password = password, desc = description, viewId = viewId, enabled = enabled)
 
     private fun frame(vararg nodes: UiNode, secure: Boolean = false, secret: Boolean = false,
                       secondWindow: UiNode? = null): RuntimeFrame {
@@ -55,6 +55,14 @@ class LocalDismissCandidatesTest {
     @Test fun unrelatedPageTextDoesNotCreateAnotherActionCandidate() {
         val current = frame(button("跳过"), button("普通内容", 100), button("跳过", 200, clickable = false))
         assertEquals(1, LocalDismissCandidates.find(current)?.id)
+    }
+
+    @Test fun disabledControlsCannotEndTheWaitBeforeTheyBecomeAvailable() {
+        val disabled = frame(button("Skip", enabled = false))
+        assertTrue(disabled.snapshot.text.contains("不可用"))
+        assertFalse(disabled.formatted.elements.single().enabled)
+        assertNull(LocalDismissCandidates.find(disabled))
+        assertNotNull(LocalDismissCandidates.find(frame(button("Skip"))))
     }
 
     @Test fun sensitiveViewIdsAndDescriptionsNeverReceiveAnAutomaticTap() {

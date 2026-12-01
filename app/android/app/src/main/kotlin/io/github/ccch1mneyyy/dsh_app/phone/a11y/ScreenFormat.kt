@@ -84,6 +84,7 @@ class ScreenElement(
     val focused: Boolean = false,
     /** Existing peer sensitivity evidence when the matching word itself is not transmitted. */
     internal val nativeSensitive: Boolean = false,
+    internal val enabled: Boolean = true,
 )
 
 class FormattedScreen(
@@ -317,6 +318,7 @@ object ScreenFormat {
                 else -> content
             },
             focused = kind == ElementKind.INPUT && node.focused,
+            enabled = node.enabled,
         )
     }
 
