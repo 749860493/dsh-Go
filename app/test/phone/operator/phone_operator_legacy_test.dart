@@ -373,11 +373,15 @@ void main() {
     final unfocused = page('s1', '  [1] 按钮 Next', 1);
     final partial = '$unfocused\n提示：部分窗口或元素读不到，当前观测不完整。';
     final multiple = page('s1', '  [1] 输入框 One "a" 已聚焦\n  [2] 输入框 Two "b" 已聚焦', 2);
+    final quotedValue = page('s1', '  [1] 输入框 Field "said "yes"" 已聚焦', 1);
+    final literalValue = page('s1', '  [1] 输入框 Field "literal 已聚焦"', 1);
     for (final (screen, optional, outcome) in [
       (unfocused, true, PhoneOperatorOutcome.skipped),
       (unfocused, false, PhoneOperatorOutcome.unknown),
       (partial, true, PhoneOperatorOutcome.unknown),
       (multiple, true, PhoneOperatorOutcome.unknown),
+      (quotedValue, true, PhoneOperatorOutcome.unknown),
+      (literalValue, true, PhoneOperatorOutcome.skipped),
       (cart, true, PhoneOperatorOutcome.done),
     ]) {
       final h = Harness([PhoneOperatorToolOutput(updated)]);

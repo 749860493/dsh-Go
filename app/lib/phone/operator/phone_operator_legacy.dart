@@ -183,8 +183,13 @@ class PhoneOperatorLegacy {
           );
         }
       } else if (step.action == 'type') {
-        final focused = before.elements.where((e) => e.role == '输入框' && e.focused).toList();
-        if (focused.isEmpty && !before.partial && json['optional'] == true) {
+        final inputs = before.elements.where((e) => e.role == '输入框');
+        final focused = inputs.where((e) => e.focused).toList();
+        // Unescaped quotes can leave the native focus state in an input's unparsed label.
+        if (json['optional'] == true &&
+            focused.isEmpty &&
+            !before.partial &&
+            !inputs.any((e) => e.value == null && e.label.contains('已聚焦'))) {
           return PhoneOperatorStepResult(PhoneOperatorOutcome.skipped, current);
         }
         if (focused.length != 1) throw _unsupported;
