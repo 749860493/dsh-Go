@@ -270,6 +270,24 @@ void main() {
       expect(original.scripts.where((s) => s.startsWith('window.__dshAppOpen &&')), isEmpty);
     });
 
+    testWidgets('an old loading page cannot flush navigation after the host leaves and returns', (tester) async {
+      final container = await _pumpHome(tester, _windows.first);
+      final original = _page;
+      original.start();
+      container.read(currentSessionProvider.notifier).select('old-loading');
+      await tester.pump(); // The frame hands the jump to the still-loading page.
+
+      final hosts = container.read(activeHostProvider.notifier);
+      hosts.select(const HostRef.ssh('studio'));
+      hosts.select(HostRef.local);
+      original.finish(); // The old WebView answers before Flutter rebuilds the host.
+      await tester.idle();
+      expect(original.scripts.where((s) => s.startsWith('window.__dshAppOpen &&')), isEmpty);
+      await tester.pump();
+      await _finishWebPage(tester);
+      expect(_opened(), isEmpty);
+    });
+
     testWidgets('a session selected before the same host page is ready opens once', (tester) async {
       var ready = false;
       final container = await _pumpHome(
