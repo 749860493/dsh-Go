@@ -57,10 +57,19 @@ class PhoneOperatorScreen {
 }
 
 class PhoneOperatorContext {
-  PhoneOperatorContext(this.goal, this.hint, PhoneOperatorScreen initial) : _screens = [initial];
+  PhoneOperatorContext(
+    this.goal,
+    this.hint,
+    PhoneOperatorScreen initial, {
+    this.previousCompletedSteps = const [],
+    this.previousStepsTruncated = false,
+  }) : _screens = [initial];
 
   final String goal;
   final String? hint;
+  final List<String> previousCompletedSteps;
+  final bool previousStepsTruncated;
+  final List<String> confirmedActions = [];
   final List<String> steps = [];
   final List<String> collected = [];
   final List<String> _pendingData = [];
@@ -90,6 +99,8 @@ class PhoneOperatorContext {
     return jsonEncode({
       'goal': goal,
       if (hint != null && hint!.isNotEmpty) 'hint': hint,
+      if (previousCompletedSteps.isNotEmpty) 'previous_completed_steps': previousCompletedSteps,
+      if (previousStepsTruncated) 'previous_steps_truncated': true,
       'steps': steps,
       'screens': [for (final screen in _screens) screen.text],
       if (data.isNotEmpty) 'collected_data': data,

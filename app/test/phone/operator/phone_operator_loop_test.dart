@@ -41,6 +41,31 @@ class _Run {
 }
 
 void main() {
+  test('a full earlier history leaves all 32 steps of a new invocation available', () async {
+    final calls = <Map>[];
+    var reads = 0;
+    final result = await runPhoneOperator(
+      goal: '继续检查',
+      hint: '继续',
+      initialScreen: _screen(1, '本次初屏'),
+      previousCompletedSteps: List.filled(32, 'tap'),
+      maxSteps: 32,
+      cancellation: PhoneOperatorCancellation(),
+      timeBudget: const Duration(seconds: 5),
+      request: (_, input, _) {
+        calls.add(jsonDecode(input) as Map);
+        return Stream.value('{"do":"read"}\n' * (calls.length == 1 ? 30 : 3));
+      },
+      execute: (_, _, _) async =>
+          PhoneOperatorStepResult(PhoneOperatorOutcome.done, _screen(reads + 2, '当前页面 ${++reads}')),
+    );
+    expect(reads, 32);
+    expect(result.reason, contains('步数预算'));
+    expect(result.confirmedActions, List.filled(32, 'read'));
+    expect(calls.map((c) => (c['steps'] as List).length), [0, 30]);
+    expect(calls.every((c) => (c['previous_completed_steps'] as List).length == 32), true);
+  });
+
   test('a skipped optional control does not reset a repeated failed attempt', () async {
     final run = _Run();
     var observed = _screen(1, '首页');

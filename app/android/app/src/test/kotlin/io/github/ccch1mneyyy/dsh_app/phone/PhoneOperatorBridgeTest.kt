@@ -77,8 +77,8 @@ class PhoneOperatorBridgeTest {
     private lateinit var finish: (ToolOutput?) -> Unit
     private val cancelled = CompletableFuture<String>()
     private val host = object : PhoneOperatorBridge.Client {
-        override fun start(arguments: Map<String, Any?>, complete: (ToolOutput?) -> Unit) {
-            finish = complete
+        override fun start(arguments: Map<String, Any?>, complete: (Any?) -> Unit) {
+            finish = { output -> complete(output?.let { mapOf("text" to it.text, "isError" to it.isError) }) }
             start.complete(arguments)
         }
         override fun cancel(invocation: String) { cancelled.complete(invocation) }
@@ -105,6 +105,95 @@ class PhoneOperatorBridgeTest {
         bridge.step(host, id, name, args) { result.complete(it) }
         return result.get(3, TimeUnit.SECONDS)
     }
+    @Test fun aHandoffResumesOnlyTheSameOwnerAndGoalAndClearsAfterCompletion() {
+        val expected = listOf("read", "type")
+        var result: Map<String, Any?> = mapOf("text" to "handoff", "isError" to false, "continuationSteps" to expected)
+        lateinit var received: Map<String, Any?>
+        val client = object : PhoneOperatorBridge.Client {
+            override fun start(arguments: Map<String, Any?>, complete: (Any?) -> Unit) {
+                received = arguments
+                complete(result)
+            }
+            override fun cancel(invocation: String) {}
+        }
+        bridge.attach(client)
+        var count = 0
+        fun invoke(goal: String, hint: String? = null, run: String = "run-A", registry: PhoneTaskSessions = sessions): List<*>? {
+            val from = PhoneCaller("session", run, "call-${++count}", 1)
+            val args = mutableMapOf<String, Any?>("goal" to goal)
+            if (hint != null) args["hint"] = hint
+            val work = bridge.admit(McpServer.Dispatch.Call(1, "task", args, from, server), registry)
+            assertFalse(toolResult(work.run()).isError)
+            return received["previousCompletedSteps"] as? List<*>
+        }
+        try {
+            assertNull(invoke("original"))
+            assertEquals(expected, invoke("original", "continue"))
+            assertNull(invoke("different", "continue"))
+            assertNull(invoke("different", "  "))
+            result = mapOf("text" to "done", "isError" to false)
+            assertEquals(expected, invoke("different", "continue"))
+            assertNull(invoke("different", "continue"))
+            result = mapOf("text" to "handoff", "isError" to false, "continuationSteps" to List(32) { "tap" })
+            assertNull(invoke("bounded"))
+            result = mapOf("text" to "handoff", "isError" to false, "continuationSteps" to listOf("wait"))
+            assertEquals(List(32) { "tap" }, invoke("bounded", "continue"))
+            assertEquals(List(31) { "tap" } + "wait", invoke("bounded", "continue"))
+            assertEquals(true, received["previousStepsTruncated"])
+            result = mapOf("text" to "handoff", "isError" to false, "continuationSteps" to listOf("read", "private text"))
+            invoke("invalid")
+            assertNull(invoke("invalid", "continue"))
+            result = mapOf("text" to "handoff", "isError" to false, "continuationSteps" to expected)
+            assertNull(invoke("original"))
+            bridge.endRun("session", "run-A")
+            sessions.settleEnd(checkNotNull(sessions.admitEnd("session", "run-A")))
+            assertNull(invoke("original", "continue", run = "run-B"))
+            val newLegacy = PhoneTasks()
+            val resetRegistry = PhoneTaskSessions(clock::get, AtomicLong(1)::incrementAndGet,
+                { tasks, _ -> core(tasks) }, newLegacy, core(newLegacy))
+            val originalId = received["taskId"]
+            assertNull(invoke("original", "continue", run = "run-B", registry = resetRegistry))
+            assertEquals(originalId, received["taskId"])
+            assertEquals(count, reads.get())
+        } finally { bridge.detach(client) }
+    }
+
+    @Test fun releasingTheClientOrRunForgetsHistoryAndAnOldCallbackCannotReplaceTheNewHistory() {
+        var next = listOf("read")
+        val callbacks = mutableListOf<(Any?) -> Unit>()
+        lateinit var received: Map<String, Any?>
+        val client = object : PhoneOperatorBridge.Client {
+            override fun start(arguments: Map<String, Any?>, complete: (Any?) -> Unit) {
+                received = arguments
+                callbacks += complete
+                complete(mapOf("text" to "handoff", "isError" to false, "continuationSteps" to next))
+            }
+            override fun cancel(invocation: String) {}
+        }
+        var serial = 0
+        fun invoke(): List<*>? {
+            val from = PhoneCaller("session", "run-A", "call-${++serial}", 1)
+            val work = bridge.admit(McpServer.Dispatch.Call(1, "task", mapOf("goal" to "目标", "hint" to "继续"), from, server), sessions)
+            assertFalse(toolResult(work.run()).isError)
+            return received["previousCompletedSteps"] as? List<*>
+        }
+        bridge.attach(client)
+        try {
+            assertNull(invoke())
+            val stale = callbacks.single()
+            bridge.detach(client)
+            bridge.attach(client)
+            next = listOf("collect")
+            assertNull(invoke())
+            stale(mapOf("text" to "late", "isError" to false, "continuationSteps" to listOf("type")))
+            assertEquals(listOf("collect"), invoke())
+            bridge.retire()
+            assertNull(invoke())
+            bridge.endRun("session", "run-A")
+            assertNull(invoke())
+        } finally { bridge.detach(client) }
+    }
+
     @After fun close() { bridge.detach(host); pool.shutdownNow(); worker.shutdown() }
 
     @Test fun allowedAndDeniedStepsUseTheSameManagedOwnerAndExistingConfirmation() {

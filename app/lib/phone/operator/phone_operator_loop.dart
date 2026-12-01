@@ -75,6 +75,7 @@ class PhoneOperatorStepResult {
 class PhoneOperatorResult {
   PhoneOperatorResult._(this.completed, this.reason, this.evidence, PhoneOperatorContext context)
     : steps = List.unmodifiable(context.steps),
+      confirmedActions = List.unmodifiable(context.confirmedActions),
       collected = List.unmodifiable(context.collected),
       goal = context.goal,
       screen = context.current;
@@ -85,6 +86,7 @@ class PhoneOperatorResult {
   final String goal;
   final List<String> steps;
   final List<String> collected;
+  final List<String> confirmedActions;
   final PhoneOperatorScreen screen;
 
   // l10n:keep tool result for the calling model
@@ -101,6 +103,8 @@ class PhoneOperatorResult {
 Future<PhoneOperatorResult> runPhoneOperator({
   required String goal,
   String? hint,
+  List<String> previousCompletedSteps = const [],
+  bool previousStepsTruncated = false,
   required PhoneOperatorScreen initialScreen,
   required Stream<String> Function(String rules, String input, PhoneOperatorCancellation round) request,
   required Future<PhoneOperatorStepResult> Function(
@@ -120,7 +124,13 @@ Future<PhoneOperatorResult> runPhoneOperator({
   final task = PhoneOperatorCancellation();
   final removeCancel = cancellation.onCancel(task.cancel);
   final timer = Timer(timeBudget, task.cancel);
-  final context = PhoneOperatorContext(goal, hint, initialScreen);
+  final context = PhoneOperatorContext(
+    goal,
+    hint,
+    initialScreen,
+    previousCompletedSteps: previousCompletedSteps,
+    previousStepsTruncated: previousStepsTruncated,
+  );
   final seen = {initialScreen.identity};
   var previousRepeated = false;
   String? previousFailure;
@@ -166,6 +176,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
                 context.record('${step.action} → unknown', context.current);
                 return handoff('未收到动作结果，勿重试；所附为最后确认的屏幕'); // l10n:keep
               }
+              if (result.outcome == PhoneOperatorOutcome.done) context.confirmedActions.add(step.action);
               final summary = _summary(step, result);
               context.record(summary, result.screen, data: result.data, withholdCollected: result.withholdCollected);
               if (interrupted() case final reason?) {

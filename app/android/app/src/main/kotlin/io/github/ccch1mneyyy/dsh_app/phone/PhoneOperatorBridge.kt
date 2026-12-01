@@ -2,13 +2,15 @@ package io.github.ccch1mneyyy.dsh_app.phone
 
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlanResult
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
+import java.lang.ref.WeakReference
+import java.security.MessageDigest
 import java.util.UUID
 
 /** The engine's original MCP call drives the loop, without occupying a device execution lane between steps. */
 internal class PhoneOperatorBridge(private val clock: () -> Long) {
     interface Client {
         /** A null completion means the channel could not deliver a valid Dart tool result. */
-        fun start(arguments: Map<String, Any?>, complete: (ToolOutput?) -> Unit)
+        fun start(arguments: Map<String, Any?>, complete: (Any?) -> Unit)
         fun cancel(invocation: String)
     }
 
@@ -21,11 +23,18 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
         }
     }
 
+    private data class Continuation(val task: WeakReference<PhoneTasks>, val owner: PhoneTasks.Owner, val goalKey: ByteArray,
+                                    val actions: List<String>, val truncated: Boolean)
+    // Each admission gets a fresh slot. An end, detach or successor removes the old
+    // slot, so a late callback on its Run can never publish into another invocation.
+    private class Slot(@Volatile var history: Continuation? = null)
+    private val continuations = mutableMapOf<Pair<String, String>, Slot>()
     private val runs = mutableMapOf<String, Run>()
     private var client: Client? = null
 
     fun attach(value: Client) {
         val retired = synchronized(this) {
+            if (client !== value) continuations.clear()
             client = value
             runs.values.filter { it.client !== value }
         }
@@ -34,7 +43,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
 
     fun detach(value: Client) {
         val retired = synchronized(this) {
-            if (client === value) client = null
+            if (client === value) { client = null; continuations.clear() }
             runs.values.filter { it.client === value }
         }
         retired.forEach { it.cancel(unavailable()) }
@@ -42,12 +51,15 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
 
     /** Fence the model response at host end admission, before asynchronous native cleanup. */
     fun endRun(session: String, run: String) {
-        val current = synchronized(this) { runs.values.firstOrNull { it.caller.sessionId == session && it.caller.runId == run } }
+        val current = synchronized(this) {
+            continuations.remove(session to run)
+            runs.values.firstOrNull { it.caller.sessionId == session && it.caller.runId == run }
+        }
         current?.cancel(stopped())
     }
 
     fun retire() {
-        val old = synchronized(this) { runs.values.toList() }
+        val old = synchronized(this) { continuations.clear(); runs.values.toList() }
         old.forEach { it.cancel(stopped()) }
     }
 
@@ -64,12 +76,18 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             return reject(ToolOutput("这个任务已有快档操作正在执行。", true)) // l10n:keep agent tool result
         val first = sessions.admit(caller)
         if (first.task == null) return reject(ToolOutput(checkNotNull(first.refusal), true))
-        val run = Run(host, caller, sessions, first, goal)
+        val scope = caller.sessionId to caller.runId
+        val slot = Slot()
+        val previous = continuations.put(scope, slot)?.history
+        val run = Run(host, caller, sessions, first, goal, previous, slot)
         runs[run.id] = run
         return PhoneCallWork(
             invoke = { call.run { _, _, _ ->
                 try { run.execute(call.args["hint"] as? String) }
-                finally { synchronized(this) { runs.remove(run.id) } }
+                finally { synchronized(this) {
+                    runs.remove(run.id)
+                    if (slot.history == null) continuations.remove(scope, slot)
+                } }
             } },
             remainingMs = run::remaining,
             expiredReply = { call.run { _, _, _ -> run.cancelAndReport(timeout()) } },
@@ -96,7 +114,8 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
     }
 
     private inner class Run(val client: Client, val caller: PhoneCaller, val sessions: PhoneTaskSessions,
-                            val first: PhoneTaskSessions.Admission, val goal: String) {
+                            val first: PhoneTaskSessions.Admission, val goal: String,
+                            val previous: Continuation?, val slot: Slot) {
         val id = UUID.randomUUID().toString()
         private val record = checkNotNull(first.task)
         private val task = record.tasks
@@ -217,7 +236,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
 
         fun cancelAndReport(reason: ToolOutput): ToolOutput {
             cancel(reason)
-            return synchronized(lock) { handoff(reason) }
+            return synchronized(lock) { slot.history = null; handoff(reason) }
         }
 
         fun execute(hint: String?): ToolOutput {
@@ -257,10 +276,18 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                         "background" to background, "deadlineRemainingMs" to remaining(),
                         "supportsRun" to (PhoneToolCatalog.RUN in PhoneToolCatalog.names), "runResultVersion" to 1,
                         "supportsTargetSensitivity" to true)
+                    request["supportsContinuation"] = true
+                    val resumed = previous?.takeIf { !hint.isNullOrBlank() && it.task.get() === task && task.isCurrent(it.owner) &&
+                        it.goalKey.contentEquals(goalKey(goal)) }
+                    if (resumed != null) {
+                        request["previousCompletedSteps"] = resumed.actions
+                        if (resumed.truncated) request["previousStepsTruncated"] = true
+                    }
                     if (hint != null) request["hint"] = hint
                     started = true
                     // Client posts to main; this orders start before a racing cancel, without waiting for Dart.
-                    client.start(request) { result ->
+                    client.start(request) { value ->
+                        val result = dartResult(value)
                         if (result == null) {
                             cancel(if (remaining() == 0L) timeout() else unavailable())
                             return@start
@@ -272,6 +299,9 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                                     !task.isCurrent(owner) || task.admissionEpoch() != first.scopeEpoch -> stopped()
                                     task.isPaused -> paused()
                                     else -> null
+                                }
+                                if (failure == null && !result.isError) {
+                                    slot.history = continuation(task, owner, goal, resumed, (value as Map<*, *>)["continuationSteps"])
                                 }
                                 terminal = { if (failure == null) result else handoff(failure) }
                             }
@@ -323,6 +353,21 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
     }
 
     companion object {
+        private const val maxRemembered = 32
+        private fun continuation(task: PhoneTasks, owner: PhoneTasks.Owner, goal: String,
+                                 previous: Continuation?, steps: Any?): Continuation? {
+            if (steps !is List<*> || steps.size > maxRemembered || steps.any { it !in runActions }) return null
+            val actions = previous?.actions.orEmpty() + steps.filterIsInstance<String>()
+            if (actions.isEmpty()) return null
+            return Continuation(WeakReference(task), owner, goalKey(goal), actions.takeLast(maxRemembered),
+                previous?.truncated == true || actions.size > maxRemembered)
+        }
+
+        // Hash every UTF-16 code unit. A goal may contain private input or an unpaired surrogate.
+        private fun goalKey(goal: String): ByteArray = MessageDigest.getInstance("SHA-256").run {
+            for (c in goal) { update((c.code ushr 8).toByte()); update(c.code.toByte()) }
+            digest()
+        }
         private val screenHeader = Regex("""(?:\A|\n\n)(屏幕 [sb]\d+ · )""") // l10n:keep native screen heading
         private val deltaMarker = Regex("""(?m)^（(?:与 |只列变化：其余 \d+ 项与 )[sb]\d+ 相同，编号不变）$""") // l10n:keep native digest
         private val runActions = setOf("read", "open", "tap", "type", "scroll", "key", "wait", "collect")

@@ -206,7 +206,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
         val channel = MethodChannel(binding.binaryMessenger, "dsh/phone/operator")
         val bridge = control.operatorBridge
         val client = object : PhoneOperatorBridge.Client {
-            override fun start(arguments: Map<String, Any?>, complete: (ToolOutput?) -> Unit) {
+            override fun start(arguments: Map<String, Any?>, complete: (Any?) -> Unit) {
                 main.post {
                     val id = arguments.getValue("invocation") as String
                     if (!attached || operatorClient !== this || !bridge.canDeliverStart(this, id)) {
@@ -215,7 +215,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
                     }
                     try {
                         channel.invokeMethod("operatorStart", arguments, object : MethodChannel.Result {
-                            override fun success(value: Any?) = complete(PhoneOperatorBridge.dartResult(value))
+                            override fun success(value: Any?) = complete(value)
                             override fun notImplemented() = complete(null)
                             override fun error(code: String, message: String?, details: Any?) = complete(null)
                         })

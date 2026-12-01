@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'phone_operator_legacy.dart';
 import 'phone_operator_loop.dart';
 import 'phone_operator_model.dart';
+import 'phone_operator_plan.dart';
 import 'phone_operator_request_log.dart';
 
 /// A single subscription to the cached Flutter engine, with independent cancellation for each MCP call.
@@ -123,12 +124,26 @@ class PhoneOperatorBridge {
         return stoppedHandoff();
       }
       enteredLoop = true;
+      const stepBudget = 32;
+      final resume = args['supportsContinuation'] == true;
+      final prior = args['previousCompletedSteps'];
+      final history =
+          resume &&
+              hint is String &&
+              hint.trim().isNotEmpty &&
+              prior is List &&
+              prior.length <= stepBudget &&
+              prior.every(PhoneOperatorStep.isAction)
+          ? List<String>.from(prior)
+          : const <String>[];
       final result = await runPhoneOperator(
+        previousCompletedSteps: history,
+        previousStepsTruncated: history.isNotEmpty && args['previousStepsTruncated'] == true,
         goal: goal,
         hint: hint as String?,
         initialScreen: start.screen,
         // Product step ceiling per fast invocation, independent of the native wall-clock deadline.
-        maxSteps: 32,
+        maxSteps: stepBudget,
         timeBudget: remaining,
         cancellation: task,
         request: (rules, input, round) => streamPhoneOperatorModel(
@@ -154,7 +169,11 @@ class PhoneOperatorBridge {
           }
         },
       );
-      return {'text': result.message, 'isError': false};
+      return {
+        'text': result.message,
+        'isError': false,
+        if (resume && !result.completed && !task.isCancelled) 'continuationSteps': result.confirmedActions,
+      };
     } on Object {
       // If the loop failed to produce a valid handoff, native retains its confirmed steps and last screen.
       if (enteredLoop) throw StateError('phone operator did not return a result');

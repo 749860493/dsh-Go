@@ -82,6 +82,36 @@ void main() {
     messenger.setMockMethodCallHandler(channel, null);
   });
 
+  test('hinted continuation keeps prior actions separate and only returns newly confirmed action names', () async {
+    final inputs = <Map>[];
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () => MockClient((request) async {
+        final wire = jsonDecode(request.body) as Map;
+        inputs.add(jsonDecode(wire['messages'].last['content'] as String) as Map);
+        return response(
+          '{"do":"tap","on":{"text":"absent"},"optional":true}\n{"do":"read"}\n{"handoff":"need a hint"}\n',
+        );
+      }),
+    )..attach();
+    final history = List.filled(32, 'type');
+    final responseMap = await push('operatorStart', {
+      ...start('resume'),
+      'supportsContinuation': true,
+      'hint': '根据当前屏幕继续',
+      'previousCompletedSteps': history,
+      'previousStepsTruncated': true,
+    }) as Map;
+    expect(inputs.single['previous_completed_steps'], history);
+    expect(inputs.single['previous_steps_truncated'], true);
+    expect(inputs.single['steps'], isEmpty);
+    expect(inputs.single['screens'], [page('s1', '列表')]);
+    expect(responseMap['continuationSteps'], ['read']);
+    expect(calls.where((c) => c.method == 'operatorStep').map((c) => c.arguments['name']), ['screen']);
+    expect(responseMap['text'], contains('tap'));
+  });
+
   test('only the current native ordinary tap can release the next buffered action without an expectation', () async {
     final actions = <String>[], rules = <String>[];
     var action = 'tap';
@@ -141,9 +171,11 @@ void main() {
         'supportsRun': true,
         'runResultVersion': 1,
         'supportsTargetSensitivity': capability,
+        'supportsContinuation': true,
       }) as Map;
       expect(actions, allowed ? [kind, 'key'] : [kind], reason: '$kind/$risk/$capability');
       expect(result['text'], contains(allowed ? '后续步骤已收到' : 'unknown'));
+      expect(result['continuationSteps'], allowed ? ['tap', 'key'] : isEmpty);
       expect(rules.last.contains('每次 tap 都要带 expect'), capability != true);
     }
     expect(rules, hasLength(6));
