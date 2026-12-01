@@ -351,6 +351,57 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    private fun lateFinalInputRevocation(legacy: Boolean) {
+        Fixture().use { f ->
+            f.main.nodes = listOf(input())
+            f.main.resolvedTarget = { it.copy(inputLabel = "native_account_name") }
+            f.afterRuntimeFrame = {
+                if (f.main.counter == 2) {
+                    // The post-action publish already took its allowed policy snapshot.
+                    // Dispatch is still readable; only the final result snapshot denies it.
+                    f.policyReadCountdown = 2
+                    f.afterRuntimeFrame = {}
+                }
+            }
+            val out = if (legacy) {
+                f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+                f.core.call(PhoneToolCatalog.TYPE, mapOf("screen" to "s1", "id" to 1, "text" to "private input"))
+            } else f.core.call(PhoneToolCatalog.RUN,
+                mapOf("steps" to listOf(mapOf("do" to "type", "text" to "private input"))))
+            val result = out.nativePlanResult!!
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertTrue("sample.app" in f.policies.denyPackages)
+            assertNull(result.steps.single().inputLabel)
+            assertEquals(false, result.steps.single().targetSensitive)
+            assertEquals(1, f.actions.size)
+            assertEquals(2, f.main.reads)
+        }
+    }
+
+    @Test fun aLateFinalPolicyRevocationClearsTheRunInputName() = lateFinalInputRevocation(false)
+
+    @Test fun aLateFinalPolicyRevocationClearsTheLegacyInputName() = lateFinalInputRevocation(true)
+
+    @Test fun aDeniedOriginalInputSourceCannotBeReplacedByTheAllowedFinalPage() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(input())
+            f.main.resolvedTarget = { it.copy(inputLabel = "native_name_from_a") }
+            f.afterAction = {
+                f.main.packageName = "next.app"
+                f.main.nodes = listOf(button("完成"))
+                f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+            }
+            f.run(mapOf("do" to "type", "text" to "private input", "submit" to true))
+            val result = f.lastOutput!!.nativePlanResult!!
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals("next.app", result.steps.single().packageAfter)
+            assertEquals(false, result.steps.single().targetSensitive)
+            assertNull(result.steps.single().inputLabel)
+            assertEquals(1, f.actions.size)
+            assertEquals(2, f.main.reads)
+        }
+    }
+
     @Test fun aPageChangeDuringConfirmationDoesNotSatisfyChanged() {
         Fixture().use { f ->
             f.answer = { f.main.nodes = listOf(button("继续"), button("确认期间先变的页面", 60)); Decision.ALLOW_ONCE }
