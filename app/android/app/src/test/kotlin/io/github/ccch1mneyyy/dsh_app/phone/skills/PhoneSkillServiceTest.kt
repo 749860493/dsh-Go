@@ -5,6 +5,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlanResult
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanStepResult
 import java.io.File
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
@@ -233,5 +234,61 @@ class PhoneSkillServiceTest {
         assertTrue(obstruction.delete())
         assertTrue(mirror.delete())
         assertEquals(1L, s.get(saved.document.name).status.uses)
+    }
+
+    private fun openOnlyReplay(readBody: Boolean) {
+        val s = store()
+        val script = PhoneSkillScript.parse(mapOf("version" to 1, "revision" to 1,
+            "parameters" to emptyList<Any>(), "apps" to listOf(mapOf("package" to traceApp)),
+            "steps" to List(3) { mapOf("do" to "open", "app" to traceApp) }))
+        val saved = s.accept(s.putDraft(document, PhoneSkillOrigin(key.session, owner.taskId), script = script.toMap()).id)
+        if (readBody) follow(s, saved)
+        val epoch = start()
+        val ready = PhoneSkillScriptReplay(s).prepare(document.name, emptyMap<String, String>()) as
+            PhoneSkillScriptReplay.Preparation.Ready
+        val use = runs.beginScript(owner, ready.readStamp)
+        repeat(3) { trace.finish(trace.beginOpen(owner, PhoneScreen.MAIN, traceApp), true, false, true) }
+        runs.finishScript(use)
+        ready.settle(PhonePlanResult(PlanOutcome.DONE, steps = List(3) { PlanStepResult(it + 1, "open", packageAfter = traceApp) }))
+        val drained = finish(epoch)
+        assertTrue(drained.trace.canLearn)
+        assertTrue(drained.replayOnly)
+        assertTrue(service.engine(mapOf("op" to "finish", "draft" to true, "observationComplete" to true), s, epoch, drained).isEmpty())
+        assertEquals(1L, s.get(document.name).status.uses)
+        assertTrue(s.list().drafts.isEmpty())
+    }
+
+    @Test fun anOpenOnlyScriptReadFromItsBodyDoesNotCreateAnotherDraft() = openOnlyReplay(true)
+
+    @Test fun anOpenOnlyScriptWithoutABodyReadDoesNotCreateAnotherDraft() = openOnlyReplay(false)
+
+    @Test fun ordinaryOpensWithoutAScriptKeepTheExistingLearningPath() {
+        val s = store()
+        val epoch = start()
+        repeat(3) { trace.finish(trace.beginOpen(owner, PhoneScreen.MAIN, traceApp), true, false, true) }
+        val drained = finish(epoch)
+        assertFalse(drained.replayOnly)
+        val reply = service.engine(mapOf("op" to "finish", "draft" to true, "observationComplete" to true), s, epoch, drained)
+        assertTrue(reply["ticket"] is String)
+    }
+
+    @Test fun anOutsideOpenBeforeOrAfterAScriptDoesNotCountTheScriptAgain() {
+        val s = store()
+        installScript(s)
+        for (before in listOf(true, false)) {
+            val saved = s.get(document.name)
+            follow(s, saved)
+            val epoch = start()
+            fun open() = trace.finish(trace.beginOpen(owner, PhoneScreen.MAIN, traceApp), true, false, true)
+            if (before) open()
+            scriptedAction(s, saved)
+            if (!before) open()
+            val drained = finish(epoch)
+            assertTrue(drained.replayOnly)
+            assertEquals(saved.document, drained.followed)
+            assertTrue(service.engine(mapOf("op" to "finish", "draft" to true, "observationComplete" to true), s, epoch, drained).isEmpty())
+            assertEquals(saved.status.uses + 1, s.get(document.name).status.uses)
+            assertTrue(s.list().drafts.isEmpty())
+        }
     }
 }

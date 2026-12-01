@@ -204,8 +204,73 @@ class PhoneSkillScriptCompilerTest {
         val first = one(mapOf("do" to "type", "text" to value), input, PlanCondition.TextEquals(input, value), "Query")
         val script = ready(together(first, first))
         assertEquals(listOf(PhoneSkillScript.Parameter("Query", "Query")), script.parameters)
-        assertEquals(listOf("replacement", "replacement"), script.bind(mapOf("Query" to "replacement")).steps
-            .map { (it.action as PlanAction.Type).text })
+        val plan = script.bind(mapOf("Query" to "replacement"))
+        assertEquals(listOf("replacement", "replacement"), plan.steps.map { (it.action as PlanAction.Type).text })
+        assertEquals(listOf("replacement", "replacement"), plan.steps.map { (it.expect as PlanCondition.TextEquals).text })
+    }
+
+    @Test fun distinctParametersWithEqualValuesDoNotUseTheCurrentStepToBindObservedText() {
+        val value = "shared-private-value-962"
+        val secondInput = input.copy(viewId = "example:id/second")
+        val first = one(mapOf("do" to "type", "text" to value,
+            "on" to mapOf("view_id" to input.viewId, "role" to "input")), input, done, "Query")
+        for (separateRuns in listOf(true, false)) {
+            val second = one(mapOf("do" to "type", "text" to value,
+                "on" to mapOf("view_id" to secondInput.viewId, "role" to "input"),
+                "expect" to mapOf("text_equals" to mapOf(
+                    "on" to mapOf("view_id" to input.viewId, "role" to "input"), "text" to value))),
+                secondInput, PlanCondition.TextEquals(input, value), if (separateRuns) "Query" else "SecondQuery")
+            val runs = if (separateRuns) listOf(first, second) else listOf(together(first, second))
+            assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.AMBIGUOUS_PARAMETER),
+                PhoneSkillScriptCompiler.compile(trace(2), runs, apps))
+        }
+    }
+
+    @Test fun equalValuesDoNotChooseTheCurrentParameterForLiteralSelectorsOrContainers() {
+        val value = "shared-private-value-962"
+        val first = one(mapOf("do" to "type", "text" to value), input, done, "Query")
+        for (target in listOf(input.copy(text = value),
+            input.copy(within = PlanSelector.Literal(text = value, role = "list")))) {
+            val second = one(mapOf("do" to "type", "text" to value), target, done, "Query")
+            assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.AMBIGUOUS_PARAMETER),
+                PhoneSkillScriptCompiler.compile(trace(2), listOf(first, second), apps))
+        }
+    }
+
+    @Test fun equalValuesStillBindDistinctExplicitInputSlots() {
+        val value = "shared-private-value-962"
+        val secondInput = input.copy(viewId = "example:id/second")
+        val first = one(mapOf("do" to "type", "text" to value,
+            "on" to mapOf("view_id" to input.viewId, "role" to "input")), input, done, "Query")
+        for (separateRuns in listOf(true, false)) {
+            val secondName = if (separateRuns) "Query_2" else "SecondQuery"
+            val second = one(mapOf("do" to "type", "text" to value,
+                "on" to mapOf("view_id" to secondInput.viewId, "role" to "input")),
+                secondInput, done, if (separateRuns) "Query" else secondName)
+            val runs = if (separateRuns) listOf(first, second) else listOf(together(first, second))
+            val result = PhoneSkillScriptCompiler.compile(trace(2), runs, apps)
+            assertTrue(result.toString(), result is PhoneSkillScriptCompiler.Result.Ready)
+            val script = (result as PhoneSkillScriptCompiler.Result.Ready).script
+            assertEquals(listOf("Query", secondName), script.parameters.map { it.name })
+            val plan = script.bind(mapOf("Query" to "new-first", secondName to "new-second"))
+            assertEquals(listOf("new-first", "new-second"), plan.steps.map { (it.action as PlanAction.Type).text })
+            assertEquals(listOf(input, secondInput), plan.steps.map { (it.action as PlanAction.Type).on })
+            assertEquals(listOf(done, done), plan.steps.map { it.expect })
+            assertFalse(Json.write(script.toMap()).contains(value))
+        }
+    }
+
+    @Test fun equalUrlsStillBindTheirExplicitActionSlots() {
+        val url = "https://example.test/search?q=shared-private-value-962"
+        val run = one(mapOf("do" to "open", "url" to url), observed = done)
+        val script = ready(together(run, run))
+        assertEquals(listOf("url", "url_2"), script.parameters.map { it.name })
+        val first = "https://example.test/search?q=first"
+        val second = "https://example.test/search?q=second"
+        val plan = script.bind(mapOf("url" to first, "url_2" to second))
+        assertEquals(listOf(OpenTarget.Url(first), OpenTarget.Url(second)),
+            plan.steps.map { (it.action as PlanAction.Open).target })
+        assertFalse(Json.write(script.toMap()).contains(url))
     }
 
     @Test fun inputMatchingStructureDoesNotRewriteOperationRoleOrApp() {

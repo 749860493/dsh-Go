@@ -22,9 +22,9 @@ import java.util.Collections
 internal object PhoneSkillScriptCompiler {
     data class Run(val plan: PhonePlan, val result: PhonePlanResult,
         val observations: Map<Int, Observation> = emptyMap())
-    /** Temporary native facts until core supplies its non-JSON post-observation fields. */
+    /** Native facts consumed while the raw call is still transient. */
     data class Observation(val foregroundPackage: String? = null, val observedExpect: PlanCondition? = null,
-        val selection: Selection? = null, val localPopup: Boolean = false)
+        val selection: Selection? = null, val localPopup: Boolean = false, val inputLabel: String? = null)
     data class Selection(val field: Field, val label: String) {
         enum class Field { TEXT, DESC }
     }
@@ -74,7 +74,7 @@ internal object PhoneSkillScriptCompiler {
 
     /** Does not grant learning eligibility. Raw plans/results never escape in the returned value. */
     fun prepareRun(plan: PhonePlan, result: PhonePlanResult, observations: Map<Int, Observation> =
-        result.steps.associate { it.step to Observation(it.packageAfter, it.satisfiedExpect) }): PreparedRun {
+        result.steps.associate { it.step to Observation(it.packageAfter, it.satisfiedExpect, inputLabel = it.inputLabel) }): PreparedRun {
         val safeResult = receiptOnly(plan, result)
         fun failed(reason: Reason) = PreparedRun(RunRecord(plan.screen, safeResult, null, reason), emptyList())
         return try {
@@ -88,7 +88,8 @@ internal object PhoneSkillScriptCompiler {
             val inputs = mutableListOf<InputFingerprint>()
             val named = mutableMapOf<String, Int>()
             val references = mutableMapOf<Pair<Int, String>, String>()
-            fun source(value: String, number: Int, field: String, name: String? = null) {
+            val labels = mutableMapOf<String, MutableSet<String>>()
+            fun source(value: String, number: Int, field: String, name: String? = null, label: String? = null) {
                 if (value.length > PhoneTaskTrace.MAX_BYTES) reject(Reason.LIMIT)
                 val exact = fingerprint(value)
                 val previous = name?.let(named::get)
@@ -102,6 +103,7 @@ internal object PhoneSkillScriptCompiler {
                     name?.let { named[it] = index }
                 }
                 references[number to field] = inputs[index].name
+                label?.let { labels.getOrPut(inputs[index].name) { linkedSetOf() } += it }
             }
             for ((index, step) in plan.steps.withIndex()) {
                 val number = index + 1
@@ -109,7 +111,7 @@ internal object PhoneSkillScriptCompiler {
                 if (actual.action != step.action.name) reject(Reason.UNKNOWN_STEP)
                 if (actual.skipped) reject(Reason.SKIPPED_STEP)
                 when (val action = step.action) {
-                    is PlanAction.Type -> source(action.text, number, "text", actual.textParameter)
+                    is PlanAction.Type -> source(action.text, number, "text", actual.textParameter, observations[number]?.inputLabel)
                     is PlanAction.Open -> if (action.target is OpenTarget.Url) source(action.target.url, number, "url")
                     else -> Unit
                 }
@@ -156,8 +158,9 @@ internal object PhoneSkillScriptCompiler {
                     step.timeoutMs?.let { put("timeout_ms", it) }
                 }
             }
-            val document = scriptDocument(plan.screen, steps, inputs.map { it.name })
-            val script = sanitize(document, inputs, 0, PrivacyScan(inputs))
+            val document = scriptDocument(plan.screen, steps, inputs.map { it.name },
+                labels.mapNotNull { (name, values) -> values.singleOrNull()?.let { name to it } }.toMap())
+            val script = sanitize(document, inputs, PrivacyScan(inputs))
             val receipts = safeResult.copy(steps = immutable(safeResult.steps.map { step ->
                 step.copy(textParameter = references[step.step to "text"])
             }))
@@ -214,8 +217,10 @@ internal object PhoneSkillScriptCompiler {
                 PhoneSkillScript.parse(renamed), null, true), immutable(nextInputs))
             val inputs = prepared.flatMap { it.inputs }
             val scan = PrivacyScan(inputs)
-            val cleaned = prepared.mapIndexed { index, value ->
-                val script = sanitize(checkNotNull(value.record.script).toMap(), inputs, index + 1, scan)
+            val labels = prepared.flatMap { checkNotNull(it.record.script).parameters }.groupBy { it.name }
+                .mapValues { (name, values) -> values.firstOrNull { it.label != name }?.label ?: name }
+            val cleaned = prepared.map { value ->
+                val script = sanitize(checkNotNull(value.record.script).toMap(), inputs, scan, labels)
                 PreparedRun(RunRecord(value.record.screen, value.record.result, script, null, true), value.inputs)
             }
             if (retainedBytes(cleaned) > PhoneTaskTrace.MAX_BYTES) reject(Reason.LIMIT)
@@ -236,7 +241,8 @@ internal object PhoneSkillScriptCompiler {
             val scripts = runs.map { checkNotNull(it.script) }
             if (scripts.sumOf { it.steps.size } > PhonePlanParser.MAX_STEPS) reject(Reason.LIMIT)
             val parameters = scripts.flatMap { it.parameters }.distinctBy { it.name }
-            val document = scriptDocument(screens.single(), scripts.flatMap { it.steps }, parameters.map { it.name }) +
+            val document = scriptDocument(screens.single(), scripts.flatMap { it.steps }, parameters.map { it.name },
+                parameters.associate { it.name to it.label }) +
                 ("apps" to apps.map { it.toMap() })
             Result.Ready(PhoneSkillScript.parse(document))
         } catch (failure: CannotCompile) { Result.Rejected(failure.reason)
@@ -248,7 +254,7 @@ internal object PhoneSkillScriptCompiler {
         steps = immutable(result.steps.take(PhoneTaskTrace.MAX_STEPS).map { step -> step.copy(
             action = step.action.takeIf { it in ACTIONS } ?: "unknown", resolved = null,
             textParameter = if (plan.steps.getOrNull(step.step - 1)?.action is PlanAction.Type) "input_${step.step}" else null,
-            output = null, packageAfter = PhoneTaskTrace.safePackage(step.packageAfter), satisfiedExpect = null,
+            output = null, packageAfter = PhoneTaskTrace.safePackage(step.packageAfter), satisfiedExpect = null, inputLabel = null,
         ) }))
 
     private fun literal(selector: PlanSelector): Map<String, Any?> {
@@ -271,49 +277,52 @@ internal object PhoneSkillScriptCompiler {
     }
 
     private fun parameter(name: String): Map<String, Any?> = mapOf("parameter" to name)
-    private fun scriptDocument(screen: PhoneScreen, steps: List<Map<String, Any?>>, names: List<String>): Map<String, Any?> =
+    private fun scriptDocument(screen: PhoneScreen, steps: List<Map<String, Any?>>, names: List<String>,
+                               labels: Map<String, String> = emptyMap()): Map<String, Any?> =
         mapOf("version" to 1, "revision" to 1, "screen" to screen.name.lowercase(), "steps" to steps,
-            "parameters" to names.distinct().map { mapOf("name" to it, "label" to it) }, "apps" to emptyList<Any>())
+            "parameters" to names.distinct().map { mapOf("name" to it, "label" to (labels[it] ?: it)) }, "apps" to emptyList<Any>())
 
-    private fun sanitize(document: Map<String, Any?>, inputs: List<InputFingerprint>, call: Int,
-                         scan: PrivacyScan): PhoneSkillScript {
+    private fun sanitize(document: Map<String, Any?>, inputs: List<InputFingerprint>, scan: PrivacyScan,
+                         labels: Map<String, String> = (document["parameters"] as List<*>).associate {
+                             objectMap(it).let { parameter -> parameter["name"] as String to parameter["label"] as String }
+                         }): PhoneSkillScript {
         val byName = inputs.associateBy { it.name }
-        fun select(matches: List<InputFingerprint>, step: Int): String {
-            val choices = matches.distinctBy { it.name }
-            return (choices.singleOrNull() ?: choices.filter { it.call == call && step in it.steps }.singleOrNull()
+        fun select(matches: List<InputFingerprint>): String {
+            // The current input slot does not establish the source of another literal.
+            return (matches.distinctBy { it.name }.singleOrNull()
                 ?: reject(Reason.AMBIGUOUS_PARAMETER)).name
         }
-        fun text(value: Any?, step: Int): Any? {
+        fun text(value: Any?): Any? {
             if (value is Map<*, *>) {
                 val old = byName[value["parameter"]] ?: reject(Reason.INVALID_INPUT)
-                return parameter(select(inputs.filter { it.exact == old.exact }, step))
+                return parameter(select(inputs.filter { it.exact == old.exact }))
             }
             val literal = value as? String ?: reject(Reason.INVALID_INPUT)
             val exact = scan.exact(literal)
             val matches = inputs.filter { it.exact == exact }
-            if (matches.isNotEmpty()) return parameter(select(matches, step))
+            if (matches.isNotEmpty()) return parameter(select(matches))
             if (scan.containsPrivate(literal)) reject(Reason.PRIVATE_LITERAL)
             return literal
         }
-        fun selector(raw: Any?, step: Int): Map<String, Any?> = objectMap(raw).mapValues { (key, value) -> when (key) {
-            "text", "desc", "view_id" -> text(value, step)
-            "role" -> if (value in ROLES) value else text(value, step)
-            "in" -> selector(value, step)
+        fun selector(raw: Any?): Map<String, Any?> = objectMap(raw).mapValues { (key, value) -> when (key) {
+            "text", "desc", "view_id" -> text(value)
+            "role" -> if (value in ROLES) value else text(value)
+            "in" -> selector(value)
             "index" -> value
             else -> reject(Reason.INVALID_INPUT)
         } }
-        fun condition(raw: Any?, step: Int): Map<String, Any?> = objectMap(raw).mapValues { (key, value) -> when (key) {
-            "exists", "gone" -> selector(value, step)
-            "text_equals" -> objectMap(value).let { mapOf("on" to selector(it["on"], step), "text" to text(it["text"], step)) }
-            "any", "all" -> (value as? List<*> ?: reject(Reason.INVALID_INPUT)).map { condition(it, step) }
+        fun condition(raw: Any?): Map<String, Any?> = objectMap(raw).mapValues { (key, value) -> when (key) {
+            "exists", "gone" -> selector(value)
+            "text_equals" -> objectMap(value).let { mapOf("on" to selector(it["on"]), "text" to text(it["text"])) }
+            "any", "all" -> (value as? List<*> ?: reject(Reason.INVALID_INPUT)).map(::condition)
             "app", "changed" -> value
             else -> reject(Reason.INVALID_INPUT)
         } }
-        val steps = (document["steps"] as List<*>).mapIndexed { index, raw ->
+        val steps = (document["steps"] as List<*>).map { raw ->
             val step = objectMap(raw)
             step.mapValues { (key, value) -> when (key) {
-                "on" -> selector(value, index + 1)
-                "until", "expect" -> condition(value, index + 1)
+                "on" -> selector(value)
+                "until", "expect" -> condition(value)
                 "app" -> value.also {
                     if (it !is String || PhoneTaskTrace.safePackage(it) == null && scan.containsPrivate(it)) reject(Reason.PRIVATE_LITERAL)
                 }
@@ -331,7 +340,11 @@ internal object PhoneSkillScriptCompiler {
         references(steps)
         require(used.all { it in byName })
         return PhoneSkillScript.parse(document + mapOf("steps" to steps,
-            "parameters" to inputs.map { it.name }.distinct().filter { it in used }.map { mapOf("name" to it, "label" to it) }))
+            "parameters" to inputs.map { it.name }.distinct().filter { it in used }.map { name ->
+                val label = labels[name]?.takeIf { it.length <= 300 && it.isNotBlank() && it.none(Char::isISOControl) }
+                    ?.takeUnless { it != name && scan.containsPrivate(it) } ?: name
+                mapOf("name" to name, "label" to label)
+            }))
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -343,13 +356,19 @@ internal object PhoneSkillScriptCompiler {
             is List<*> -> item.map(::visit)
             else -> item
         }
-        return objectMap(visit(value)) + ("parameters" to names.values.map { mapOf("name" to it, "label" to it) })
+        val parameters = (value["parameters"] as List<*>).map { raw ->
+            val parameter = objectMap(raw)
+            val old = parameter["name"] as String
+            val name = names.getValue(old)
+            mapOf("name" to name, "label" to parameter["label"].let { if (it == old) name else it })
+        }
+        return objectMap(visit(value)) + ("parameters" to parameters)
     }
 
     private fun privateFingerprints(value: String): List<ValueFingerprint> {
         val normalized = Normalizer.normalize(value, Normalizer.Form.NFKC)
         val plain = listOf(value, value.trim(), normalized, normalized.trim()).filter(String::isNotEmpty).distinct()
-        return (plain.map(::fingerprint) + plain.flatMap { input ->
+        return (plain.map { fingerprint(fold(it)).copy(folded = true) } + plain.flatMap { input ->
             val encoded = URLEncoder.encode(input, Charsets.UTF_8.name())
             if (encoded == input) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
                 .map { fingerprint(fold(it)).copy(folded = true) }
@@ -434,7 +453,8 @@ internal object PhoneSkillScriptCompiler {
         val sources = buildList {
             for ((index, row) in rows.withIndex()) {
                 when (val action = row.step.action) {
-                    is PlanAction.Type -> add(Source(index, action.text, row.result.textParameter ?: "input_${index + 1}",
+                    is PlanAction.Type -> add(Source(index, action.text, row.observation.inputLabel ?: row.result.inputLabel
+                        ?: row.result.textParameter ?: "input_${index + 1}",
                         "text", name = row.result.textParameter?.let { row.run to it }))
                     is PlanAction.Open -> if (action.target is OpenTarget.Url) {
                         add(Source(index, action.target.url, "url", "url"))
@@ -460,7 +480,7 @@ internal object PhoneSkillScriptCompiler {
             val encoded = URLEncoder.encode(value, Charsets.UTF_8.name())
             if (encoded == value) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
         }.distinct()
-        fun containsPrivate(value: String) = privateText.any(value::contains) ||
+        fun containsPrivate(value: String) = privateText.any { value.contains(it, ignoreCase = true) } ||
             encodedText.any { value.contains(it, ignoreCase = true) }
         val names = linkedSetOf<String>()
         val named = mutableMapOf<Pair<Int, String>, Binding>()
@@ -482,44 +502,54 @@ internal object PhoneSkillScriptCompiler {
             }
         }
         fun reference(binding: Binding) = mapOf("parameter" to binding.parameter.name)
-        fun exact(value: String, index: Int): Binding? {
+        fun exact(value: String): Binding? {
             val matching = bindings.filter { it.source.value == value }.distinctBy { it.parameter.name }
             return when (matching.size) {
                 0 -> null
                 1 -> matching.single()
-                else -> bindings.filter { it.source.index == index && it.source.value == value }
-                    .distinctBy { it.parameter.name }.singleOrNull() ?: reject(Reason.AMBIGUOUS_PARAMETER)
+                // The current input slot does not establish the source of another literal.
+                else -> reject(Reason.AMBIGUOUS_PARAMETER)
             }
         }
-        fun selector(value: PlanSelector, index: Int): Map<String, Any?> {
-            val literal = value as? PlanSelector.Literal ?: reject(Reason.MISSING_RESOLUTION)
-            val fields = linkedMapOf<String, Any?>()
-            for ((field, text) in listOf("text" to literal.text, "desc" to literal.desc, "view_id" to literal.viewId)) {
-                if (text == null) continue
-                val parameter = exact(text, index)
-                // Literal retention is a policy; equal text alone does not establish semantic provenance.
-                if (parameter != null) fields[field] = reference(parameter)
-                else if (!containsPrivate(text)) fields[field] = text
+        fun selector(value: PlanSelector): Map<String, Any?> {
+            fun project(value: PlanSelector): Pair<Map<String, Any?>, Boolean> {
+                val literal = value as? PlanSelector.Literal ?: reject(Reason.MISSING_RESOLUTION)
+                val fields = linkedMapOf<String, Any?>()
+                var reduced = false
+                for ((field, text) in listOf("text" to literal.text, "desc" to literal.desc, "view_id" to literal.viewId)) {
+                    if (text == null) continue
+                    val parameter = exact(text)
+                    // Literal retention is a policy; equal text alone does not establish semantic provenance.
+                    if (parameter != null) fields[field] = reference(parameter)
+                    else if (!containsPrivate(text)) fields[field] = text
+                    else reduced = true
+                }
+                literal.role?.let { fields["role"] = it }
+                if (fields.isEmpty()) reject(Reason.EMPTY_SELECTOR)
+                literal.within?.let {
+                    val (parent, parentReduced) = project(it)
+                    fields["in"] = parent
+                    reduced = reduced || parentReduced
+                }
+                // An ordinal belongs to the full predicate and its enclosing scopes.
+                if (!reduced) literal.index?.let { fields["index"] = it }
+                return fields to reduced
             }
-            literal.role?.let { fields["role"] = it }
-            if (fields.isEmpty()) reject(Reason.EMPTY_SELECTOR)
-            literal.within?.let { fields["in"] = selector(it, index) }
-            literal.index?.let { fields["index"] = it }
-            return fields
+            return project(value).first
         }
-        fun condition(value: PlanCondition, index: Int): Map<String, Any?> = when (value) {
-            is PlanCondition.Exists -> mapOf("exists" to selector(value.selector, index))
-            is PlanCondition.Gone -> mapOf("gone" to selector(value.selector, index))
+        fun condition(value: PlanCondition): Map<String, Any?> = when (value) {
+            is PlanCondition.Exists -> mapOf("exists" to selector(value.selector))
+            is PlanCondition.Gone -> mapOf("gone" to selector(value.selector))
             is PlanCondition.App -> mapOf("app" to value.packageName)
             PlanCondition.Changed -> mapOf("changed" to true)
             is PlanCondition.TextEquals -> {
-                val parameter = exact(value.text, index)
+                val parameter = exact(value.text)
                 if (parameter == null && containsPrivate(value.text)) reject(Reason.PRIVATE_LITERAL)
-                mapOf("text_equals" to mapOf("on" to selector(value.selector, index),
+                mapOf("text_equals" to mapOf("on" to selector(value.selector),
                     "text" to (parameter?.let(::reference) ?: value.text)))
             }
-            is PlanCondition.AnyOf -> mapOf("any" to value.conditions.map { condition(it, index) })
-            is PlanCondition.AllOf -> mapOf("all" to value.conditions.map { condition(it, index) })
+            is PlanCondition.AnyOf -> mapOf("any" to value.conditions.map { condition(it) })
+            is PlanCondition.AllOf -> mapOf("all" to value.conditions.map { condition(it) })
         }
         fun input(index: Int, field: String) = reference(bindings.single {
             it.source.index == index && !it.source.selector && it.source.field == field
@@ -534,22 +564,22 @@ internal object PhoneSkillScriptCompiler {
                     is OpenTarget.Url -> step["url"] = input(index, "url")
                 }
                 is PlanAction.Tap -> {
-                    step["on"] = selector(on(row, action.on)!!, index)
+                    step["on"] = selector(on(row, action.on)!!)
                     if (action.long) step["long"] = true
                 }
                 is PlanAction.Type -> {
                     step["text"] = input(index, "text")
-                    on(row, action.on)?.let { step["on"] = selector(it, index) }
+                    on(row, action.on)?.let { step["on"] = selector(it) }
                     if (action.submit) step["submit"] = true
                 }
                 is PlanAction.Scroll -> {
                     step["dir"] = action.direction.name.lowercase()
-                    on(row, action.on)?.let { step["on"] = selector(it, index) }
+                    on(row, action.on)?.let { step["on"] = selector(it) }
                 }
                 is PlanAction.Key -> step["key"] = action.key.name.lowercase()
-                is PlanAction.Wait -> step["until"] = condition(action.until, index)
+                is PlanAction.Wait -> step["until"] = condition(action.until)
                 is PlanAction.Collect -> {
-                    step["on"] = selector(on(row, action.on)!!, index)
+                    step["on"] = selector(on(row, action.on)!!)
                     step["max_pages"] = action.maxPages
                 }
                 PlanAction.Read -> Unit
@@ -558,7 +588,7 @@ internal object PhoneSkillScriptCompiler {
                 ?: rows.getOrNull(index + 1)?.result?.resolved?.let(PlanCondition::Exists)
                 ?: row.observation.foregroundPackage?.let(PlanCondition::App)
                 ?: reject(Reason.MISSING_OBSERVATION)
-            step["expect"] = condition(observed, index)
+            step["expect"] = condition(observed)
             if (row.observation.localPopup) step["optional"] = true
             row.step.timeoutMs?.let { step["timeout_ms"] = it }
             step

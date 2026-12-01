@@ -742,6 +742,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         screenId = screenId, elementId = el.id, role = el.role, label = el.label,
         packageName = el.packageName, appLabel = label(el.packageName), isPassword = el.password,
         isSecretField = el.secret, isEditable = el.editable, viewId = el.viewId,
+        inputLabel = el.label.takeIf { el.editable && it.isNotBlank() },
     )
 
     override fun perform(action: PhoneAction): ActionResult = perform(action) { !overlay.paused }

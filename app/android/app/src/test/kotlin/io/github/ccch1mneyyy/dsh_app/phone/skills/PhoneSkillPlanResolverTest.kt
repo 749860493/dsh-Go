@@ -20,7 +20,7 @@ class PhoneSkillPlanResolverTest {
     private val trace = PhoneTaskTrace()
     private val runs = PhoneSkillRuns(trace)
 
-    private fun store(directory: String = "original"): PhoneSkillStore {
+    private fun store(directory: String = "original", appVersion: Long? = null, signature: String? = null): PhoneSkillStore {
         val root = File(folder.root, "$directory/rootfs")
         File(root, "root/.dsh").mkdirs()
         return PhoneSkillStore(root, File(folder.root, "$directory/native"), PhoneSkillValidation::clean, PhoneSkillValidation::redactLegacy).also { store ->
@@ -28,7 +28,9 @@ class PhoneSkillPlanResolverTest {
                 listOf("sample.app"), PhoneSkillDocument.englishHeadings.mapValues { "Read the current app." }, true)
             val script = PhoneSkillScript.parse(mapOf("version" to 1, "revision" to 1,
                 "parameters" to listOf(mapOf("name" to "query", "label" to "Query")),
-                "apps" to listOf(mapOf("package" to "sample.app")),
+                "apps" to listOf(buildMap<String, Any?> {
+                    put("package", "sample.app"); appVersion?.let { put("version", it) }; signature?.let { put("signature", it) }
+                }),
                 "steps" to listOf(mapOf("do" to "type", "text" to mapOf("parameter" to "query"),
                     "on" to mapOf("text" to "Search")))))
             store.accept(store.putDraft(doc, PhoneSkillOrigin("chat", owner.taskId), script = script.toMap()).id)
@@ -129,6 +131,56 @@ class PhoneSkillPlanResolverTest {
             assertEquals(1, worker.completions.get())
             assertEquals(listOf("captured-skill-worker"), worker.threads)
             assertTrue(worker.failures.toString(), worker.failures.isEmpty())
+        }
+    }
+
+    @Test fun currentAppFactsAreReadForTheParsedScriptOnTheOriginalWorker() {
+        val store = store(appVersion = 7, signature = "old")
+        Worker(store).use { worker ->
+            val packages = mutableListOf<Set<String>>()
+            val threads = mutableListOf<String>()
+            val completion = PlanCallCompletion { _, _, _, _, _ -> }
+            val result = PhoneSkillPlanResolver.resolve("phone-query", mapOf("query" to "value"), owner, runs, worker,
+                currentApps = {
+                    packages += it
+                    threads += Thread.currentThread().name
+                    listOf(PhoneSkillScript.App("sample.app", 8, "new"))
+                }) { completion.bind(owner, it) }
+            assertTrue(result is Either.Right)
+            assertTrue(completion.begin())
+            completion.closeOnce(PhonePlanResult(PlanOutcome.NOT_FOUND, stoppedAt = 1))
+            worker.drained()
+            assertEquals(listOf(setOf("sample.app")), packages)
+            assertEquals(listOf("captured-skill-worker"), threads)
+            assertEquals(1L, store.get("phone-query").status.uses)
+            assertTrue(store.get("phone-query").status.needsRelearn)
+        }
+    }
+
+    @Test fun unavailableCurrentMetadataDoesNotRejectOrClaimThatTheAppChanged() {
+        val store = store(appVersion = 7, signature = "old")
+        Worker(store).use { worker ->
+            val completion = PlanCallCompletion { _, _, _, _, _ -> }
+            val result = PhoneSkillPlanResolver.resolve("phone-query", mapOf("query" to "value"), owner, runs, worker,
+                currentApps = { listOf(PhoneSkillScript.App("sample.app")) }) { completion.bind(owner, it) }
+            assertTrue(result is Either.Right)
+            assertTrue(completion.begin())
+            completion.closeOnce(PhonePlanResult(PlanOutcome.NOT_FOUND, stoppedAt = 1))
+            worker.drained()
+            assertEquals(listOf("miss"), store.get("phone-query").status.recent)
+            assertFalse(store.get("phone-query").status.needsRelearn)
+        }
+    }
+
+    @Test fun preparationFailuresDoNotQueryApplicationMetadata() {
+        val store = store()
+        Worker(store).use { worker ->
+            for ((name, params) in listOf("phone-missing" to mapOf("query" to "value"), "phone-query" to emptyMap())) {
+                val result = PhoneSkillPlanResolver.resolve(name, params, owner, runs, worker,
+                    currentApps = { error("No executable script was prepared") }, onPrepared = null)
+                assertTrue(result is Either.Left)
+            }
+            assertEquals(0L, store.get("phone-query").status.uses)
         }
     }
 }
