@@ -132,7 +132,6 @@ class PhoneOperatorLegacy {
         if (wait) json['until'] as Map<String, Object?>,
         if (json.containsKey('expect')) json['expect'] as Map<String, Object?>,
       ];
-      if (!conditions.every(_canCheck)) throw _unsupported;
       final selector = json['on'] as Map<String, Object?>?;
       if (selector != null) {
         target = _target(before, selector);
@@ -147,6 +146,10 @@ class PhoneOperatorLegacy {
         final focused = before.elements.where((e) => e.role == '输入框' && e.focused).toList();
         if (focused.length != 1) throw _unsupported;
         target = focused.single;
+      }
+      if (!conditions.every(_canCheck)) throw _unsupported;
+      if (background && step.action == 'open' && json.containsKey('url')) {
+        throw const _StepStop(PhoneOperatorOutcome.unknown, '后台屏不支持打开链接，请核对目标屏幕');
       }
       PhoneOperatorStepResult observed;
       if (step.action == 'read' || wait) {
@@ -180,7 +183,7 @@ class PhoneOperatorLegacy {
           fromRead: false,
           interjection: interjection,
           redactReceipt: step.action == 'type',
-          background: step.action == 'open' && json.containsKey('url') ? false : background,
+          background: background,
         );
       }
       if (observed.outcome != PhoneOperatorOutcome.done) {

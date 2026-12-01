@@ -128,7 +128,9 @@ Future<PhoneOperatorResult> runPhoneOperator({
       final unlink = task.onCancel(round.cancel);
       try {
         final stream = request(phoneOperatorRules, context.takeModelInput(), round);
-        commands = StreamIterator(parsePhoneOperatorStream(stream));
+        commands = StreamIterator(
+          parsePhoneOperatorStream(stream, background: context.current.text.startsWith('屏幕 b') ? true : null),
+        );
         plan:
         while (!task.isCancelled && await commands.moveNext()) {
           if (interrupted() case final reason?) return handoff(reason);
@@ -193,7 +195,11 @@ Future<PhoneOperatorResult> runPhoneOperator({
       } finally {
         unlink();
         round.cancel();
-        await commands?.cancel();
+        try {
+          await commands?.cancel();
+        } catch (_) {
+          // Cleanup cannot replace the completed action's result or handoff.
+        }
       }
     }
   } finally {

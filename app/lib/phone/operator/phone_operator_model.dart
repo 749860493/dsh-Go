@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:http/http.dart' as http;
 
 import 'phone_operator_loop.dart';
+import 'phone_operator_receipts.dart';
 
 enum PhoneOperatorProtocol { messages, completions, responses }
 
@@ -19,6 +20,10 @@ final class PhoneOperatorModel {
     this.thinkingOff = const {},
     this.maxTokensField = 'max_completion_tokens',
     this.maxOutputTokens = 800,
+    this.supportsStore = true,
+    this.supportsUsageInStreaming = true,
+    this.requiresFinishReason = true,
+    this.completionsOptions = const {},
     this.supportsImages = false,
   });
 
@@ -31,6 +36,10 @@ final class PhoneOperatorModel {
   final Map<String, Object?> thinkingOff;
   final String maxTokensField;
   final int maxOutputTokens;
+  final bool supportsStore;
+  final bool supportsUsageInStreaming;
+  final bool requiresFinishReason;
+  final Map<String, Object?> completionsOptions;
   final bool supportsImages;
 
   Map<String, Object?> body(String rules, String context) => switch (protocol) {
@@ -51,6 +60,9 @@ final class PhoneOperatorModel {
         {'role': 'user', 'content': context},
       ],
       maxTokensField: maxOutputTokens,
+      if (supportsStore) 'store': false,
+      if (supportsUsageInStreaming) 'stream_options': {'include_usage': true},
+      ...completionsOptions,
       ...thinkingOff,
       'stream': true,
     },
@@ -61,6 +73,7 @@ final class PhoneOperatorModel {
         {'role': 'user', 'content': context},
       ],
       'max_output_tokens': maxOutputTokens,
+      'store': false,
       ...thinkingOff,
       'stream': true,
     },
@@ -76,6 +89,8 @@ final class PhoneOperatorModelError implements Exception {
   String toString() => 'PhoneOperatorModelError($code${status == null ? '' : ', $status'})';
 }
 
+final _requestClock = Stopwatch()..start();
+
 /// Emits only text deltas. A clean end means the provider explicitly completed
 /// this response; EOF, refusal, tool calls and output truncation are errors.
 /// The caller may already have executed an earlier line when one occurs.
@@ -86,10 +101,15 @@ Stream<String> streamPhoneOperatorModel({
   required PhoneOperatorCancellation cancellation,
   http.Client Function()? clientFactory,
   Duration idleTimeout = const Duration(seconds: 45),
+  String? requestId,
+  int? nativeTaskId,
+  Duration Function()? now,
+  FutureOr<void> Function(PhoneOperatorRequestReceipt)? onReceipt,
 }) async* {
   if (cancellation.isCancelled) return;
-  final client = (clientFactory ?? http.Client.new)();
-  final removeCancel = cancellation.onCancel(client.close);
+  if (onReceipt != null && (requestId == null || nativeTaskId == null)) {
+    throw ArgumentError('requestId and nativeTaskId are required for HTTP receipts');
+  }
   final request = http.Request('POST', model.endpoint)
     ..followRedirects = false
     ..headers.addAll({
@@ -103,7 +123,20 @@ Stream<String> streamPhoneOperatorModel({
       ...model.headers,
     })
     ..body = jsonEncode(model.body(rules, context));
+  final client = (clientFactory ?? http.Client.new)();
+  final readTime = now ?? () => _requestClock.elapsed;
+  final wire = _PhoneOperatorWire(model.protocol, requiresFinishReason: model.requiresFinishReason);
+  Duration? startedAt;
+  Duration? abortedAt;
+  final removeCancel = cancellation.onCancel(() {
+    if (startedAt != null) abortedAt = readTime();
+    client.close();
+  });
+  // Cancelling a subscription at a yielded delta can exit directly through finally.
+  var outcome = PhoneOperatorRequestOutcome.cancelled;
   try {
+    if (cancellation.isCancelled) return;
+    startedAt = readTime();
     final response = await client.send(request).timeout(const Duration(seconds: 30));
     if (cancellation.isCancelled) return;
     if (response.statusCode != 200) {
@@ -111,25 +144,42 @@ Stream<String> streamPhoneOperatorModel({
       // is enough to hand back without copying those bodies into the dialogue.
       throw PhoneOperatorModelError('http_error', response.statusCode);
     }
-    final wire = _PhoneOperatorWire(model.protocol);
     await for (final data in _eventData(response.stream.timeout(idleTimeout))) {
       if (cancellation.isCancelled) return;
       final text = wire.add(data);
       if (text != null && text.isNotEmpty) yield text;
-      if (wire.complete) return;
+      if (wire.complete) {
+        outcome = PhoneOperatorRequestOutcome.success;
+        return;
+      }
     }
-    throw const PhoneOperatorModelError('incomplete');
-  } on PhoneOperatorModelError {
-    rethrow;
-  } on FormatException {
-    throw const PhoneOperatorModelError('invalid_response');
-  } on TimeoutException {
-    throw const PhoneOperatorModelError('timeout');
-  } on Object {
-    if (!cancellation.isCancelled) throw const PhoneOperatorModelError('network_error');
+    if (!cancellation.isCancelled) throw const PhoneOperatorModelError('incomplete');
+  } catch (error) {
+    if (cancellation.isCancelled) return;
+    outcome = PhoneOperatorRequestOutcome.failure;
+    if (error is PhoneOperatorModelError) rethrow;
+    if (error is FormatException) throw const PhoneOperatorModelError('invalid_response');
+    if (error is TimeoutException) throw const PhoneOperatorModelError('timeout');
+    throw const PhoneOperatorModelError('network_error');
   } finally {
     removeCancel();
     client.close();
+    if (startedAt != null && onReceipt != null) {
+      final receipt = PhoneOperatorRequestReceipt(
+        requestId: requestId!,
+        nativeTaskId: nativeTaskId!,
+        startedAt: startedAt,
+        endedAt: abortedAt ?? readTime(),
+        outcome: abortedAt == null ? outcome : PhoneOperatorRequestOutcome.cancelled,
+        inputTokens: wire.inputTokens,
+        outputTokens: wire.outputTokens,
+        cachedInputTokens: wire.cachedInputTokens,
+        cachedInputSource: wire.cachedInputSource,
+      );
+      // The observer is invoked immediately. A slow or failed sink cannot replace
+      // the transport outcome or delay delivery of the next model command.
+      Future<void>.sync(() => onReceipt(receipt)).ignore();
+    }
   }
 }
 
@@ -175,14 +225,43 @@ Stream<List<int>> _boundedEvents(Stream<List<int>> source) async* {
 }
 
 final class _PhoneOperatorWire {
-  _PhoneOperatorWire(this.protocol);
+  _PhoneOperatorWire(this.protocol, {required this.requiresFinishReason});
   final PhoneOperatorProtocol protocol;
+  final bool requiresFinishReason;
   var complete = false;
   String? _stopReason;
+  int? inputTokens, outputTokens, cachedInputTokens;
+  String? cachedInputSource;
+
+  void _usage(Object? value) {
+    if (value is! Map) return;
+    int? count(Object? number) => number is int && number >= 0 ? number : null;
+    final chat = protocol == PhoneOperatorProtocol.completions;
+    inputTokens = count(value[chat ? 'prompt_tokens' : 'input_tokens']) ?? inputTokens;
+    outputTokens = count(value[chat ? 'completion_tokens' : 'output_tokens']) ?? outputTokens;
+    // Stream snapshots can contain only some fields; successive snapshots are not deltas to sum.
+    final detailsKey = chat ? 'prompt_tokens_details' : 'input_tokens_details';
+    final details = value[detailsKey];
+    final detailedCount = details is Map ? count(details['cached_tokens']) : null;
+    final (String, int?) cache;
+    if (protocol == PhoneOperatorProtocol.messages) {
+      cache = ('cache_read_input_tokens', count(value['cache_read_input_tokens']));
+    } else if (detailedCount != null) {
+      cache = ('$detailsKey.cached_tokens', detailedCount);
+    } else if (chat) {
+      cache = ('prompt_cache_hit_tokens', count(value['prompt_cache_hit_tokens']));
+    } else {
+      return;
+    }
+    if (cache.$2 != null) {
+      cachedInputSource = cache.$1;
+      cachedInputTokens = cache.$2;
+    }
+  }
 
   String? add(String data) {
     if (data == '[DONE]') {
-      if (protocol != PhoneOperatorProtocol.completions || _stopReason != 'stop') {
+      if (protocol != PhoneOperatorProtocol.completions || requiresFinishReason && _stopReason != 'stop') {
         throw const PhoneOperatorModelError('incomplete');
       }
       complete = true;
@@ -202,6 +281,9 @@ final class _PhoneOperatorWire {
 
   String? _messages(Map<String, Object?> value) {
     switch (value['type']) {
+      case 'message_start':
+        final message = value['message'];
+        if (message is Map) _usage(message['usage']);
       case 'content_block_start':
         final block = value['content_block'];
         if (block is! Map) throw const PhoneOperatorModelError('invalid_response');
@@ -213,6 +295,7 @@ final class _PhoneOperatorWire {
         if (delta['type'] == 'input_json_delta') throw const PhoneOperatorModelError('unexpected_tool');
         return delta['type'] == 'text_delta' ? _text(delta['text']) : null;
       case 'message_delta':
+        _usage(value['usage']);
         final delta = value['delta'];
         if (delta is! Map) throw const PhoneOperatorModelError('invalid_response');
         if (delta['stop_reason'] case final String reason) _stopReason = reason;
@@ -226,6 +309,7 @@ final class _PhoneOperatorWire {
   }
 
   String? _completions(Map<String, Object?> value) {
+    _usage(value['usage']);
     final choices = value['choices'];
     if (choices is! List) throw const PhoneOperatorModelError('invalid_response');
     if (choices.isEmpty) return null; // An optional usage-only trailer.
@@ -248,6 +332,8 @@ final class _PhoneOperatorWire {
   }
 
   String? _responses(Map<String, Object?> value) {
+    final response = value['response'];
+    if (response is Map) _usage(response['usage']);
     switch (value['type']) {
       case 'response.output_text.delta':
         return _text(value['delta']);
@@ -261,7 +347,6 @@ final class _PhoneOperatorWire {
       case 'response.incomplete':
         throw const PhoneOperatorModelError('incomplete');
       case 'response.completed':
-        final response = value['response'];
         if (response is! Map || response['status'] != 'completed') {
           throw const PhoneOperatorModelError('invalid_response');
         }

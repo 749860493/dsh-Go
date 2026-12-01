@@ -1,6 +1,8 @@
 import 'dart:async';
 
 import 'package:dsh_app/phone/operator/phone_operator_bridge.dart';
+import 'package:dsh_app/phone/operator/phone_operator_receipts.dart';
+import 'package:dsh_app/phone/operator/phone_operator_request_log.dart';
 import 'package:dsh_app/phone/operator/phone_operator_settings.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
@@ -80,6 +82,18 @@ void main() {
         container.listen(phoneOperatorBridgeProvider, (_, _) {});
         await container.pump();
         expect(registrations, [true]);
+        const receipt = PhoneOperatorRequestReceipt(
+          requestId: 'local/1',
+          nativeTaskId: 192,
+          startedAt: Duration.zero,
+          endedAt: Duration(milliseconds: 4),
+          outcome: PhoneOperatorRequestOutcome.success,
+          inputTokens: 0,
+          outputTokens: null,
+          cachedInputTokens: null,
+          cachedInputSource: null,
+        );
+        container.read(phoneOperatorRequestLogProvider).record(receipt);
         container.read(activeHostProvider.notifier).select(const HostRef.ssh('remote'));
         await container.pump();
         expect(registrations, [true]);
@@ -90,6 +104,10 @@ void main() {
         client.mux.changes.add(client.mux.state);
         await container.pump();
         expect(registrations, [true, false, true, false]);
+        final log = container.read(phoneOperatorRequestLogProvider);
+        expect(log.take(191), isEmpty);
+        expect(log.take(192), [receipt]);
+        expect(log.take(192), isEmpty);
       } finally {
         container.dispose();
         await client.updates.close();

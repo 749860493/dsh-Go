@@ -134,7 +134,7 @@ class _StepStop implements Exception {
 const _unsupported = _StepStop(PhoneOperatorOutcome.unknown, '旧版读屏没有核对该条件或选择器所需的属性'); // l10n:keep
 const _absent = _StepStop(PhoneOperatorOutcome.notFound, '当前屏幕没有目标'); // l10n:keep
 
-_Element? _target(_Frame frame, Map<String, Object?> sel) {
+_Element? _target(_Frame frame, Map<String, Object?> sel, {bool membership = false}) {
   if (sel.containsKey('id')) {
     if (sel['screen'] != frame.id) throw const _StepStop(PhoneOperatorOutcome.unknown, '目标编号属于旧屏幕'); // l10n:keep
     final id = sel['id'] as int;
@@ -148,8 +148,11 @@ _Element? _target(_Frame frame, Map<String, Object?> sel) {
       .where((e) => (role == null || e.role == role) && (text == null || e.label == text))
       .toList();
   final index = sel['index'] as int?;
+  // Existence does not require a unique match. Visible matches prove presence
+  // even when an incomplete tree cannot prove absence or a specific identity.
+  if (membership && matches.length > (index ?? 0)) return matches[index ?? 0];
   if (index == null && matches.length > 1) {
-    final candidates = matches.map((e) => '[' + e.id.toString() + ']').join(' ');
+    final candidates = matches.map((e) => '[${e.id}]').join(' ');
     throw _StepStop(PhoneOperatorOutcome.ambiguous, '候选 $candidates'); // l10n:keep
   }
   // ScreenFormat may omit the middle of a list while retaining its footer. Hidden
@@ -162,13 +165,15 @@ _Element? _target(_Frame frame, Map<String, Object?> sel) {
 
 // A condition can name a numbered target on the frame used to issue this step.
 // Convert only an unambiguous visible literal, never reuse its number on a new frame.
-_Element? _conditionTarget(Map<String, Object?> selector, _Frame frame, _Frame before) {
-  if (!selector.containsKey('id') || selector['screen'] == frame.id) return _target(frame, selector);
+_Element? _conditionTarget(Map<String, Object?> selector, _Frame frame, _Frame before, {bool membership = false}) {
+  if (!selector.containsKey('id') || selector['screen'] == frame.id) {
+    return _target(frame, selector, membership: membership);
+  }
   final original = _target(before, selector);
   if (original == null || original.label.isEmpty || original.label.endsWith('…')) throw _unsupported;
   final literal = {'text': original.label, if (original.role.isNotEmpty) 'role': original.role};
   _target(before, literal);
-  return _target(frame, literal);
+  return _target(frame, literal, membership: membership);
 }
 
 bool _canCheck(Map<String, Object?> condition) {
@@ -197,7 +202,7 @@ bool _matches(Map<String, Object?> condition, _Frame frame, _Frame before) {
       return frame.identity != before.identity;
     case 'exists':
     case 'gone':
-      final present = _conditionTarget(entry.value as Map<String, Object?>, frame, before) != null;
+      final present = _conditionTarget(entry.value as Map<String, Object?>, frame, before, membership: true) != null;
       return entry.key == 'exists' ? present : !present;
     case 'text_equals':
       final args = entry.value as Map<String, Object?>;

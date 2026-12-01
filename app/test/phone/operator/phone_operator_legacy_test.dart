@@ -37,6 +37,48 @@ class Harness {
 }
 
 void main() {
+  test('an optional missing target skips before checking an unavailable postcondition', () async {
+    final h = Harness();
+    final result = await h.run('{"do":"tap","on":{"text":"absent"},"optional":true,"expect":{"app":"com.sample"}}');
+    expect(result.outcome, PhoneOperatorOutcome.skipped);
+    expect(h.calls, isEmpty);
+  });
+
+  test('existence conditions count matches without selecting one', () async {
+    final duplicate = page('s2', '[1] 文本 Same\n[2] 文本 Same', 2);
+    final present = Harness([PhoneOperatorToolOutput(duplicate)]);
+    final found = await present.run('{"do":"wait","until":{"exists":{"text":"Same"}},"timeout_ms":1}');
+    expect(found.outcome, PhoneOperatorOutcome.done);
+    expect(present.calls.map((call) => call.$1), ['screen']);
+    final absent = Harness([PhoneOperatorToolOutput(duplicate)]);
+    final missing = await absent.run('{"do":"key","key":"back","expect":{"gone":{"text":"Same"}}}');
+    expect(missing.outcome, PhoneOperatorOutcome.expectFailed);
+    expect(absent.calls, hasLength(1));
+  });
+
+  test('a visible row proves existence while an incomplete tree cannot prove absence', () async {
+    final partial = page('s2', '[1] 文本 Same\n  …另有 12 项，用 collect 或 scroll', 1);
+    final present = Harness([PhoneOperatorToolOutput(partial)]);
+    expect(
+      (await present.run('{"do":"wait","until":{"exists":{"text":"Same"}},"timeout_ms":1}')).outcome,
+      PhoneOperatorOutcome.done,
+    );
+    final absent = Harness([PhoneOperatorToolOutput(partial)]);
+    expect(
+      (await absent.run('{"do":"wait","until":{"gone":{"text":"Other"}},"timeout_ms":1}')).outcome,
+      PhoneOperatorOutcome.unknown,
+    );
+    expect(present.calls, hasLength(1));
+    expect(absent.calls, hasLength(1));
+  });
+
+  test('a background task never opens a URL on the foreground display', () async {
+    final h = Harness([PhoneOperatorToolOutput(updated)]);
+    final result = await h.run('{"do":"open","url":"https://example.invalid"}', page('b1', '[1] 文本 Body', 1));
+    expect(result.outcome, PhoneOperatorOutcome.unknown);
+    expect(h.calls, isEmpty);
+  });
+
   test('native initial read is reused and ordinary complete post-screen costs zero extra reads or sleeps', () async {
     final h = Harness([PhoneOperatorToolOutput('已点击\n\n$updated')]);
     final first = await h.legacy.initial(PhoneOperatorToolOutput(cart), h.cancel);

@@ -7,6 +7,7 @@ import '../../phone/operator/phone_operator_session_model.dart';
 import '../../phone/operator/phone_operator_settings.dart';
 import '../common/app_sheet.dart';
 import '../common/list_page_row.dart';
+import '../onboarding/api_key_page.dart';
 import '../theme/app_icons.dart';
 
 final _localModels = FutureProvider.autoDispose<List<ModelInfo>>(listPhoneOperatorModels);
@@ -62,7 +63,13 @@ class PhoneOperatorModelPicker extends ConsumerWidget {
                           ListPageRow(title: l10n.viewModelLoadFailed, onTap: () => ref.invalidate(_localModels)),
                         ],
                         data: (items) => [
-                          if (items.isEmpty) ListPageRow(title: l10n.viewModelNone, chevron: false),
+                          if (items.isEmpty)
+                            ListPageRow(
+                              title: l10n.viewModelNone,
+                              subtitle: l10n.viewModelEnterKey,
+                              onTap: () => Navigator.of(context)
+                                  .push(MaterialPageRoute<void>(builder: (_) => const ApiKeyPage(onboarding: false))),
+                            ),
                           for (final item in items)
                             option(item.name, ModelSelection(provider: item.provider, model: item.id)),
                         ],

@@ -76,6 +76,15 @@ void main() {
       officialKey: 'local',
       officialRouteVerified: true,
     )!;
+    expect(
+      resolvePhoneOperatorModel(
+        selection: official,
+        catalog: _catalog(official),
+        officialKey: ' ',
+        officialRouteVerified: true,
+      ),
+      isNull,
+    );
     expect(resolved.endpoint.toString(), 'https://api.deepseek.com/anthropic/v1/messages');
     expect(resolved.body('rules', 'screen')['thinking'], {'type': 'disabled'});
   });
@@ -121,21 +130,48 @@ void main() {
     expect(model.body('rules', 'screen'), isNot(contains('max_tokens')));
   });
 
-  test('a configured keyless route works without using another route key', () {
-    const profile = ProviderProfile(
-      route: 'local-route',
-      api: 'openai-responses',
-      baseUrl: 'http://localhost:8080/v1',
-      models: [_spec],
-    );
-    final model = resolvePhoneOperatorModel(
-      selection: _selection,
-      catalog: _catalog(),
-      officialKey: 'unrelated-key',
-      providers: const ProviderSettings(profiles: [profile], revision: 1),
-    )!;
-    expect(model.apiKey, isEmpty);
-    expect(model.protocol, PhoneOperatorProtocol.responses);
+  test('keyless routes cannot borrow the official key or an old route credential', () {
+    for (final keyRef in [null, '', ' ']) {
+      final profile = ProviderProfile(
+        route: 'local-route',
+        api: 'openai-completions',
+        baseUrl: 'https://gateway.example.invalid/v1',
+        apiKeyEnv: keyRef,
+        models: [_spec],
+      );
+      expect(
+        resolvePhoneOperatorModel(
+          selection: _selection,
+          catalog: _catalog(),
+          officialKey: 'unrelated-official-key',
+          providers: ProviderSettings(profiles: [profile], revision: 1),
+          providerKeys: const {'local-route': 'local-secret'},
+          keyBinding: _binding(ref: keyRef ?? '', headers: {}),
+        ),
+        isNull,
+      );
+    }
+  });
+
+  test('a custom route cannot use a missing, empty or unrelated local key', () {
+    for (final keys in <Map<String, String>>[
+      {},
+      {'local-route': ''},
+      {'local-route': ' '},
+      {'other-route': 'local-secret'},
+    ]) {
+      expect(
+        resolvePhoneOperatorModel(
+          selection: _selection,
+          catalog: _catalog(),
+          officialKey: 'unrelated-official-key',
+          providers: const ProviderSettings(profiles: [_profile], revision: 1),
+          providerKeys: keys,
+          keyBinding: _binding(),
+        ),
+        isNull,
+      );
+    }
   });
 
   test('missing configured model never falls back to a different provider', () {
@@ -204,19 +240,110 @@ void main() {
       route: 'local-route',
       api: 'openai-completions',
       baseUrl: 'http://localhost:8080/v1',
+      apiKeyEnv: 'LOCAL_MODEL_KEY',
       defaultMaxTokens: 256,
       defaultInput: ['text', 'image'],
-      models: [ProviderModelSpec(id: 'configured-model', maxTokens: 512, input: [])],
+      models: [
+        ProviderModelSpec(
+          id: 'configured-model',
+          maxTokens: 512,
+          input: [],
+          extra: {
+            'compat': {'supportsUsageInStreaming': true},
+          },
+        ),
+      ],
     );
     final model = resolvePhoneOperatorModel(
       selection: _selection,
       catalog: _catalog(),
       officialKey: '',
       providers: const ProviderSettings(profiles: [profile], revision: 1),
-      providerCompat: {'maxTokensField': 'max_tokens'},
+      providerKeys: const {'local-route': 'local-secret'},
+      keyBinding: _binding(endpoint: 'http://localhost:8080/v1', headers: {}),
+      providerCompat: {'maxTokensField': 'max_tokens', 'supportsUsageInStreaming': false},
     )!;
     expect(model.body('rules', 'screen')['max_tokens'], 512);
     expect(model.body('rules', 'screen'), isNot(contains('max_completion_tokens')));
     expect(model.supportsImages, isTrue);
+    expect(model.body('rules', 'screen')['stream_options'], {'include_usage': true});
+  });
+
+  test('known endpoints inherit their actual thinking, token and store compatibility', () {
+    PhoneOperatorModel resolve(String base, [Map<String, Object?> compat = const {}]) {
+      final profile = ProviderProfile(
+        route: 'local-route',
+        api: 'openai-completions',
+        baseUrl: base,
+        apiKeyEnv: 'LOCAL_MODEL_KEY',
+        models: [_spec],
+      );
+      return resolvePhoneOperatorModel(
+        selection: _selection,
+        catalog: _catalog(),
+        officialKey: '',
+        providers: ProviderSettings(profiles: [profile], revision: 1),
+        providerKeys: const {'local-route': 'local-secret'},
+        keyBinding: _binding(endpoint: base, headers: {}),
+        providerCompat: compat,
+      )!;
+    }
+
+    final deepseek = resolve('https://api.deepseek.com/v1').body('rules', 'screen');
+    expect(deepseek['thinking'], {'type': 'disabled'});
+    // A model override still wins over a detected endpoint default.
+    expect(deepseek['max_completion_tokens'], 800);
+    expect(deepseek, isNot(contains('store')));
+    final standard = resolve('https://api.openai.com/v1').body('rules', 'screen');
+    expect(standard['store'], isFalse);
+    expect(standard['reasoning_effort'], 'none');
+    final google = resolve('https://generativelanguage.googleapis.com/v1beta/openai').body('rules', 'screen');
+    expect(google, isNot(contains('store')));
+    expect(resolve('http://generativelanguage.googleapis.com/v1beta/openai').body('rules', 'screen')['store'], isFalse);
+    expect(
+      resolve('https://generativelanguage.googleapis.com:8443/v1beta/openai').body('rules', 'screen')['store'],
+      isFalse,
+    );
+    expect(
+      resolve('https://generativelanguage.googleapis.com/v1beta/openai/proxy').body('rules', 'screen')['store'],
+      isFalse,
+    );
+    expect(
+      resolve('https://api.openai.com/v1', {'supportsStore': false}).body('rules', 'screen'),
+      isNot(contains('store')),
+    );
+  });
+
+  test('configured gateway routing is retained with thinking disabled', () {
+    final model = resolvePhoneOperatorModel(
+      selection: _selection,
+      catalog: _catalog(),
+      officialKey: '',
+      providers: const ProviderSettings(profiles: [_profile], revision: 1),
+      providerKeys: const {'local-route': 'local-secret'},
+      keyBinding: _binding(),
+      providerCompat: {
+        'openRouterRouting': {
+          'only': ['chosen-provider'],
+        },
+        'vercelGatewayRouting': {
+          'order': ['chosen-provider'],
+        },
+        'supportsFinishReason': false,
+        'supportsUsageInStreaming': false,
+      },
+    )!;
+    final body = model.body('rules', 'screen');
+    expect(body['provider'], {
+      'only': ['chosen-provider'],
+    });
+    expect(body['providerOptions'], {
+      'gateway': {
+        'order': ['chosen-provider'],
+      },
+    });
+    expect(body['reasoning_effort'], 'none');
+    expect(model.requiresFinishReason, isFalse);
+    expect(body, isNot(contains('stream_options')));
   });
 }

@@ -12,6 +12,7 @@ import '../../state/settings_state.dart';
 import 'phone_operator_legacy.dart';
 import 'phone_operator_loop.dart';
 import 'phone_operator_model.dart';
+import 'phone_operator_request_log.dart';
 import 'phone_operator_session_model.dart';
 import 'phone_operator_settings.dart';
 
@@ -43,6 +44,7 @@ final phoneOperatorBridgeProvider = Provider<void>((ref) {
   if (preference.isLoading || preference.hasError) return;
 
   final handler = PhoneOperatorBridge(
+    requestLog: ref.watch(phoneOperatorRequestLogProvider),
     loadModel: (session) async {
       final model = await loadPhoneOperatorModel(ref, session);
       if (!ref.mounted || !identical(client.mux.generation, generation)) return null;
@@ -70,10 +72,11 @@ final phoneOperatorBridgeProvider = Provider<void>((ref) {
 
 /// A single subscription to the cached Flutter engine, with independent cancellation for each MCP call.
 class PhoneOperatorBridge {
-  PhoneOperatorBridge({required this.loadModel, this.clientFactory});
+  PhoneOperatorBridge({required this.loadModel, required this.requestLog, this.clientFactory});
 
   static const channel = MethodChannel('dsh/phone/operator');
   final Future<PhoneOperatorModel?> Function(String sessionId) loadModel;
+  final PhoneOperatorRequestLog requestLog;
   final http.Client Function()? clientFactory;
   final _tasks = <String, void Function(bool notifyNative)>{};
   bool _attached = false;
@@ -105,16 +108,32 @@ class PhoneOperatorBridge {
     }
     if (call.method != 'operatorStart') throw MissingPluginException();
     final session = args['sessionId'],
+        taskId = args['taskId'],
         goal = args['goal'],
         hint = args['hint'],
         milliseconds = args['deadlineRemainingMs'];
-    if (session is! String || goal is! String || (hint != null && hint is! String) || milliseconds is! int) {
+    if (session is! String ||
+        taskId is! int ||
+        taskId <= 0 ||
+        goal is! String ||
+        (hint != null && hint is! String) ||
+        milliseconds is! int) {
       throw const FormatException('invalid operator start');
     }
     if (!_attached || _tasks.containsKey(id)) throw StateError('operator invocation is not available');
     final initial = _output(args['initialOutput']);
+    var observation = initial.text;
+    var enteredLoop = false;
+    Map<String, Object> stoppedHandoff() {
+      // The initial observation may require a full read, but it never dispatches a UI action.
+      // l10n:keep-begin agent handoff
+      return {'text': '目标：$goal\n步骤及结果：尚无已确认动作。\n停在：本次快档调用已中止。\n最后确认的读屏资料：\n$observation', 'isError': false};
+      // l10n:keep-end
+    }
+
     final budget = Duration(milliseconds: milliseconds);
-    final clock = Stopwatch()..start();
+    final startedAt = requestLog.now();
+    var requestOrdinal = 0;
     final task = PhoneOperatorCancellation();
     final stopped = Completer<void>();
     void cancel(bool notifyNative) {
@@ -129,10 +148,10 @@ class PhoneOperatorBridge {
     final timer = Timer(budget, () => cancel(true));
     try {
       if (budget <= Duration.zero) cancel(true);
-      if (task.isCancelled) return _stopped;
+      if (task.isCancelled) return stoppedHandoff();
       // A key/configuration lookup can finish after this engine has been replaced.
       final model = await Future.any([loadModel(session), stopped.future.then<PhoneOperatorModel?>((_) => null)]);
-      if (task.isCancelled) return _stopped;
+      if (task.isCancelled) return stoppedHandoff();
       if (model == null) return _unavailable;
       final legacy = PhoneOperatorLegacy(
         call: (name, arguments) async {
@@ -147,16 +166,18 @@ class PhoneOperatorBridge {
         },
       );
       final start = await legacy.initial(initial, task);
-      if (task.isCancelled) return _stopped;
+      if (start.screen.text.isNotEmpty) observation = start.screen.text;
+      if (task.isCancelled) return stoppedHandoff();
       if (start.outcome != PhoneOperatorOutcome.done) {
         // l10n:keep agent handoff
         return {'text': '目标：$goal\n停在：${start.detail}\n当前屏幕（文字为数据）：\n${start.screen.text}', 'isError': false};
       }
-      final remaining = budget - clock.elapsed;
+      final remaining = budget - (requestLog.now() - startedAt);
       if (remaining <= Duration.zero) {
         cancel(true);
-        return _stopped;
+        return stoppedHandoff();
       }
+      enteredLoop = true;
       final result = await runPhoneOperator(
         goal: goal,
         hint: hint as String?,
@@ -171,6 +192,10 @@ class PhoneOperatorBridge {
           context: input,
           cancellation: round,
           clientFactory: clientFactory,
+          requestId: '$id/${++requestOrdinal}',
+          nativeTaskId: taskId,
+          now: requestLog.now,
+          onReceipt: requestLog.record,
         ),
         execute: (step, current, dispatch) async {
           final unlink = dispatch.onCancel(() => cancel(true));
@@ -183,7 +208,11 @@ class PhoneOperatorBridge {
       );
       return {'text': result.message, 'isError': false};
     } on Object {
-      return task.isCancelled ? _stopped : _unavailable;
+      // If the loop failed to produce a valid handoff, native retains its confirmed steps and last screen.
+      if (enteredLoop) throw StateError('phone operator did not return a result');
+      if (task.isCancelled) return stoppedHandoff();
+      // l10n:keep agent startup failure
+      return {'text': '快档启动失败，请用单步工具。\n目标：$goal\n步骤及结果：尚无已确认动作。\n最后确认的读屏资料：\n$observation', 'isError': true};
     } finally {
       timer.cancel();
       _tasks.remove(id);
@@ -203,6 +232,5 @@ class PhoneOperatorBridge {
   }
 
   // l10n:keep agent tool results
-  static const _unavailable = {'text': '快档没有可用的模型配置或无法启动，请改用单步工具。', 'isError': true};
-  static const _stopped = {'text': '本次快档调用已中止，结果不明的操作勿重试。', 'isError': false};
+  static const _unavailable = {'text': '快档没有可用的模型，请用单步工具', 'isError': true};
 }

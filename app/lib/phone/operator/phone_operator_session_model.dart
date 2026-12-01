@@ -20,9 +20,7 @@ Future<PhoneOperatorModel?> loadPhoneOperatorModel(Ref ref, String sessionId) as
   final preference = ref.read(phoneOperatorModelPreferenceProvider.future);
   final officialKey = ref.read(settingsProvider).apiKey;
   final vault = ref.read(providerKeyVaultProvider);
-  final (projections, catalog, preferred) = await (
-    client.projections(sessionId), client.listModels(), preference,
-  ).wait;
+  final (projections, catalog, preferred) = await (client.projections(sessionId), client.listModels(), preference).wait;
   if (projections == null) return null;
   final selection = preferred ?? projections.nextModel ?? catalog.defaultSelection;
   if (selection == null) return null;
@@ -37,23 +35,31 @@ Future<PhoneOperatorModel?> loadPhoneOperatorModel(Ref ref, String sessionId) as
     }
     // The API exposes credential metadata, never its value. This request uses
     // the person's local App key, not a key copied back from the engine.
-    return resolvePhoneOperatorModel(selection: selection, catalog: catalog, officialKey: officialKey,
-        officialRouteVerified: phoneOperatorUsesOfficialEndpoint(section.value,
-            baseEnvironmentAbsent: baseEnvironmentAbsent));
+    return resolvePhoneOperatorModel(
+      selection: selection,
+      catalog: catalog,
+      officialKey: officialKey,
+      officialRouteVerified: phoneOperatorUsesOfficialEndpoint(
+        section.value,
+        baseEnvironmentAbsent: baseEnvironmentAbsent,
+      ),
+    );
   }
   final section = await client.settingsSection(piAiSettingsNs);
   if (section == null) return null;
   final providers = ProviderSettings.fromSection(section);
   final profile = providers.byRoute(selection.provider);
-  if (profile == null) return null;
-  final keyed = profile.apiKeyEnv?.isNotEmpty ?? false;
-  final (keys, binding) = await (
-    keyed ? vault.readAll() : Future.value(const <String, String>{}),
-    keyed ? const PhoneOperatorCredentialStore().read(selection.provider) : Future<PhoneOperatorCredentialBinding?>.value(),
-  ).wait;
-  return resolvePhoneOperatorModel(selection: selection, catalog: catalog, officialKey: '',
-      providers: providers, providerKeys: keys, keyBinding: binding,
-      providerCompat: _providerCompat(section, selection.provider));
+  if (profile == null || !profile.handDeclared || (profile.apiKeyEnv?.trim().isEmpty ?? true)) return null;
+  final (keys, binding) = await (vault.readAll(), const PhoneOperatorCredentialStore().read(selection.provider)).wait;
+  return resolvePhoneOperatorModel(
+    selection: selection,
+    catalog: catalog,
+    officialKey: '',
+    providers: providers,
+    providerKeys: keys,
+    keyBinding: binding,
+    providerCompat: _providerCompat(section, selection.provider),
+  );
 }
 
 /// Lists models the phone can call directly using this device's configuration.
@@ -81,27 +87,32 @@ Future<List<ModelInfo>> listPhoneOperatorModels(Ref ref) async {
   }
 
   final keyedRoutes = (providers?.profiles ?? const <ProviderProfile>[]).where(
-    (profile) => routes.contains(profile.route) && profile.handDeclared && (profile.apiKeyEnv?.isNotEmpty ?? false),
+    (profile) =>
+        routes.contains(profile.route) && profile.handDeclared && (profile.apiKeyEnv?.trim().isNotEmpty ?? false),
   );
   final (verified, keys, bindings) = await (
     verifyOfficial(),
     keyedRoutes.isEmpty ? Future.value(const <String, String>{}) : vault.readAll(),
-    Future.wait(keyedRoutes.map((profile) async =>
-        MapEntry(profile.route, await const PhoneOperatorCredentialStore().read(profile.route)))),
+    Future.wait(
+      keyedRoutes.map(
+        (profile) async => MapEntry(profile.route, await const PhoneOperatorCredentialStore().read(profile.route)),
+      ),
+    ),
   ).wait;
   final byRoute = Map.fromEntries(bindings);
   return [
     for (final model in catalog.models)
       if (resolvePhoneOperatorModel(
-        selection: ModelSelection(provider: model.provider, model: model.id),
-        catalog: catalog,
-        officialKey: officialKey,
-        officialRouteVerified: verified,
-        providers: providers,
-        providerKeys: keys,
-        keyBinding: byRoute[model.provider],
-        providerCompat: _providerCompat(custom, model.provider),
-      ) != null)
+            selection: ModelSelection(provider: model.provider, model: model.id),
+            catalog: catalog,
+            officialKey: officialKey,
+            officialRouteVerified: verified,
+            providers: providers,
+            providerKeys: keys,
+            keyBinding: byRoute[model.provider],
+            providerCompat: _providerCompat(custom, model.provider),
+          ) !=
+          null)
         model,
   ];
 }

@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:dsh_app/phone/operator/phone_operator_bridge.dart';
 import 'package:dsh_app/phone/operator/phone_operator_model.dart';
+import 'package:dsh_app/phone/operator/phone_operator_receipts.dart';
+import 'package:dsh_app/phone/operator/phone_operator_request_log.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -21,6 +23,7 @@ String page(String id, String label) => '屏幕 $id · Example · 竖屏 · 键�
 Map<String, Object?> start(String id, {int budget = 10000}) => {
   'invocation': id,
   'sessionId': 'session-$id',
+  'taskId': 73,
   'goal': '查看详情',
   'initialOutput': {'text': page('s1', '列表'), 'isError': false},
   'deadlineRemainingMs': budget,
@@ -43,8 +46,9 @@ Future<Object?> push(String method, Map<String, Object?> arguments) {
   return reply.future;
 }
 
-http.Response response(String records) {
+http.Response response(String records, {Map<String, Object?>? usage}) {
   final event = jsonEncode({
+    if (usage != null) 'usage': usage,
     'choices': [
       {
         'delta': {'content': records},
@@ -59,9 +63,11 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   late PhoneOperatorBridge bridge;
+  late PhoneOperatorRequestLog log;
   final calls = <MethodCall>[];
   setUp(() {
     calls.clear();
+    log = PhoneOperatorRequestLog();
     messenger.setMockMethodCallHandler(channel, (call) async {
       calls.add(call);
       if (call.method == 'operatorStep') return {'text': page('s2', '详情'), 'isError': false};
@@ -70,12 +76,14 @@ void main() {
   });
   tearDown(() {
     bridge.dispose();
+    log.dispose();
     messenger.setMockMethodCallHandler(channel, null);
   });
 
   test('registers once, reuses the native initial screen and returns the evidence from a streamed action', () async {
     var requests = 0;
     bridge = PhoneOperatorBridge(
+      requestLog: log,
       loadModel: (session) async {
         expect(session, 'session-one');
         return model;
@@ -103,18 +111,75 @@ void main() {
   test(
     'missing configuration returns the single-step fallback without requesting a model or performing actions',
     () async {
-      bridge = PhoneOperatorBridge(loadModel: (_) async => null)..attach();
+      bridge = PhoneOperatorBridge(requestLog: log, loadModel: (_) async => null)..attach();
       final result = await push('operatorStart', start('no-key')) as Map;
       expect(result['isError'], true);
-      expect(result['text'], contains('单步'));
+      expect(result['text'], '快档没有可用的模型，请用单步工具');
+      expect(log.take(73), isEmpty);
       expect(calls.map((c) => c.method), ['operatorReady']);
     },
   );
+
+  test('each physical model request is associated with the native task, including zero and absent usage', () async {
+    var count = 0;
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () => MockClient((_) async {
+        if (++count == 1) {
+          return response(
+            '{"do":"key","key":"back"}\n',
+            usage: {
+              'prompt_tokens': 0,
+              'completion_tokens': 0,
+              'prompt_tokens_details': {'cached_tokens': 0},
+            },
+          );
+        }
+        return response('{"done":true,"evidence":["[1] 文本 详情"]}\n');
+      }),
+    )..attach();
+    final published = log.events.take(2).toList();
+    final end = await push('operatorStart', {...start('mixed'), 'taskId': 9821}) as Map;
+    expect(end['isError'], false);
+    expect(count, 2);
+    final saved = log.take(9821);
+    expect(saved, await published);
+    expect(saved.map((r) => r.requestId), ['mixed/1', 'mixed/2']);
+    expect(saved.every((r) => r.nativeTaskId == 9821 && r.outcome == PhoneOperatorRequestOutcome.success), true);
+    expect(saved[0].endedAt, greaterThanOrEqualTo(saved[0].startedAt));
+    expect(saved[1].startedAt, greaterThanOrEqualTo(saved[0].endedAt));
+    expect(saved[1].endedAt, greaterThanOrEqualTo(saved[1].startedAt));
+    expect(saved.map((r) => (r.inputTokens, r.outputTokens, r.cachedInputTokens)), [(0, 0, 0), (null, null, null)]);
+    expect(log.take(9821), isEmpty);
+  });
+
+  test('a failed startup retains the native observation without generating a model receipt', () async {
+    bridge = PhoneOperatorBridge(requestLog: log, loadModel: (_) => throw StateError('private diagnostic'))..attach();
+    final out = await push('operatorStart', start('startup')) as Map;
+    expect(out['isError'], true);
+    for (final text in ['快档启动失败', '查看详情', page('s1', '列表')]) {
+      expect(out['text'], contains(text));
+    }
+    expect(out['text'], isNot(contains('private diagnostic')));
+    expect(log.take(73), isEmpty);
+  });
+
+  test('an invalid native task number is rejected before a model request or phone action', () async {
+    bridge = PhoneOperatorBridge(requestLog: log, loadModel: (_) => fail('invalid task reached configuration'))
+      ..attach();
+    for (final invalid in [null, '73', 0, -1]) {
+      await expectLater(push('operatorStart', {...start('bad'), 'taskId': invalid}), throwsA(isA<PlatformException>()));
+    }
+    expect(calls.map((c) => c.method), ['operatorReady']);
+    expect(log.take(73), isEmpty);
+  });
 
   test('cancelling one invocation during model resolution leaves the other session usable', () async {
     final firstLookup = Completer<PhoneOperatorModel?>();
     final entered = Completer<void>();
     bridge = PhoneOperatorBridge(
+      requestLog: log,
       loadModel: (session) async {
         if (session == 'session-first') {
           entered.complete();
@@ -127,13 +192,49 @@ void main() {
     final first = push('operatorStart', start('first'));
     await entered.future;
     await push('operatorCancel', {'invocation': 'first'});
-    expect((await first as Map)['text'], contains('中止'));
+    final cancelled = await first as Map;
+    expect(cancelled['isError'], false);
+    for (final line in ['查看详情', '中止', '尚无已确认动作', page('s1', '列表')]) {
+      expect(cancelled['text'], contains(line));
+    }
     firstLookup.complete(model);
     final second = await push('operatorStart', start('second')) as Map;
     expect(second['isError'], false);
     expect(second['text'], contains('需要用户补充目标'));
     expect(calls.where((c) => c.method == 'operatorAbort'), isEmpty);
     expect(calls.where((c) => c.method == 'operatorStep'), isEmpty);
+  });
+
+  test('cancelling an initial full read keeps its latest public screen without retrying', () async {
+    final reading = Completer<void>();
+    final receipt = Completer<Map<String, Object?>>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'operatorStep') {
+        reading.complete();
+        return receipt.future;
+      }
+      if (call.method == 'operatorAbort') receipt.complete({'text': page('s2', '补读详情'), 'isError': false});
+      return true;
+    });
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () => fail('model must wait for the initial read'),
+    )..attach();
+    final active = push('operatorStart', {
+      ...start('starting'),
+      'initialOutput': {'text': '屏幕 s1 · 仅变化', 'isError': false},
+    });
+    await reading.future;
+    bridge.dispose();
+    final result = await active as Map;
+    expect(result['isError'], false);
+    for (final line in ['查看详情', '中止', '尚无已确认动作', page('s2', '补读详情')]) {
+      expect(result['text'], contains(line));
+    }
+    expect(result['text'], isNot(contains('仅变化')));
+    expect(calls.where((c) => c.method == 'operatorStep').map((c) => c.arguments['name']), ['screen']);
   });
 
   test(
@@ -151,6 +252,7 @@ void main() {
         return true;
       });
       bridge = PhoneOperatorBridge(
+        requestLog: log,
         loadModel: (_) async => model,
         clientFactory: () =>
             MockClient((_) async => response('{"do":"key","key":"back"}\n{"do":"key","key":"home"}\n')),
@@ -163,13 +265,24 @@ void main() {
       expect(result['text'], contains('已停止'));
       expect(calls.where((c) => c.method == 'operatorStep'), hasLength(1));
       expect(calls.singleWhere((c) => c.method == 'operatorAbort').arguments, {'invocation': 'old'});
+      final requestReceipt = log.take(73).single;
+      expect(requestReceipt.requestId, 'old/1');
+      expect(requestReceipt.outcome, PhoneOperatorRequestOutcome.cancelled);
+      expect(
+        (requestReceipt.inputTokens, requestReceipt.outputTokens, requestReceipt.cachedInputTokens),
+        (null, null, null),
+      );
     },
   );
 
   test('an exhausted native budget starts neither key lookup nor a step', () async {
-    bridge = PhoneOperatorBridge(loadModel: (_) => fail('budget expired before configuration'))..attach();
+    bridge = PhoneOperatorBridge(requestLog: log, loadModel: (_) => fail('budget expired before configuration'))
+      ..attach();
     final result = await push('operatorStart', start('expired', budget: 0)) as Map;
-    expect(result['text'], contains('中止'));
+    expect(result['isError'], false);
+    for (final line in ['查看详情', '中止', '尚无已确认动作', page('s1', '列表')]) {
+      expect(result['text'], contains(line));
+    }
     expect(calls.map((c) => c.method), ['operatorReady', 'operatorAbort']);
   });
 }

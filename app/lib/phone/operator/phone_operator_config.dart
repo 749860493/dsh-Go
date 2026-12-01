@@ -30,26 +30,38 @@ PhoneOperatorModel? resolvePhoneOperatorModel({
     );
   }
   final profile = providers?.byRoute(selection.provider);
-  if (profile == null || !profile.handDeclared) return null;
+  if (profile == null || !profile.handDeclared || (profile.apiKeyEnv?.trim().isEmpty ?? true)) return null;
   final declared = profile.models.where((model) => model.id == selection.model).firstOrNull;
   if (declared == null) return null;
   final endpoint = phoneOperatorEndpoint(profile.protocol!, profile.baseUrl!);
   if (endpoint == null) return null;
-  final key = (profile.apiKeyEnv?.isNotEmpty ?? false) ? providerKeys[profile.route] : '';
-  if (key == null || profile.apiKeyEnv?.isNotEmpty == true && key.trim().isEmpty) return null;
-  if (key.isNotEmpty && keyBinding?.matches(profile, key) != true) return null;
+  final key = providerKeys[profile.route];
+  if (key == null || key.trim().isEmpty || keyBinding?.matches(profile, key) != true) return null;
   final protocol = switch (profile.protocol!) {
     ProviderApi.anthropicMessages => PhoneOperatorProtocol.messages,
     ProviderApi.openaiCompletions => PhoneOperatorProtocol.completions,
     ProviderApi.openaiResponses => PhoneOperatorProtocol.responses,
   };
   final modelCompat = declared.extra['compat'];
-  final compat = {...providerCompat, if (modelCompat is Map<String, Object?>) ...modelCompat};
+  final compat = {
+    ..._knownCompatibility(endpoint),
+    ...providerCompat,
+    if (modelCompat is Map<String, Object?>) ...modelCompat,
+  };
   final off = _thinkingOff(profile.protocol!, declared, compat);
   if (off == null) return null;
   final maxTokensField = compat['maxTokensField'];
   final limit = math.min(800, declared.maxTokens ?? profile.defaultMaxTokens ?? 800);
   if (limit <= 0) return null;
+  final openRouterRouting = compat['openRouterRouting'];
+  final gateway = compat['vercelGatewayRouting'];
+  final completionsOptions = <String, Object?>{
+    if (openRouterRouting is Map<String, Object?>) 'provider': openRouterRouting,
+    if (gateway is Map && (gateway['only'] != null || gateway['order'] != null))
+      'providerOptions': {
+        'gateway': {'only': ?gateway['only'], 'order': ?gateway['order']},
+      },
+  };
   return PhoneOperatorModel(
     endpoint: endpoint,
     protocol: protocol,
@@ -59,8 +71,50 @@ PhoneOperatorModel? resolvePhoneOperatorModel({
     thinkingOff: off,
     maxTokensField: maxTokensField == 'max_tokens' ? 'max_tokens' : 'max_completion_tokens',
     maxOutputTokens: limit,
+    supportsStore: compat['supportsStore'] != false,
+    supportsUsageInStreaming: compat['supportsUsageInStreaming'] != false,
+    requiresFinishReason: compat['supportsFinishReason'] != false,
+    completionsOptions: completionsOptions,
     supportsImages: declared.acceptsImages(routeDefault: profile.defaultInput ?? const ['text']),
   );
+}
+
+// Match known endpoint defaults of the locked pi-ai adapter; explicit route
+// and model compatibility settings always take precedence.
+Map<String, Object?> _knownCompatibility(Uri endpoint) {
+  final host = endpoint.host.toLowerCase();
+  return switch (host) {
+    'api.deepseek.com' => {'thinkingFormat': 'deepseek', 'maxTokensField': 'max_tokens', 'supportsStore': false},
+    'api.z.ai' || 'open.bigmodel.cn' => {
+      'thinkingFormat': 'zai',
+      'maxTokensField': 'max_tokens',
+      'supportsReasoningEffort': false,
+      'supportsStore': false,
+    },
+    'api.together.ai' || 'api.together.xyz' => {
+      'thinkingFormat': 'together',
+      'maxTokensField': 'max_tokens',
+      'supportsReasoningEffort': false,
+      'supportsStore': false,
+    },
+    'openrouter.ai' => {'thinkingFormat': 'openrouter'},
+    'api.moonshot.ai' || 'api.moonshot.cn' || 'integrate.api.nvidia.com' || 'gateway.ai.cloudflare.com' => {
+      'maxTokensField': 'max_tokens',
+      'supportsReasoningEffort': false,
+      'supportsStore': false,
+    },
+    'api.ant-ling.com' => {'thinkingFormat': 'ant-ling', 'maxTokensField': 'max_tokens', 'supportsStore': false},
+    'chutes.ai' || 'api.chutes.ai' => {'maxTokensField': 'max_tokens', 'supportsStore': false},
+    'api.x.ai' => {'supportsReasoningEffort': false, 'supportsStore': false},
+    'api.cloudflare.com' || 'api.cerebras.ai' => {'supportsStore': false},
+    'generativelanguage.googleapis.com'
+        when endpoint.scheme == 'https' && endpoint.port == 443 && endpoint.path == '/v1beta/openai/chat/completions' =>
+      {'supportsStore': false},
+    'api.mistral.ai'
+        when endpoint.scheme == 'https' && endpoint.port == 443 && endpoint.path == '/v1/chat/completions' =>
+      {'supportsStore': false},
+    _ => const {},
+  };
 }
 
 Map<String, Object?>? _thinkingOff(ProviderApi api, ProviderModelSpec model, Map<String, Object?> compat) {
@@ -95,7 +149,7 @@ Map<String, Object?>? _thinkingOff(ProviderApi api, ProviderModelSpec model, Map
     },
     'string-thinking' => {if (!efforts.containsKey('off') || off != null) 'thinking': off ?? 'none'},
     'openai' when efforts.containsKey('off') && (off == null || compat['supportsReasoningEffort'] != false) => {
-      if (off != null) 'reasoning_effort': off,
+      'reasoning_effort': ?off,
     },
     _ => null,
   };
@@ -143,8 +197,9 @@ final class PhoneOperatorCredentialBinding {
   final String headersDigest;
 
   static PhoneOperatorCredentialBinding? fromJson(Object? json) {
-    if (json is! Map || !['endpoint', 'api', 'keyRef', 'digest', 'headersDigest'].every((key) => json[key] is String))
+    if (json is! Map || !['endpoint', 'api', 'keyRef', 'digest', 'headersDigest'].every((key) => json[key] is String)) {
       return null;
+    }
     return PhoneOperatorCredentialBinding(
       json['endpoint'] as String,
       json['api'] as String,

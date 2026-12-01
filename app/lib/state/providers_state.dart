@@ -646,7 +646,7 @@ class ProviderActions {
               baseUrl: draft.baseUrl,
               keyRef: keyRef,
               key: draft.apiKey,
-              headers: draft.headers ?? existing?.headers ?? const {},
+              headers: draft.headers ?? before?.byId(id)?.headers ?? existing?.headers ?? const {},
             );
           }
         } catch (_) {
