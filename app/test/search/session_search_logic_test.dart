@@ -217,7 +217,7 @@ void main() {
       () => SearchSessions(sampleSearchSessions(), sampleArchivedSessions()),
     );
 
-    ProviderContainer containerWith(FakeContentSearch? backend) {
+    ProviderContainer containerWith(SessionContentSearch? backend) {
       final container = ProviderContainer(
         overrides: [sessionContentSearchProvider.overrideWithValue(backend), sessionsOverride],
       );
@@ -520,6 +520,55 @@ void main() {
       expect(c.read(sessionSearchProvider).content, ContentSearchStatus.ready);
       await tester.pump(Duration.zero); // Riverpod's own refresh tick
     });
+
+    for (final timely in [true, false]) {
+      testWidgets('a slow successful Host keeps its page when the corpus finishes in time: $timely', (tester) async {
+        final hostReady = Completer<void>();
+        final corpusReady = Completer<void>();
+        final carrier = FakePluginCarrier()
+          ..handlers['session/search'] = (_) async {
+            await hostReady.future;
+            return {
+              'items': [
+                {'sessionId': 's1', 'snippet': 'Host'},
+              ],
+            };
+          };
+        final client = DshClient.withCarrier(carrier);
+        addTearDown(client.close);
+        var corpusCalls = 0;
+        final c = containerWith(
+          HostContentSearch(
+            client,
+            fallbackSearch: (_) async {
+              corpusCalls++;
+              await corpusReady.future;
+              return (items: <ContentHit>[(sessionId: 's2', snippet: 'corpus')], hasMore: false);
+            },
+          ),
+        );
+        type(c, '公园');
+        await tester.pump(SessionSearchController.debounce);
+        const remaining = Duration(seconds: 1);
+        await tester.pump(SessionSearchController.timeout - remaining);
+        hostReady.complete();
+        await tester.pump();
+        expect(corpusCalls, 1);
+        if (timely) {
+          corpusReady.complete();
+          await tester.pump();
+        }
+        await tester.pump(remaining);
+        final page = c.read(sessionSearchProvider);
+        expect(page.content, ContentSearchStatus.ready);
+        expect(page.hits.map((h) => h.sessionId), timely ? ['s1', 's2'] : ['s1']);
+        if (!timely) {
+          corpusReady.complete();
+          await tester.pump();
+          expect(c.read(sessionSearchProvider).hits, page.hits);
+        }
+      });
+    }
 
     testWidgets('a Host that never answers times out into a failure', (tester) async {
       final backend = FakeContentSearch()..gate = Completer<void>();
