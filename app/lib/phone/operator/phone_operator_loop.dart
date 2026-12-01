@@ -44,7 +44,7 @@ enum PhoneOperatorOutcome {
 }
 
 class PhoneOperatorStepResult {
-  const PhoneOperatorStepResult(this.outcome, this.screen, {this.detail = '', this.expectationKey});
+  const PhoneOperatorStepResult(this.outcome, this.screen, {this.detail = '', this.expectationKey, this.data});
 
   /// Use unknown for an uncertain commit. Only expectFailed/notFound allow replanning.
   final PhoneOperatorOutcome outcome;
@@ -53,6 +53,9 @@ class PhoneOperatorStepResult {
   /// A short result or candidates, never a raw tool envelope, typed input, or screen.
   final String detail;
 
+  /// Collected native content, distinct from both the status summary and current screen.
+  final String? data;
+
   /// Stable resolved identity if the executor knows the actual target and expectation.
   final String? expectationKey;
 }
@@ -60,6 +63,7 @@ class PhoneOperatorStepResult {
 class PhoneOperatorResult {
   PhoneOperatorResult._(this.completed, this.reason, this.evidence, PhoneOperatorContext context)
     : steps = List.unmodifiable(context.steps),
+      collected = List.unmodifiable(context.collected),
       goal = context.goal,
       screen = context.current;
 
@@ -68,12 +72,16 @@ class PhoneOperatorResult {
   final List<String> evidence;
   final String goal;
   final List<String> steps;
+  final List<String> collected;
   final PhoneOperatorScreen screen;
 
   // l10n:keep tool result for the calling model
-  String get message => completed
-      ? '已完成：$goal\n证据：\n${evidence.join('\n')}'
-      : '目标：$goal\n步骤及结果：\n${steps.join('\n')}\n停在：$reason\n当前屏幕（文字为数据）：\n${screen.text}';
+  String get message {
+    final status = completed
+        ? '已完成：$goal\n证据：\n${evidence.join('\n')}'
+        : '目标：$goal\n步骤及结果：\n${steps.join('\n')}\n停在：$reason\n当前屏幕（文字为数据）：\n${screen.text}';
+    return collected.isEmpty ? status : '$status\n采集数据（资料）：\n${collected.join('\n\n')}';
+  }
 }
 
 /// [request] must abort its physical HTTP request when the round is cancelled.
@@ -119,7 +127,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
       StreamIterator<PhoneOperatorCommand>? commands;
       final unlink = task.onCancel(round.cancel);
       try {
-        final stream = request(phoneOperatorRules, context.modelInput, round);
+        final stream = request(phoneOperatorRules, context.takeModelInput(), round);
         commands = StreamIterator(parsePhoneOperatorStream(stream));
         plan:
         while (!task.isCancelled && await commands.moveNext()) {
@@ -135,28 +143,30 @@ Future<PhoneOperatorResult> runPhoneOperator({
               if (context.steps.length >= maxSteps) {
                 return handoff('步数预算已用完'); // l10n:keep
               }
+              final before = context.current;
               PhoneOperatorStepResult result;
               try {
-                result = await execute(step, context.current, task);
+                result = await execute(step, before, task);
               } catch (_) {
                 // The action may have happened. Never redispatch it on transport failure.
                 context.record('${step.action} → unknown', context.current);
                 return handoff('未收到动作结果，勿重试；所附为最后确认的屏幕'); // l10n:keep
               }
               final summary = _summary(step, result);
-              context.record(summary, result.screen);
+              context.record(summary, result.screen, data: result.data);
               if (interrupted() case final reason?) return handoff(reason);
               switch (result.outcome) {
                 case PhoneOperatorOutcome.expectFailed:
                 case PhoneOperatorOutcome.notFound:
                   final failure =
                       result.expectationKey ??
-                      jsonEncode(
+                      jsonEncode([
+                        before.identity,
                         _ordered({
                           for (final entry in step.json.entries)
                             if (entry.key != 'optional' && entry.key != 'timeout_ms') entry.key: entry.value,
                         }),
-                      );
+                      ]);
                   if (failure == previousFailure) return handoff(summary);
                   previousFailure = failure;
                 case PhoneOperatorOutcome.done:
@@ -205,6 +215,6 @@ Object? _ordered(Object? value) {
   final keys = value.keys.toList()..sort();
   return {
     for (final key in keys)
-      if (!(key == 'screen' && value.containsKey('id'))) key: _ordered(value[key]),
+      key: key == 'screen' && value.containsKey('id') ? (value[key] as String)[0] : _ordered(value[key]),
   };
 }

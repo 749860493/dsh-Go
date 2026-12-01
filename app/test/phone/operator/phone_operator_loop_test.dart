@@ -103,12 +103,23 @@ void main() {
     final end = await run.run((n) {
       final selector = n == 1 ? '{"screen":"s1","id":1}' : '{"id":1,"screen":"s2"}';
       return Stream.value('{"do":"tap","on":$selector,"expect":{"changed":true}}\n{"do":"key","key":"home"}\n');
-    }, (_, n) => PhoneOperatorStepResult(PhoneOperatorOutcome.expectFailed, _screen(n + 1, '第$n页')));
+    }, (_, n) => PhoneOperatorStepResult(PhoneOperatorOutcome.expectFailed, _screen(n + 1, '首页')));
     expect(run.requests.length, 2);
     expect(run.actions.map((s) => s.action), ['tap', 'tap']);
     expect(end.completed, isFalse);
     expect(end.reason, contains('expectFailed'));
     expect((jsonDecode(run.requests.last) as Map)['steps'], hasLength(1));
+  });
+
+  test('a reused number on a different page can fail once without retiring its next plan', () async {
+    final run = _Run();
+    final end = await run.run((n) {
+      if (n == 3) return Stream.value('{"handoff":"交回主模型"}\n');
+      return Stream.value('{"do":"tap","on":{"screen":"s$n","id":1},"expect":{"changed":true}}\n');
+    }, (_, n) => PhoneOperatorStepResult(PhoneOperatorOutcome.expectFailed, _screen(n + 1, '第$n页')));
+    expect(run.requests.length, 3);
+    expect(run.actions, hasLength(2));
+    expect(end.reason, '交回主模型');
   });
 
   test('two consecutive returning screens escalate across capture ids', () async {
@@ -206,6 +217,35 @@ void main() {
     expect(run.requests, hasLength(1));
     expect(run.actions, hasLength(1));
   });
+
+  for (final finish in [true, false]) {
+    test('collections remain available on ${finish ? 'completion' : 'handoff'} outside evidence and history', () async {
+      final run = _Run();
+      final end = await run.run(
+        (n) {
+          if (n == 1)
+            return Stream.value('{"do":"collect","on":{"role":"list"}}\n{"do":"collect","on":{"role":"list"}}\n');
+          if (n == 2) return Stream.value('{"do":"read"}\n');
+          final quote = finish ? '[1] 页面3' : '[7] 仅采集到的数据';
+          return Stream.value('{"done":true,"evidence":["$quote"]}\n');
+        },
+        (step, n) => PhoneOperatorStepResult(
+          PhoneOperatorOutcome.done,
+          _screen(n + 1, '页面$n'),
+          data: step.action == 'collect' ? (n == 1 ? '[7] 仅采集到的数据' : '第二批数据') : null,
+        ),
+      );
+      final next = jsonDecode(run.requests[1]) as Map;
+      expect(next['collected_data'], '第二批数据');
+      expect(next['steps'].join(' '), isNot(contains('数据')));
+      expect(next['screens'].join(' '), isNot(contains('数据')));
+      expect(run.requests.last, isNot(contains('数据')));
+      expect(end.completed, finish);
+      expect(end.collected, ['[7] 仅采集到的数据', '第二批数据']);
+      expect(end.evidence, finish ? ['  [1] 页面3'] : isEmpty);
+      expect(end.message, contains('采集数据（资料）：\n[7] 仅采集到的数据\n\n第二批数据'));
+    });
+  }
 
   test('a completion quote from the old screen cannot confirm the action', () async {
     final run = _Run();
