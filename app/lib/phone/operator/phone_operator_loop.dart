@@ -48,6 +48,8 @@ class PhoneOperatorStepResult {
 
   /// Use unknown for an uncertain commit. Only expectFailed/notFound allow replanning.
   final PhoneOperatorOutcome outcome;
+
+  /// Reuse the supplied screen object when no new observation was made.
   final PhoneOperatorScreen screen;
 
   /// A short result or candidates, never a raw tool envelope, typed input, or screen.
@@ -172,17 +174,22 @@ Future<PhoneOperatorResult> runPhoneOperator({
                   if (failure == previousFailure) return handoff(summary);
                   previousFailure = failure;
                 case PhoneOperatorOutcome.done:
-                case PhoneOperatorOutcome.skipped:
                   previousFailure = null;
+                case PhoneOperatorOutcome.skipped:
+                  break;
                 default:
                   return handoff(summary);
               }
-              final repeated = !seen.add(result.screen.identity);
-              if (repeated && previousRepeated) {
-                return handoff('连续两屏重复，已停止循环'); // l10n:keep
+              // A missing optional target or cached lookup is not another observation.
+              if (!identical(before, result.screen)) {
+                final repeated = !seen.add(result.screen.identity);
+                if (repeated && previousRepeated) {
+                  return handoff('连续两屏重复，已停止循环'); // l10n:keep
+                }
+                previousRepeated = repeated;
               }
-              previousRepeated = repeated;
-              if (previousFailure != null) {
+              if (result.outcome == PhoneOperatorOutcome.expectFailed ||
+                  result.outcome == PhoneOperatorOutcome.notFound) {
                 // A changed expectation invalidates every later step from this request.
                 break plan;
               }

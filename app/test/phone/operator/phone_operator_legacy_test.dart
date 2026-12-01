@@ -37,6 +37,46 @@ class Harness {
 }
 
 void main() {
+  test('a cached missing target after one revisited screen still allows its first replan', () async {
+    final h = Harness([PhoneOperatorToolOutput(cart.replaceFirst('s1', 's2'))]);
+    var requests = 0;
+    final result = await runPhoneOperator(
+      goal: '打开目标',
+      initialScreen: PhoneOperatorScreen(cart),
+      request: (_, _, _) => Stream.value(
+        ++requests == 1 ? '{"do":"read"}\n{"do":"tap","on":{"text":"Missing"}}\n' : '{"handoff":"目标不存在，请主模型处理"}\n',
+      ),
+      execute: h.legacy.execute,
+      cancellation: h.cancel,
+      maxSteps: 6,
+      timeBudget: const Duration(seconds: 2),
+    );
+    expect(requests, 2);
+    expect(result.reason, '目标不存在，请主模型处理');
+    expect(h.calls.map((call) => call.$1), ['screen']);
+  });
+
+  test('two absent optional controls preserve the next real action in the same plan', () async {
+    final h = Harness([PhoneOperatorToolOutput(updated)]);
+    final result = await runPhoneOperator(
+      goal: '打开搜索结果',
+      initialScreen: PhoneOperatorScreen(cart),
+      request: (_, _, _) => Stream.value(
+        '{"do":"tap","on":{"text":"跳过广告"},"optional":true}\n'
+        '{"do":"tap","on":{"text":"以后再说"},"optional":true}\n'
+        '{"do":"tap","on":{"text":"销量"}}\n'
+        '{"done":true,"evidence":["[1] 文本 搜索结果"]}\n',
+      ),
+      execute: h.legacy.execute,
+      cancellation: h.cancel,
+      maxSteps: 6,
+      timeBudget: const Duration(seconds: 2),
+    );
+    expect(result.completed, isTrue);
+    expect(h.calls.map((call) => call.$1), ['tap']);
+    expect(result.steps, hasLength(3));
+  });
+
   test('an optional missing target skips before checking an unavailable postcondition', () async {
     final h = Harness();
     final result = await h.run('{"do":"tap","on":{"text":"absent"},"optional":true,"expect":{"app":"com.sample"}}');

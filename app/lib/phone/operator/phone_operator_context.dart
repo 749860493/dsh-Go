@@ -63,6 +63,7 @@ class PhoneOperatorContext {
       _pendingData.add(data);
     }
     steps.add(summary.replaceAll(RegExp(r'[\r\n]+'), ' '));
+    if (identical(screen, current)) return;
     if (_screens.length == 2) _screens.removeAt(0);
     _screens.add(screen);
   }

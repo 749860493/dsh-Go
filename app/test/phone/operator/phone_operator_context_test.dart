@@ -4,6 +4,17 @@ import 'package:dsh_app/phone/operator/phone_operator_context.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('recording a skipped step retains the two original observations', () {
+    final first = PhoneOperatorScreen('屏幕 s1 · First\n  [1] 第一');
+    final second = PhoneOperatorScreen('屏幕 s2 · Second\n  [1] 第二');
+    final context = PhoneOperatorContext('目标', null, first);
+    context.record('tap → done', second);
+    context.record('tap → skipped', second);
+    final payload = jsonDecode(context.takeModelInput()) as Map;
+    expect(payload['screens'], [first.text, second.text]);
+    expect(payload['steps'], ['tap → done', 'tap → skipped']);
+  });
+
   test('the byte-stable goal prefix precedes changing steps and the last two full screens', () {
     final initial = PhoneOperatorScreen('屏幕 s1 · A\n  [1] 第一');
     final next = PhoneOperatorScreen('屏幕 s2 · B\n  [1] 第二');
