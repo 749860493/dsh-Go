@@ -582,6 +582,93 @@ void main() {
     expect(searchDateLabel(DateTime(2025, 12, 30), searchNow), '2025/12/30');
   });
 
+  group('supplementing successful Host search for Han substrings', () {
+    late List<ContentHit> hostHits;
+    late bool hostMore;
+    late int rpcCalls;
+    late int corpusCalls;
+    late FallbackContentSearch corpusSearch;
+    late HostContentSearch search;
+    ContentHit hit(String id) => (sessionId: id, snippet: 'corpus $id');
+
+    setUp(() {
+      hostHits = [(sessionId: 'token', snippet: 'Host snippet')];
+      hostMore = false;
+      rpcCalls = 0;
+      corpusCalls = 0;
+      corpusSearch = (_) async => (items: [hit('token'), hit('substring')], hasMore: false);
+      final carrier = FakePluginCarrier()
+        ..handlers['session/search'] = (_) {
+          rpcCalls++;
+          return {
+            'items': [
+              for (final h in hostHits) {'sessionId': h.sessionId, 'snippet': h.snippet},
+            ],
+            'hasMore': hostMore,
+          };
+        };
+      final client = DshClient.withCarrier(carrier);
+      addTearDown(client.close);
+      search = HostContentSearch(
+        client,
+        fallbackSearch: (query) {
+          corpusCalls++;
+          return corpusSearch(query);
+        },
+      );
+    });
+
+    test('fills an empty page and keeps a partial page’s rank and snippets', () async {
+      hostHits = [];
+      final empty = await search.search('测试');
+      expect(empty.items, [hit('token'), hit('substring')]);
+      hostHits = [(sessionId: 'first', snippet: 'first Host hit'), (sessionId: 'token', snippet: 'Host snippet')];
+      final partial = await search.search('公园');
+      expect(partial.items, [...hostHits, hit('substring')]);
+      expect(partial.hasMore, isFalse);
+    });
+
+    test('mixed queries include supplementary Han; other scripts use only the Host', () async {
+      for (final query in ['hello', 'かな', '한글', '😀', '']) {
+        expect((await search.search(query)).items, hostHits);
+      }
+      expect(corpusCalls, 0);
+      expect((await search.search('x𠀀5')).items, [...hostHits, hit('substring')]);
+    });
+
+    test('a full page or a Host continuation needs no additional search', () async {
+      hostMore = true;
+      expect((await search.search('公园')).hasMore, isTrue);
+      hostMore = false;
+      hostHits = List.generate(20, (i) => hit('h$i'));
+      final page = await search.search('公园');
+      expect(page.items, hostHits);
+      expect(page.hasMore, isFalse);
+      expect(corpusCalls, 0);
+    });
+
+    test('limits distinct sessions and keeps evidence of more matches', () async {
+      final matches = List.generate(20, (i) => hit('c$i'));
+      corpusSearch = (_) async => (items: matches, hasMore: false);
+      final capped = await search.search('公园');
+      expect(capped.items, [...hostHits, ...matches.take(19)]);
+      expect(capped.hasMore, isTrue);
+      hostHits = [matches.first];
+      expect((await search.search('公园')).hasMore, isFalse);
+      corpusSearch = (_) async => (items: matches, hasMore: true);
+      expect((await search.search('公园')).hasMore, isTrue);
+    });
+
+    test('an unavailable corpus keeps the successful page and permits the next Host RPC', () async {
+      corpusSearch = (_) async => throw searchDisabled;
+      expect((await search.search('公园')).items, hostHits);
+      corpusSearch = (_) async => null;
+      expect((await search.search('公园')).items, hostHits);
+      expect(rpcCalls, 2);
+      expect(corpusCalls, 2);
+    });
+  });
+
   group('user-message and turn-outline corpus search', () {
     test('extracts full first prompt, turn outline and human inbox while ignoring nested strings', () {
       const checkpointJson = r'''
