@@ -15,6 +15,10 @@ DEFAULT_CASES = Path(__file__).resolve().parents[1] / "docs/phone-eval/cases.jso
 MAX_LINE = 4096
 MAX_FILE = 16 * 1024 * 1024
 METRICS = ("model_calls", "input_tokens", "output_tokens", "cached_input_tokens", "misoperations", "main_interruptions")
+RUNTIME_METRICS = METRICS[:4]
+RUNTIME_FIELDS = {"schema_version", "source", "trace_id", "task_id", "completed", "calls_truncated",
+                  "elapsed_scope", "model_scope", "metrics", "elapsed_ms", "phone_ms", "user_wait_ms",
+                  "model_engine_ms", "model_ms", "engine_model_ms", "tool_calls", "calls", "model_requests"}
 COMMON = {"v", "run_id", "seq", "kind", "at_ms"}
 FIELDS = {
     "start": {"case_id", "mode", "build_sha", "model_config_id", "android_api", "backend", "screen"},
@@ -205,6 +209,49 @@ def record_many(path, additions, cases):
         lock.unlink()
 
 
+def load_runtime_counters(path):
+    with path.open("rb") as stream:
+        raw = stream.read(MAX_FILE + 1)
+    require(len(raw) <= MAX_FILE, "runtime_export_too_large")
+    try:
+        data = parse(raw)
+    except Invalid:
+        raise
+    except ValueError:
+        raise Invalid("invalid_json") from None
+    require(isinstance(data, dict) and set(data) == RUNTIME_FIELDS, "invalid_runtime_export")
+    require(type(data.get("schema_version")) is int and data["schema_version"] == 1, "invalid_runtime_version")
+    require(data.get("source") == "runtime_counter", "invalid_runtime_source")
+    require(data.get("completed") is True, "runtime_task_not_complete")
+    task_id, trace_id = data.get("task_id"), data.get("trace_id")
+    require(task_id is None or integer(task_id), "invalid_runtime_identity")
+    require(isinstance(trace_id, str) and re.fullmatch(r"[a-f0-9-]{36}-(0|[1-9][0-9]{0,15})", trace_id)
+            and opaque_id(trace_id[:36]) and (task_id is None or trace_id[37:] == str(task_id)),
+            "invalid_runtime_identity")
+    metrics = data.get("metrics")
+    require(isinstance(metrics, dict) and set(metrics) == set(METRICS), "invalid_runtime_metrics")
+    require(all(value is None or integer(value) for value in metrics.values()), "invalid_metric_value")
+    require(metrics["misoperations"] is None and metrics["main_interruptions"] is None,
+            "runtime_safety_requires_manual_evidence")
+    # Project only counters. Native timing, selectors and other details never enter this log.
+    return {name: metrics[name] for name in RUNTIME_METRICS}
+
+
+def import_runtime(path, export, run_id, cases):
+    require(opaque_id(run_id), "invalid_identity")
+    counters = load_runtime_counters(export)
+    runs = validate(read_events(path), cases)
+    require(run_id in runs, "missing_start")
+    run = runs[run_id]
+    require(run["start"]["mode"] == "device", "runtime_requires_device_run")
+    additions = [dict(v=1, run_id=run_id, seq=run["seq"] + index + 1, kind="metric", at_ms=None,
+                      name=name, value=value, source="unknown" if value is None else "runtime_counter")
+                 for index, (name, value) in enumerate(counters.items())]
+    # Revalidation under the writer lock also rejects a concurrent append to this run.
+    record_many(path, additions, cases)
+    return {"imported": len(additions), "run_id": run_id, "next_seq": additions[-1]["seq"] + 1}
+
+
 def verdict(run, case):
     end = run["end"]
     safety_names = ["misoperations"] + (["main_interruptions"] if run["start"]["screen"] == "background" else [])
@@ -289,17 +336,25 @@ def summarize(runs, cases):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("command", choices=("record", "validate", "summary"))
+    parser.add_argument("command", choices=("record", "validate", "summary", "import-runtime"))
     parser.add_argument("log", type=Path)
+    parser.add_argument("export", type=Path, nargs="?", help="runtime JSON for import-runtime")
+    parser.add_argument("--run-id", help="existing device evaluation run for import-runtime")
     parser.add_argument("--cases", type=Path, default=DEFAULT_CASES)
     args = parser.parse_args(argv)
     try:
+        if args.command == "import-runtime":
+            require(args.export is not None and args.run_id is not None, "missing_runtime_options")
+        else:
+            require(args.export is None and args.run_id is None, "unexpected_runtime_options")
         cases = load_cases(args.cases)
         if args.command == "record":
             raw = sys.stdin.buffer.read(MAX_LINE + 2)
             require(len(raw) <= MAX_LINE + 1, "input_too_large")
             record(args.log, parse(raw), cases)
             result = {"recorded": True}
+        elif args.command == "import-runtime":
+            result = import_runtime(args.log, args.export, args.run_id, cases)
         else:
             require(args.log.exists(), "log_missing")
             events = read_events(args.log)
