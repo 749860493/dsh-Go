@@ -654,7 +654,7 @@ class BackgroundDisplay internal constructor(
             afterSnapshot(response, after)
         } catch (error: Exception) {
             clearSnapshot()
-            if (runtimeWaiting()) throw error
+            if (runtimeCondition()) throw error
             null // The legacy gesture acknowledgement already exists.
         }
         if (snap == null) coordinateImage.invalidateScope()
@@ -771,7 +771,7 @@ class BackgroundDisplay internal constructor(
             observed ?: if (ok && runtimeCondition()) runtimePostRead(null)?.let(::publishRuntimeResponse) else null
         } catch (error: Exception) {
             clearSnapshot()
-            if (runtimeWaiting()) throw error
+            if (runtimeCondition()) throw error
             null // A legacy optional postread cannot rewrite the action ACK.
         } finally { if (prior == null) collecting.remove() else collecting.set(prior) }
         if (snap == null) coordinateImage.invalidateScope()
