@@ -64,7 +64,7 @@ void main() {
     expect(backend.profiles.single.route, 'custom-siliconflow');
     expect(vault.data, {'custom-siliconflow': 'sk-sf-1'});
     final binding = await const PhoneOperatorCredentialStore().read('custom-siliconflow');
-    expect(binding?.matches(backend.profiles.single, 'sk-sf-1'), isTrue);
+    expect(binding?.endpointFor(backend.profiles.single, 'sk-sf-1'), isNotNull);
     expect(done, 1);
     final container = ProviderScope.containerOf(tester.element(find.byType(ConnectPage)));
     expect(container.read(onboardingPrefsProvider).keySkipped, isTrue);

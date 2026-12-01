@@ -310,7 +310,7 @@ void main() {
         'x-opencode-session': 'session-1',
       });
       final binding = await const PhoneOperatorCredentialStore().read('custom-gw-example');
-      expect(binding?.matches(backend.profiles.single, 'sk-test'), isTrue);
+      expect(binding?.endpointFor(backend.profiles.single, 'sk-test'), isNotNull);
       expect(find.text('result: custom-gw-example'), findsOneWidget);
     });
 
@@ -607,7 +607,7 @@ void main() {
       });
       expect(vault.data, {'custom-my-gateway': 'sk-gw-123'});
       final binding = await const PhoneOperatorCredentialStore().read('custom-my-gateway');
-      expect(binding?.matches(backend.profiles.single, 'sk-gw-123'), isTrue);
+      expect(binding?.endpointFor(backend.profiles.single, 'sk-gw-123'), isNotNull);
       expect(find.text('result: custom-my-gateway'), findsOneWidget);
     });
 

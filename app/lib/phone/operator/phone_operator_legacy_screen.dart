@@ -83,14 +83,13 @@ class _Element {
   }
 }
 
-class _Frame {
-  _Frame(this.screen, this.id, this.elements, this.partial, this.identity);
-  final PhoneOperatorScreen screen;
-  final String id, identity;
+class _Frame extends PhoneOperatorScreen {
+  _Frame(super.text, this.id, this.elements, this.partial, this.structure, this.fromRead);
+  final String id, structure;
   final List<_Element> elements;
-  final bool partial;
+  final bool partial, fromRead;
 
-  static _Frame? parse(String text) {
+  static _Frame? parse(String text, {bool fromRead = false}) {
     final lines = const LineSplitter().convert(text);
     // PhoneCore appends an observation after a blank line, following any tool receipt.
     final start = lines.lastIndexWhere((line) => _header.hasMatch(line));
@@ -121,7 +120,7 @@ class _Frame {
               line.startsWith('提示：页面元素太多') ||
               line == '（控件树扫描未完整结束；未读取的节点数量未知）',
         );
-    return _Frame(PhoneOperatorScreen(body.join('\n')), id, rows, partial, identity.join('\n'));
+    return _Frame(body.join('\n'), id, rows, partial, identity.join('\n'), fromRead);
   }
 }
 
@@ -199,7 +198,7 @@ bool _matches(Map<String, Object?> condition, _Frame frame, _Frame before) {
   switch (entry.key) {
     case 'changed':
       if (frame.elements.isEmpty || before.elements.isEmpty) throw _unsupported;
-      return frame.identity != before.identity;
+      return frame.structure != before.structure;
     case 'exists':
     case 'gone':
       final present = _conditionTarget(entry.value as Map<String, Object?>, frame, before, membership: true) != null;
