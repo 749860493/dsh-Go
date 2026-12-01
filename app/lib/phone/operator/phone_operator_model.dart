@@ -129,7 +129,8 @@ Stream<String> streamPhoneOperatorModel({
   Duration? startedAt;
   Duration? abortedAt;
   final removeCancel = cancellation.onCancel(() {
-    if (startedAt != null) abortedAt = readTime();
+    // A terminal provider event can precede asynchronous response-body cleanup.
+    if (startedAt != null && !wire.complete) abortedAt = readTime();
     client.close();
   });
   // Cancelling a subscription at a yielded delta can exit directly through finally.
@@ -201,18 +202,41 @@ Stream<String> _eventData(Stream<List<int>> bytes) async* {
 // Count all fields and delimiters, including an event made of empty data rows.
 // This is a local resource cap, not a claimed provider limit.
 Stream<List<int>> _boundedEvents(Stream<List<int>> source) async* {
+  const limit = 256 * 1024;
   var size = 0;
+  var crAtLimit = false;
   var lineHasContent = false;
   var afterCr = false;
+  void countByte() {
+    if (++size > limit) throw const PhoneOperatorModelError('invalid_response');
+  }
+
   await for (final chunk in source) {
-    for (final byte in chunk) {
-      if (++size > 256 * 1024) throw const PhoneOperatorModelError('invalid_response');
+    var start = 0;
+    for (var i = 0; i < chunk.length; i++) {
+      final byte = chunk[i];
+      if (crAtLimit) {
+        // Only at the exact cap must a final CR wait to distinguish CR from CRLF.
+        if (byte == 10) throw const PhoneOperatorModelError('invalid_response');
+        yield const [13];
+        crAtLimit = false;
+      }
       if (afterCr && byte == 10) {
+        // A completed blank line owns its optional LF; never charge it to the next event.
+        if (size != 0) countByte();
         afterCr = false;
         continue;
       }
+      countByte();
       if (byte == 10 || byte == 13) {
-        if (!lineHasContent) size = 0;
+        if (!lineHasContent) {
+          // Let the consumer process this event before inspecting a later one in the same HTTP chunk.
+          crAtLimit = byte == 13 && size == limit;
+          final end = crAtLimit ? i : i + 1;
+          if (end > start) yield start == 0 && end == chunk.length ? chunk : chunk.sublist(start, end);
+          start = i + 1;
+          size = 0;
+        }
         lineHasContent = false;
         afterCr = byte == 13;
       } else {
@@ -220,8 +244,9 @@ Stream<List<int>> _boundedEvents(Stream<List<int>> source) async* {
         afterCr = false;
       }
     }
-    yield chunk;
+    if (start < chunk.length) yield start == 0 ? chunk : chunk.sublist(start);
   }
+  if (crAtLimit) yield const [13];
 }
 
 final class _PhoneOperatorWire {
@@ -323,7 +348,9 @@ final class _PhoneOperatorWire {
     if (delta['refusal'] case final String refusal when refusal.isNotEmpty) {
       throw const PhoneOperatorModelError('refused');
     }
-    if (choice['finish_reason'] case final String reason) {
+    final reason = choice['finish_reason'];
+    if (reason != null) {
+      if (reason is! String) throw const PhoneOperatorModelError('invalid_response');
       if (reason != 'stop') throw const PhoneOperatorModelError('incomplete');
       _stopReason = reason;
     }

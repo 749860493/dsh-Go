@@ -4,6 +4,24 @@ import 'package:dsh_app/phone/operator/phone_operator_context.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('identity retains plus signs inside labels and OCR text', () {
+    for (final id in ['s1', 'b1']) {
+      final before = PhoneOperatorScreen('屏幕 $id · App\n  [1] 文本 C + [2] D');
+      final after = PhoneOperatorScreen('屏幕 $id · App\n  [1] 文本 C [2] D');
+      expect(before.identity, isNot(after.identity));
+    }
+    final background = PhoneOperatorScreen('屏幕 b1 · App\n  [1] 文本 C   +[2] D');
+    expect(background.identity, isNot(PhoneOperatorScreen(background.text.replaceFirst('+', '')).identity));
+    final ocr = PhoneOperatorScreen('屏幕 s1 · App\nV1 "C   +[2] D" point=(1,2)');
+    expect(ocr.identity, isNot(PhoneOperatorScreen(ocr.text.replaceFirst('+', '')).identity));
+  });
+
+  test('identity normalizes native new markers on joined foreground element rows', () {
+    final before = PhoneOperatorScreen('屏幕 s1 · App\n中部\n  [1] 标签 综合   ⚠[2] 标签 距离');
+    final after = PhoneOperatorScreen('屏幕 s2 · App\n中部\n  +[1] 标签 综合   +⚠[2] 标签 距离');
+    expect(after.identity, before.identity);
+  });
+
   test('recording a skipped step retains the two original observations', () {
     final first = PhoneOperatorScreen('屏幕 s1 · First\n  [1] 第一');
     final second = PhoneOperatorScreen('屏幕 s2 · Second\n  [1] 第二');

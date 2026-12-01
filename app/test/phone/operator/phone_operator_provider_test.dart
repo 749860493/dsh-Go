@@ -2,8 +2,8 @@ import 'dart:async';
 
 import 'package:dsh_app/phone/operator/phone_operator_bridge.dart';
 import 'package:dsh_app/phone/operator/phone_operator_receipts.dart';
-import 'package:dsh_app/phone/operator/phone_operator_request_log.dart';
-import 'package:dsh_app/phone/operator/phone_operator_settings.dart';
+import 'package:dsh_app/state/phone_operator_settings.dart';
+import 'package:dsh_app/state/phone_operator_state.dart';
 import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/state/settings_state.dart';

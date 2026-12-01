@@ -100,7 +100,16 @@ class PhoneOperatorLegacy {
     required bool background,
   }) async {
     if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, last);
-    final output = await call('screen', {'image': false, if (background) 'background': true});
+    PhoneOperatorToolOutput output;
+    try {
+      output = await call('screen', {'image': false, if (background) 'background': true});
+    } catch (_) {
+      return PhoneOperatorStepResult(
+        task.isCancelled ? PhoneOperatorOutcome.stopped : PhoneOperatorOutcome.unknown,
+        last,
+        detail: '读屏失败；所附为上次读屏，已完成的动作勿重试',
+      ); // l10n:keep
+    }
     return _observe(output, task, last, fromRead: true);
   }
 
@@ -122,7 +131,7 @@ class PhoneOperatorLegacy {
     final limit = json['timeout_ms'] as int? ?? (wait ? 3000 : 0);
     // PhoneCore.MAX_TOTAL_MS caps a single invocation, including time waiting on its owner.
     final timeout = Duration(milliseconds: limit.clamp(0, 640000));
-    final started = _now();
+    var started = _now();
     _Element? target;
     var screen = current;
     var detail = '';
@@ -132,6 +141,7 @@ class PhoneOperatorLegacy {
         if (wait) json['until'] as Map<String, Object?>,
         if (json.containsKey('expect')) json['expect'] as Map<String, Object?>,
       ];
+      var checkDeadline = conditions.isNotEmpty && limit > 0;
       final selector = json['on'] as Map<String, Object?>?;
       if (selector != null) {
         target = _target(before, selector);
@@ -164,6 +174,9 @@ class PhoneOperatorLegacy {
           if (json.containsKey('dir')) 'direction': json['dir'],
         };
         final output = await call(step.action, args);
+        // Native confirmation and action settling precede the condition wait.
+        started = _now();
+        checkDeadline = checkDeadline && _Frame.parse(output.text) == null;
         String? interjection;
         if (step.action == 'collect' && !output.isError) {
           // PhoneCore may prepend several quoted user messages to the completed collection.
@@ -190,9 +203,17 @@ class PhoneOperatorLegacy {
         return PhoneOperatorStepResult(observed.outcome, observed.screen, detail: observed.detail, data: data);
       }
       final risk = json['submit'] == true || step.action == 'tap' && target?.risky == true;
+      PhoneOperatorStepResult timedOut() => PhoneOperatorStepResult(
+        risk ? PhoneOperatorOutcome.unknown : PhoneOperatorOutcome.expectFailed,
+        screen,
+        detail: risk ? '已派发，未见预期，勿重复操作' : '当前屏幕未达到预期',
+        data: data,
+      ); // l10n:keep
       while (true) {
         screen = observed.screen;
-        if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, screen);
+        if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, screen, data: data);
+        final remaining = timeout - (_now() - started);
+        if (checkDeadline && remaining < Duration.zero) return timedOut();
         final frame = _Frame.parse(screen.text)!;
         if (risk && conditions.isEmpty) {
           return PhoneOperatorStepResult(PhoneOperatorOutcome.unknown, screen, detail: '已派发，结果不明，勿重复操作');
@@ -203,17 +224,12 @@ class PhoneOperatorLegacy {
           }
           return PhoneOperatorStepResult(PhoneOperatorOutcome.done, screen, detail: detail, data: data);
         }
-        final remaining = timeout - (_now() - started);
-        if (remaining <= Duration.zero) {
-          return PhoneOperatorStepResult(
-            risk ? PhoneOperatorOutcome.unknown : PhoneOperatorOutcome.expectFailed,
-            screen,
-            detail: risk ? '已派发，未见预期，勿重复操作' : '当前屏幕未达到预期',
-            data: data,
-          ); // l10n:keep
-        }
+        if (remaining <= Duration.zero) return timedOut();
         const interval = Duration(milliseconds: 400);
         await _sleep(remaining < interval ? remaining : interval);
+        if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, screen, data: data);
+        if (_now() - started > timeout) return timedOut();
+        checkDeadline = true;
         observed = await _read(task, screen, background: frame.id.startsWith('b'));
         if (observed.outcome != PhoneOperatorOutcome.done) {
           return PhoneOperatorStepResult(observed.outcome, observed.screen, detail: observed.detail, data: data);

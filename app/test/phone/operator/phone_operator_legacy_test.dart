@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_app/phone/operator/phone_operator_context.dart';
@@ -37,6 +38,192 @@ class Harness {
 }
 
 void main() {
+  test('a risky expectation must change as a whole and include a new concrete state', () async {
+    final before = page('s1', '  ⚠[1] 按钮 Send\n  [2] 文本 Sent', 2);
+    final after = page('s2', '  [1] 文本 Sent\n  [2] 文本 Loading', 2);
+    for (final condition in [
+      '{"any":[{"exists":{"text":"Sent"}},{"exists":{"text":"Loading"}}]}',
+      '{"all":[{"changed":true},{"exists":{"text":"Sent"}}]}',
+      '{"any":[{"exists":{"text":"Sent"}},{"all":[{"changed":true},{"exists":{"text":"Loading"}}]}]}',
+    ]) {
+      final h = Harness([PhoneOperatorToolOutput(after)]);
+      final result = await h.run('{"do":"tap","on":{"text":"Send"},"expect":$condition}', before);
+      expect(result.outcome, PhoneOperatorOutcome.unknown, reason: condition);
+      expect(h.calls.map((call) => call.$1), ['tap']);
+    }
+  });
+
+  test('a completed collection survives failed fallback and polling reads', () async {
+    const rows = '1. 第一页条目\n2. 第二页条目';
+    const receipt = '收集到 2 条（翻了 2 页，停下原因：已到列表末尾）：\n$rows';
+    for (final withScreen in [false, true]) {
+      final calls = <String>[];
+      final legacy = PhoneOperatorLegacy(
+        call: (name, args) async {
+          calls.add(name);
+          if (name == 'collect') return PhoneOperatorToolOutput(withScreen ? '$receipt\n\n$updated' : receipt);
+          throw StateError('passive read failed');
+        },
+        now: () => Duration.zero,
+        sleep: (_) async {},
+      );
+      final result = await runPhoneOperator(
+        goal: '收集条目',
+        initialScreen: PhoneOperatorScreen(cart),
+        request: (_, _, _) =>
+            Stream.value('{"do":"collect","on":{"role":"list"},"timeout_ms":500,"expect":{"exists":{"text":"未出现"}}}\n'),
+        execute: legacy.execute,
+        cancellation: PhoneOperatorCancellation(),
+        maxSteps: 6,
+        timeBudget: const Duration(seconds: 2),
+      );
+      expect(result.completed, isFalse);
+      expect(result.reason, contains('unknown'));
+      expect(result.collected, [rows]);
+      expect(result.screen.text, withScreen ? updated : cart);
+      expect(calls, ['collect', 'screen']);
+    }
+  });
+
+  test('cancelling after a collection poll preserves data and the latest observation', () async {
+    const rows = '1. 第一页条目\n2. 第二页条目';
+    final task = PhoneOperatorCancellation();
+    final pendingRead = Completer<PhoneOperatorToolOutput>();
+    final asked = Completer<void>();
+    final calls = <String>[];
+    final legacy = PhoneOperatorLegacy(
+      call: (name, args) {
+        calls.add(name);
+        if (name == 'collect') {
+          return Future.value(PhoneOperatorToolOutput('收集到 2 条（翻了 2 页，停下原因：已到列表末尾）：\n$rows\n\n$cart'));
+        }
+        asked.complete();
+        return pendingRead.future;
+      },
+      now: () => Duration.zero,
+      sleep: (_) async {},
+    );
+    final step = PhoneOperatorCommand.parse(
+      jsonDecode('{"do":"collect","on":{"role":"list"},"timeout_ms":500,"expect":{"exists":{"text":"搜索结果"}}}'),
+    ) as PhoneOperatorStep;
+    final pending = legacy.execute(step, PhoneOperatorScreen(cart), task);
+    await asked.future;
+    pendingRead.complete(PhoneOperatorToolOutput(updated));
+    scheduleMicrotask(task.cancel);
+    final result = await pending;
+    expect(result.outcome, PhoneOperatorOutcome.stopped);
+    expect(result.data, rows);
+    expect(result.screen.text, updated);
+    expect(calls, ['collect', 'screen']);
+  });
+
+  test('a wait accepts the deadline boundary but never a matching read that returns late', () async {
+    for (final lateBy in [0, 1, 10]) {
+      var now = Duration.zero;
+      final reads = <int>[];
+      final legacy = PhoneOperatorLegacy(
+        call: (name, args) async {
+          expect(name, 'screen');
+          reads.add(now.inMilliseconds);
+          now += Duration(milliseconds: reads.length == 1 ? 40 : lateBy);
+          return PhoneOperatorToolOutput(reads.length == 1 ? cart : updated);
+        },
+        now: () => now,
+        sleep: (delay) async => now += delay,
+      );
+      final step = PhoneOperatorCommand.parse(
+        jsonDecode('{"do":"wait","timeout_ms":100,"until":{"exists":{"text":"搜索结果"}}}'),
+      ) as PhoneOperatorStep;
+      final result = await legacy.execute(step, PhoneOperatorScreen(cart), PhoneOperatorCancellation());
+      expect(result.outcome, lateBy == 0 ? PhoneOperatorOutcome.done : PhoneOperatorOutcome.expectFailed);
+      expect(result.screen.text, updated);
+      expect(reads, [0, 100]);
+    }
+  });
+
+  test('a late first wait read and an overslept poll cannot extend the deadline', () async {
+    for (final firstMatches in [false, true]) {
+      var now = Duration.zero;
+      var reads = 0;
+      final legacy = PhoneOperatorLegacy(
+        call: (name, args) async {
+          reads++;
+          now += Duration(milliseconds: firstMatches ? 101 : 40);
+          return PhoneOperatorToolOutput(firstMatches ? updated : cart);
+        },
+        now: () => now,
+        sleep: (delay) async => now += delay + const Duration(milliseconds: 1),
+      );
+      final step = PhoneOperatorCommand.parse(
+        jsonDecode('{"do":"wait","timeout_ms":100,"until":{"exists":{"text":"搜索结果"}}}'),
+      ) as PhoneOperatorStep;
+      final result = await legacy.execute(step, PhoneOperatorScreen(cart), PhoneOperatorCancellation());
+      expect(result.outcome, PhoneOperatorOutcome.expectFailed);
+      expect(reads, 1);
+      expect(now, const Duration(milliseconds: 101));
+    }
+  });
+
+  test('native confirmation and action time do not spend the extra condition wait budget', () async {
+    var now = Duration.zero;
+    final calls = <String>[];
+    final legacy = PhoneOperatorLegacy(
+      call: (name, args) async {
+        calls.add(name);
+        if (name == 'key') now += const Duration(milliseconds: 500);
+        return PhoneOperatorToolOutput(name == 'key' ? cart : updated);
+      },
+      now: () => now,
+      sleep: (delay) async => now += delay,
+    );
+    final step = PhoneOperatorCommand.parse(
+      jsonDecode('{"do":"key","key":"back","timeout_ms":100,"expect":{"exists":{"text":"搜索结果"}}}'),
+    ) as PhoneOperatorStep;
+    final result = await legacy.execute(step, PhoneOperatorScreen(cart), PhoneOperatorCancellation());
+    expect(result.outcome, PhoneOperatorOutcome.done);
+    expect(calls, ['key', 'screen']);
+    expect(now, const Duration(milliseconds: 600));
+  });
+
+  test('an explicit condition deadline includes first reads but excludes the native action receipt', () async {
+    for (final kind in ['read', 'fallback', 'receipt']) {
+      var now = Duration.zero;
+      final calls = <String>[];
+      final legacy = PhoneOperatorLegacy(
+        call: (name, args) async {
+          calls.add(name);
+          if (name == 'key') {
+            now += const Duration(milliseconds: 1200);
+            return PhoneOperatorToolOutput(kind == 'receipt' ? updated : '已执行，没能读到新屏幕。');
+          }
+          now += const Duration(milliseconds: 101);
+          return PhoneOperatorToolOutput(updated);
+        },
+        now: () => now,
+        sleep: (delay) async => now += delay,
+      );
+      final step = PhoneOperatorCommand.parse({
+        'do': kind == 'read' ? 'read' : 'key',
+        if (kind != 'read') 'key': 'back',
+        'timeout_ms': 100,
+        'expect': {
+          'exists': {'text': '搜索结果'},
+        },
+      }) as PhoneOperatorStep;
+      final result = await legacy.execute(step, PhoneOperatorScreen(cart), PhoneOperatorCancellation());
+      expect(result.outcome, kind == 'receipt' ? PhoneOperatorOutcome.done : PhoneOperatorOutcome.expectFailed);
+      expect(result.screen.text, updated);
+      expect(
+        calls,
+        kind == 'read'
+            ? ['screen']
+            : kind == 'fallback'
+            ? ['key', 'screen']
+            : ['key'],
+      );
+    }
+  });
+
   test('a cached missing target after one revisited screen still allows its first replan', () async {
     final h = Harness([PhoneOperatorToolOutput(cart.replaceFirst('s1', 's2'))]);
     var requests = 0;

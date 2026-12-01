@@ -4,12 +4,12 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../state/connection_state.dart';
+import '../../state/phone_operator_settings.dart';
 import '../../state/provider_keys.dart';
 import '../../state/settings_state.dart';
 import 'phone_operator_config.dart';
 import 'phone_operator_credentials.dart';
 import 'phone_operator_model.dart';
-import 'phone_operator_settings.dart';
 
 /// Native session IDs belong to the local engine, independently of which host
 /// or chat is currently visible. Never activate a session to inspect its model.

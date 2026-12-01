@@ -10,7 +10,7 @@ import 'companion/companion_initiative_owner.dart' show companionInitiativeProvi
 import 'companion/companion_always_on.dart' show companionAlwaysOnOwnerProvider;
 import 'companion/companion_residency.dart' show companionResidencyProvider;
 import 'companion/companion_state.dart' show companionPhoneSessionsBridgeProvider;
-import 'phone/operator/phone_operator_bridge.dart' show phoneOperatorBridgeProvider;
+import 'state/phone_operator_state.dart' show phoneOperatorBridgeProvider;
 import 'pets/pet_overlay_bridge.dart' show petOverlayBridgeProvider;
 import 'pets/pet_sheets.dart';
 import 'l10n/l10n.dart';

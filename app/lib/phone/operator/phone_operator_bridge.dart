@@ -1,74 +1,13 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/services.dart' show MethodCall, MethodChannel, MissingPluginException;
-import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:http/http.dart' as http;
 
-import '../../state/connection_state.dart';
-import '../../state/models_state.dart';
-import '../../state/settings_state.dart';
 import 'phone_operator_legacy.dart';
 import 'phone_operator_loop.dart';
 import 'phone_operator_model.dart';
 import 'phone_operator_request_log.dart';
-import 'phone_operator_session_model.dart';
-import 'phone_operator_settings.dart';
-
-/// The caller belongs to the on-device engine, even while the user views a remote conversation.
-final phoneOperatorBridgeProvider = Provider<void>((ref) {
-  final local = ref.watch(localConnectionProvider);
-  if (local.isLoading || local.hasError || local.value == null) return;
-  final client = local.value!.client;
-  final generation = client.mux.generation;
-  bool usable(DshConnectionState state) =>
-      state != DshConnectionState.closed &&
-      state != DshConnectionState.unauthorized &&
-      state != DshConnectionState.reconnecting;
-  final wasUsable = usable(client.mux.state);
-  PhoneOperatorBridge? bridge;
-  void invalidate() {
-    if (!ref.mounted) return;
-    bridge?.dispose();
-    ref.invalidateSelf();
-  }
-
-  final states = client.mux.states.listen((state) {
-    if (!identical(generation, client.mux.generation) || usable(state) != wasUsable) invalidate();
-  });
-  ref.onDispose(() => unawaited(states.cancel()));
-  if (!wasUsable) return;
-  ref.watch(settingsProvider.select((s) => (s.apiKey, s.customProviderIds)));
-  final preference = ref.watch(phoneOperatorModelPreferenceProvider);
-  if (preference.isLoading || preference.hasError) return;
-
-  final handler = PhoneOperatorBridge(
-    requestLog: ref.watch(phoneOperatorRequestLogProvider),
-    loadModel: (session) async {
-      final model = await loadPhoneOperatorModel(ref, session);
-      if (!ref.mounted || !identical(client.mux.generation, generation)) return null;
-      final source = ref.read(localConnectionProvider);
-      return !source.isLoading && !source.hasError && identical(source.value?.client, client) ? model : null;
-    },
-  );
-  bridge = handler;
-  final changes = client.hostEvents.listen((event) {
-    final changed = switch (event) {
-      CredentialUpdatedEvent() || HostReadyEvent() => true,
-      SettingsUpdatedEvent(:final namespace) =>
-        namespace == piAiSettingsNs || namespace == defaultModelSettingsNs || namespace == 'llm-deepseek',
-      UnknownHostEvent(:final event) => event == 'llm/adapters-updated',
-      _ => false,
-    };
-    if (changed) invalidate();
-  });
-  handler.attach();
-  ref.onDispose(() {
-    handler.dispose();
-    unawaited(changes.cancel());
-  });
-});
 
 /// A single subscription to the cached Flutter engine, with independent cancellation for each MCP call.
 class PhoneOperatorBridge {

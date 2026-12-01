@@ -232,6 +232,11 @@ bool _matches(Map<String, Object?> condition, _Frame frame, _Frame before) {
 // Called only for a satisfied condition. A clock change or a marker that already
 // existed cannot establish the outcome of a submit or a native-marked sensitive tap.
 bool _newExpectedState(Map<String, Object?> condition, _Frame after, _Frame before) {
+  try {
+    if (_matches(condition, before, before)) return false;
+  } on _StepStop {
+    return false;
+  }
   final entry = condition.entries.single;
   if (entry.key == 'changed') return false;
   if (entry.key == 'all' || entry.key == 'any') {
@@ -244,10 +249,6 @@ bool _newExpectedState(Map<String, Object?> condition, _Frame after, _Frame befo
     }
     return false;
   }
-  try {
-    return !_matches(condition, before, before);
-  } on _StepStop {
-    return false;
-  }
+  return true;
 }
 // l10n:keep-end

@@ -598,4 +598,134 @@ void main() {
       expect(meter.receipts, hasLength(1));
     }
   });
+
+  test('round cancellation during terminal response body cleanup preserves the success receipt', () async {
+    final cleaning = Completer<void>(), release = Completer<void>();
+    final chunks = StreamController<List<int>>(
+      onCancel: () {
+        cleaning.complete();
+        return release.future;
+      },
+    );
+    final client = _Client(Future.value(http.StreamedResponse(chunks.stream, 200)));
+    final meter = _Measured()..millis = 1;
+    final cancel = PhoneOperatorCancellation();
+    final result = meter.send(client, PhoneOperatorProtocol.responses, cancel: cancel).drain<void>();
+    await client.sent.future;
+    chunks.add(
+      _event({
+        'type': 'response.completed',
+        'response': {
+          'status': 'completed',
+          'usage': {'output_tokens': 4},
+        },
+      }),
+    );
+    await cleaning.future;
+    meter.millis = 2;
+    cancel.cancel();
+    release.complete();
+    await result;
+    await chunks.close();
+    final receipt = meter.receipts.single;
+    expect(receipt.outcome, PhoneOperatorRequestOutcome.success);
+    expect(receipt.outputTokens, 4);
+  });
+
+  test('an oversized unfinished event preserves preceding complete deltas for any chunk layout', () async {
+    final overflow = List.filled(256 * 1024 + 1, 120);
+    const delta = '{"do":"read"}\n';
+    final payload = jsonEncode({'type': 'response.output_text.delta', 'delta': delta});
+    for (final separator in ['\n', '\r\n', '\r']) {
+      final prefix = utf8.encode('data: $payload$separator$separator');
+      for (final split in [prefix.length, 0, prefix.length - 1]) {
+        final bytes = [...prefix, ...overflow];
+        final chunks = Stream.fromIterable([if (split > 0) bytes.sublist(0, split), bytes.sublist(split)]);
+        final client = _Client(Future.value(http.StreamedResponse(chunks, 200)));
+        final seen = <String>[];
+        await expectLater(
+          _stream(client, PhoneOperatorProtocol.responses).forEach(seen.add),
+          throwsA(isA<PhoneOperatorModelError>().having((error) => error.code, 'code', 'invalid_response')),
+        );
+        expect(seen, [delta]);
+      }
+    }
+  });
+
+  test('optional Completions finish reason accepts missing or null and rejects nonstrings before DONE', () async {
+    for (final fields in <Map<String, Object?>>[
+      {},
+      {'finish_reason': null},
+      {'finish_reason': 7},
+      {'finish_reason': {}},
+    ]) {
+      final client = _Client(
+        Future.value(
+          _events([
+            {
+              'choices': [
+                {'delta': {}, ...fields},
+              ],
+            },
+            '[DONE]',
+          ]),
+        ),
+      );
+      final stream = streamPhoneOperatorModel(
+        model: PhoneOperatorModel(
+          endpoint: Uri.parse('https://model.example.invalid'),
+          protocol: PhoneOperatorProtocol.completions,
+          model: 'fixture',
+          apiKey: 'fixture',
+          requiresFinishReason: false,
+        ),
+        rules: 'rules',
+        context: 'context',
+        cancellation: PhoneOperatorCancellation(),
+        clientFactory: () => client,
+      );
+      if (fields['finish_reason'] == null) {
+        expect(await stream.toList(), isEmpty);
+      } else {
+        await expectLater(
+          stream.drain<void>(),
+          throwsA(isA<PhoneOperatorModelError>().having((error) => error.code, 'code', 'invalid_response')),
+        );
+      }
+    }
+  });
+
+  test('physical SSE limit includes a split CRLF delimiter and starts fresh at each event', () async {
+    const limit = 256 * 1024;
+    final data = jsonEncode({'type': 'response.output_text.delta', 'delta': 'ok'});
+    final terminal = _event({
+      'type': 'response.completed',
+      'response': {'status': 'completed'},
+    });
+    for (final ending in ['\n', '\r', '\r\n']) {
+      for (final length in [limit, limit + 1]) {
+        final base = utf8.encode('data: $data$ending$ending');
+        final event = [...base.take(6), ...List.filled(length - base.length, 32), ...base.skip(6)];
+        final response = Stream.fromIterable([
+          utf8.encode(': preceding\r\n\r\n'),
+          event.sublist(0, length - 1),
+          [event.last],
+          terminal,
+        ]);
+        final client = _Client(Future.value(http.StreamedResponse(response, 200)));
+        final seen = <String>[];
+        final finished = _stream(client, PhoneOperatorProtocol.responses).forEach(seen.add);
+        if (length == limit) {
+          await finished;
+          expect(seen, ['ok']);
+        } else {
+          await expectLater(
+            finished,
+            throwsA(isA<PhoneOperatorModelError>().having((e) => e.code, 'code', 'invalid_response')),
+          );
+          expect(seen, isEmpty);
+        }
+      }
+    }
+  });
 }

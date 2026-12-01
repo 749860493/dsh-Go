@@ -1,15 +1,6 @@
 import 'dart:async';
 
-import 'package:flutter_riverpod/flutter_riverpod.dart';
-
 import 'phone_operator_receipts.dart';
-
-/// Receipts survive local connection and configuration changes until the measurement consumer takes them.
-final phoneOperatorRequestLogProvider = Provider<PhoneOperatorRequestLog>((ref) {
-  final log = PhoneOperatorRequestLog();
-  ref.onDispose(log.dispose);
-  return log;
-});
 
 class PhoneOperatorRequestLog {
   final _tasks = <int, List<PhoneOperatorRequestReceipt>>{};
