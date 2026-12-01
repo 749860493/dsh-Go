@@ -104,6 +104,7 @@ class _Frame extends PhoneOperatorScreen {
     if (start < 0 || start > 0 && lines[start - 1].isNotEmpty) return null;
     final header = _header.firstMatch(lines[start])!;
     final id = header[1]!;
+    final background = id.startsWith('b');
     final body = lines.sublist(start);
     if (body.any(_delta.hasMatch)) return null;
     final rows = <_Element>[];
@@ -111,8 +112,9 @@ class _Frame extends PhoneOperatorScreen {
     for (final line in body.skip(1)) {
       final trimmed = line.trimLeft();
       if (!_row.hasMatch(trimmed)) continue;
-      for (final part in trimmed.split(_joined)) {
-        final element = _Element.parse(part, id.startsWith('b'));
+      // BackgroundTree emits one node per line and preserves spaces in its label.
+      for (final part in background ? [trimmed] : trimmed.split(_joined)) {
+        final element = _Element.parse(part, background);
         if (element == null || element.id != rows.length + 1) return null;
         rows.add(element);
         identity.add(part.replaceFirst(RegExp(r'^\+\s*'), ''));

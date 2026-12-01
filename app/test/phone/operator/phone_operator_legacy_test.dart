@@ -38,6 +38,23 @@ class Harness {
 }
 
 void main() {
+  test('a background label keeps literal spaces and bracketed numbers inside one node', () async {
+    for (final row in ['[1] 文本 C   +[2] D', '[1] 文本 C   [2] D', '+ [1] 文本 C   +[2] D']) {
+      final screen = '屏幕 b12 · 后台屏 · Demo · 竖屏 · 键盘收起 · 共 1 项\n中部\n  $row';
+      final h = Harness([PhoneOperatorToolOutput(screen)]);
+      final initial = await h.legacy.initial(PhoneOperatorToolOutput(screen), h.cancel, background: true);
+      expect(initial.outcome, PhoneOperatorOutcome.done);
+      expect(initial.screen.text, screen);
+      final missing = PhoneOperatorPlanReader(background: true).read({
+        'do': 'tap',
+        'on': {'screen': 'b12', 'id': 2},
+        'optional': true,
+      }) as PhoneOperatorStep;
+      expect((await h.legacy.execute(missing, initial.screen, h.cancel)).outcome, PhoneOperatorOutcome.skipped);
+      expect(h.calls, isEmpty);
+    }
+  });
+
   test('a risky expectation must change as a whole and include a new concrete state', () async {
     final before = page('s1', '  ⚠[1] 按钮 Send\n  [2] 文本 Sent', 2);
     final after = page('s2', '  [1] 文本 Sent\n  [2] 文本 Loading', 2);
