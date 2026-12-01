@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone.trace
 
 import io.github.ccch1mneyyy.dsh_app.phone.*
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 import java.util.concurrent.atomic.AtomicLong
 import org.junit.Assert.*
 import org.junit.Test
@@ -125,17 +126,66 @@ class PhoneTraceTest {
         assertFalse(Json.write(saved).contains("private failure"))
     }
 
-    @Test fun runtimeStepsDropResolvedSelectorsAndUnknownFields() {
+    @Test fun runtimeStepsUseNativeResultsWithoutLeakingTheirContent() {
+        val output = ToolOutput("completed one step").apply {
+            nativePlanResult = PhonePlanResult(PlanOutcome.DONE, screen = "secret screen", steps = listOf(
+                PlanStepResult(1, "type", resolved = PlanSelector.Literal(text = "secret selector"),
+                    textParameter = "text_1", resolveMs = 2, actMs = 3, waitMs = 15,
+                    waitedFor = WaitedFor.EXPECT, output = "private collection"),
+            ))
+        }
         trace.call(null, caller, "run", time.get()) {
             advance(20)
-            ToolOutput("""{"outcome":"done","steps":[{"resolved":{"text":"secret selector"},"text":"private input","resolve_ms":2,"act_ms":3,"wait_ms":15,"waited_for":"expect"}]}""")
+            output
         }
         @Suppress("UNCHECKED_CAST") val steps = calls().single()["steps"] as List<Map<String, Any?>>
         assertEquals(mapOf("index" to 0, "resolve_ms" to 2L, "act_ms" to 3L, "wait_ms" to 15L, "waited_for" to "expect"), steps.single())
-        assertFalse(Json.write(saved).contains("secret selector"))
-        assertFalse(Json.write(saved).contains("private input"))
-        assertTrue(PhoneTrace.readSteps("screen text").isEmpty())
-        assertTrue(PhoneTrace.readSteps("{}").isEmpty())
+        assertFalse(Json.write(saved).contains("secret"))
+        assertFalse(Json.write(saved).contains("private"))
+        val wire = Json.write(McpServer.toolResult(output))
+        assertTrue(wire.contains(output.text))
+        assertFalse(wire.contains("secret"))
+        assertFalse(wire.contains("resolve_ms"))
+    }
+
+    @Test fun modelFacingJsonCannotInventStepCounters() {
+        trace.call(null, caller, "run", time.get()) {
+            ToolOutput("""{"steps":[{"resolve_ms":2,"act_ms":3,"wait_ms":15,"waited_for":"expect"}]}""")
+        }
+        assertEquals(emptyList<Any>(), calls().single()["steps"])
+    }
+
+    @Test fun nativePlanOutcomesClassifyShortRepliesWithoutReadingTheirText() {
+        for (outcome in PlanOutcome.entries) {
+            trace.call(null, caller, "run", time.get()) {
+                ToolOutput("short reply").apply { nativePlanResult = PhonePlanResult(outcome) }
+            }
+            val expected = when (outcome) {
+                PlanOutcome.DONE -> "success"
+                PlanOutcome.DENIED -> "denied"
+                PlanOutcome.STOPPED -> "stopped"
+                else -> "error"
+            }
+            assertEquals(expected, calls(saved.last()).single()["outcome"])
+        }
+    }
+
+    @Test fun manyNativePlansRespectTheTaskLimitAndPreserveNoWaitSteps() {
+        val result = PhonePlanResult(PlanOutcome.DONE, steps = (1..30).map { PlanStepResult(it, "read") })
+        repeat(67) {
+            trace.call(tasks, caller, "run", time.get()) {
+                begin(); advance(1)
+                ToolOutput("completed").apply { nativePlanResult = result }
+            }
+        }
+        tasks.endTask()
+        assertEquals(PhoneTrace.MAX_STEPS_PER_TASK, calls().sumOf { (it["steps"] as List<*>).size })
+        assertEquals(true, calls().last()["steps_truncated"])
+        var disk: String? = null
+        assertTrue(PhoneTraceStore({ disk }, { disk = it; true }).append(saved.single()))
+        val reloaded = PhoneTraceStore({ disk }, { true }).all().single()
+        @Suppress("UNCHECKED_CAST") val steps = calls(reloaded).first()["steps"] as List<Map<String, Any?>>
+        assertEquals("none", steps.first()["waited_for"])
     }
 
     @Test fun callLimitIsVisibleInsteadOfReportingPartialDataAsComplete() {
@@ -269,6 +319,20 @@ class PhoneTraceTest {
         assertEquals(10L, saved.single()["user_wait_ms"])
         assertEquals(10L, calls().single()["user_wait_ms"])
         assertEquals(false, saved.single()["waits_truncated"])
+        assertEquals("stopped", calls().single()["outcome"])
+    }
+
+    @Test fun stopBeforeBindingRemainsStoppedAfterItsHoldExpires() {
+        trace.call(tasks, caller, "screen", time.get()) {
+            val owner = (tasks.begin() as PhoneTasks.Begin.Go).owner
+            advance(10); tasks.setPaused(true)
+            advance(10); tasks.stop("stopped")
+            advance(5); trace.bind(owner)
+            advance(tasks.stopHoldMs + 1)
+            ToolOutput("stopped", true)
+        }
+        assertFalse(tasks.snapshot().stopped)
+        assertEquals(10L, saved.single()["user_wait_ms"])
         assertEquals("stopped", calls().single()["outcome"])
     }
 }

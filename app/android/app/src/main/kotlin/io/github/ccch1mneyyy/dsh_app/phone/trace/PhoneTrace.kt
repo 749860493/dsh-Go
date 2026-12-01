@@ -1,9 +1,10 @@
 package io.github.ccch1mneyyy.dsh_app.phone.trace
 
-import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneCaller
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
 import io.github.ccch1mneyyy.dsh_app.phone.ToolOutput
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlanResult
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
 import java.util.UUID
 import java.util.WeakHashMap
 
@@ -30,7 +31,9 @@ class PhoneTrace(
         var pause: Wait? = null
         var truncated = false
     }
-    private class PendingPause(val taskId: Long, val lifecycle: Long, val waits: WaitState = WaitState())
+    private class PendingPause(val taskId: Long, val lifecycle: Long, val waits: WaitState = WaitState()) {
+        var stopped = false
+    }
     private class Invocation(val tasks: PhoneTasks?, val caller: PhoneCaller?, val tool: String, val start: Long) {
         var task: Task? = null
         var denied = false
@@ -56,7 +59,7 @@ class PhoneTrace(
         } finally {
             val now = clock()
             val after = tasks?.snapshot()
-            val steps = if (tool == "run") readSteps(output?.text) else emptyList()
+            val steps = if (tool == "run") readSteps(output?.nativePlanResult) else emptyList()
             val snapshot = synchronized(lock) {
                 // A refusal before begin() has no admitted native owner.
                 val record = invocation.task ?: newTask(invocation).also { it.ended = now }
@@ -70,9 +73,10 @@ class PhoneTrace(
                         "start_ms" to startedAt, "end_ms" to now,
                         "user_wait_ms" to if (record.waits.truncated) null else overlap(record.waits.intervals, startedAt, now),
                         "outcome" to when {
-                            record.stopped -> "stopped"
-                            invocation.denied -> "denied"
+                            record.stopped || output?.nativePlanResult?.outcome == PlanOutcome.STOPPED -> "stopped"
+                            invocation.denied || output?.nativePlanResult?.outcome == PlanOutcome.DENIED -> "denied"
                             output == null || output!!.isError -> "error"
+                            output?.nativePlanResult?.outcome?.let { it != PlanOutcome.DONE } == true -> "error"
                             else -> "success"
                         },
                         "response_chars" to (output?.text?.length ?: 0),
@@ -106,11 +110,13 @@ class PhoneTrace(
                 retired = finish(tasks, current)
                 current = null
             }
-            val pending = pendingPauses.remove(tasks)?.takeIf { it.taskId == owner.taskId && it.lifecycle == owner.lifecycle }
+            val observed = pendingPauses.remove(tasks)?.takeIf { it.taskId == owner.taskId }
+            val pending = observed?.takeIf { it.lifecycle == owner.lifecycle }
             val record = current ?: Task("$process-${++sequence}", owner.taskId,
                 call.caller?.takeIf { it.runLifecycle == 1 }?.sessionId,
                 call.caller?.takeIf { it.runLifecycle == 1 }?.runId, call.start,
                 pending?.waits ?: WaitState()).also { active[tasks] = it }
+            record.stopped = record.stopped || observed?.stopped == true
             if (state.id == owner.taskId && state.lifecycle == owner.lifecycle && state.paused && record.waits.pause == null) {
                 // The state is known, but its opening callback has not been observed.
                 record.waits.truncated = true
@@ -142,8 +148,10 @@ class PhoneTrace(
             if (record == null) {
                 val previous = pendingPauses[tasks]?.takeIf { it.taskId == state.id }
                 // End/stop advances lifecycle, but still closes this task's observed pause.
-                if (previous != null && !state.active) {
-                    observePause(previous.waits, false, now)
+                if (!state.active) {
+                    val terminal = previous ?: PendingPause(state.id, state.lifecycle).also { pendingPauses[tasks] = it }
+                    observePause(terminal.waits, false, now)
+                    terminal.stopped = terminal.stopped || state.stopped
                     return
                 }
                 var pending = previous?.takeIf { it.lifecycle == state.lifecycle }
@@ -228,23 +236,12 @@ class PhoneTrace(
         const val MAX_STEPS_PER_TASK = 2000
         private val TOOLS = setOf("apps", "open", "intent", "calendar_list", "notify", "clipboard", "screen", "collect",
             "tap", "type", "scroll", "key", "tap_xy", "handoff", "android_shell", "diagnostics", "replay", "run", "task")
-        private val WAITED_FOR = setOf("expect", "expected", "condition", "stable", "settled", "timeout")
-
-        /** Only numeric timings and a fixed reason vocabulary cross this boundary, never resolved/text. */
-        internal fun readSteps(text: String?): List<Map<String, Any?>> {
-            if (text == null) return emptyList()
-            val root = try { Json.parse(text) as? Map<*, *> } catch (_: Json.JsonException) { null } ?: return emptyList()
-            val steps = root["steps"] as? List<*> ?: return emptyList()
-            return steps.take(MAX_STEPS_PER_TASK + 1).mapIndexedNotNull { index, value ->
-                val step = value as? Map<*, *> ?: return@mapIndexedNotNull null
-                val timings = linkedMapOf<String, Any?>("index" to index)
-                for (key in listOf("resolve_ms", "act_ms", "wait_ms")) {
-                    (step[key] as? Long)?.takeIf { it >= 0 }?.let { timings[key] = it }
-                }
-                (step["waited_for"] as? String)?.takeIf { it in WAITED_FOR }?.let { timings["waited_for"] = it }
-                timings.takeIf { it.size > 1 }
-            }
-        }
+        /** Native producer metadata only; model-facing text and selectors are never parsed. */
+        internal fun readSteps(result: PhonePlanResult?): List<Map<String, Any?>> =
+            result?.steps?.take(MAX_STEPS_PER_TASK + 1)?.map { step -> linkedMapOf(
+                "index" to (step.step - 1), "resolve_ms" to step.resolveMs,
+                "act_ms" to step.actMs, "wait_ms" to step.waitMs, "waited_for" to step.waitedFor.wire,
+            ) } ?: emptyList()
 
         private fun overlap(waits: List<Wait>, start: Long, end: Long): Long {
             var cursor = start
