@@ -56,7 +56,8 @@ bash tooling/ios/pet-overlay-tests/contract.sh
 native linked-binding fixture prepared by `build-native-check.py`; it requires
 that fixture and the locked DSH dependencies. `check-catalog.py` separately
 compiles the unchanged Android catalog inputs with Kotlin/JRE and verifies the
-static JSON bytes; it does not assert that iOS has Android's capabilities.
+static JSON bytes. The Android-only `run` and `task` tools are excluded from
+this comparison. The check still reports differences in the remaining catalog.
 
 A desktop DVT screenshot or a fixture pass does not establish on-device
 RPPairing/PiP/input operation. Record device results separately in

@@ -14,9 +14,9 @@ root = a.repo.resolve()
 android = root / 'app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone'
 with tempfile.TemporaryDirectory(prefix='ios-phone-catalog-') as directory:
     jar = str(pathlib.Path(directory) / 'catalog.jar')
-    subprocess.run([a.kotlinc, str(android / 'PhoneToolCatalog.kt'), str(android / 'Json.kt'),
+    subprocess.run([a.kotlinc, str(android / 'PhoneToolCatalog.kt'), str(android / 'Json.kt'), str(android / 'DiagnosticsTool.kt'),
                     str(root / 'tooling/ios/phone/export-catalog.kt'), '-include-runtime', '-d', jar], check=True)
-    data = subprocess.check_output([a.java, '-jar', jar])
+    data = subprocess.check_output([a.java, '-jar', jar, 'run', 'task'])
     expected = (root / 'runtime/ios/phone/catalog.json').read_bytes()
     if data != expected:
         raise SystemExit('FAIL: Android JVM catalog differs from iOS exact bytes')
