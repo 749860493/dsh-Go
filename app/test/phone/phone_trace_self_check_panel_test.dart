@@ -1,0 +1,82 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:dsh_app/l10n/gen/app_localizations.dart';
+import 'package:dsh_app/ui/phone/phone_trace_self_check_panel.dart';
+
+import 'phone_trace_self_check_test.dart' show report;
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const actionChannel = MethodChannel('dsh/phone');
+  const readChannel = MethodChannel('dsh/phone/trace');
+  final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+
+  Future<void> mount(WidgetTester tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('en'),
+        localizationsDelegates: L10n.localizationsDelegates,
+        supportedLocales: L10n.supportedLocales,
+        home: const Scaffold(body: SingleChildScrollView(child: PhoneTraceSelfCheckPanel())),
+      ),
+    );
+    await tester.tap(find.text('Read current screen ×3'));
+    await tester.pumpAndSettle();
+  }
+
+  tearDown(() {
+    messenger.setMockMethodCallHandler(actionChannel, null);
+    messenger.setMockMethodCallHandler(readChannel, null);
+  });
+
+  testWidgets('a failed refresh cannot retain a previously passing arithmetic result', (tester) async {
+    messenger.setMockMethodCallHandler(
+      actionChannel,
+      (call) async =>
+          call.method == 'startPhoneTraceSelfCheck' ? {'v': 1, 'accepted': true, 'run_handle': 'local-run'} : true,
+    );
+    var failed = false;
+    messenger.setMockMethodCallHandler(readChannel, (_) async {
+      if (failed) throw PlatformException(code: 'trace_read_failed');
+      return report();
+    });
+    await mount(tester);
+    await tester.ensureVisible(find.byKey(const ValueKey('trace-self-check-start')));
+    await tester.tap(find.byKey(const ValueKey('trace-self-check-start')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('t₁ = 0 ms'), findsOneWidget);
+    expect(find.textContaining('Σ + R = T:'), findsOneWidget);
+    failed = true;
+    await tester.ensureVisible(find.byKey(const ValueKey('trace-self-check-refresh')));
+    await tester.tap(find.byKey(const ValueKey('trace-self-check-refresh')));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Σ + R = T:'), findsNothing);
+    final status = tester.widget<Text>(find.byKey(const ValueKey('trace-self-check-state')));
+    expect(status.data, 'Unconfirmed');
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump();
+  });
+
+  testWidgets('disposing before the start receipt cancels that exact late handle', (tester) async {
+    final pending = Completer<Map<String, Object?>>();
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(actionChannel, (call) async {
+      calls.add(call.method);
+      if (call.method == 'startPhoneTraceSelfCheck') return pending.future;
+      expect(call.arguments, {'v': 1, 'run_handle': 'late-local-run'});
+      return true;
+    });
+    messenger.setMockMethodCallHandler(readChannel, (_) async => fail('a disposed panel must not read a new run'));
+    await mount(tester);
+    await tester.ensureVisible(find.byKey(const ValueKey('trace-self-check-start')));
+    await tester.tap(find.byKey(const ValueKey('trace-self-check-start')));
+    await tester.pump();
+    await tester.pumpWidget(const SizedBox.shrink());
+    pending.complete({'v': 1, 'accepted': true, 'run_handle': 'late-local-run'});
+    await tester.pumpAndSettle();
+    expect(calls, ['startPhoneTraceSelfCheck', 'cancelPhoneTraceSelfCheck']);
+  });
+}
