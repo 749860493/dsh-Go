@@ -57,8 +57,7 @@ internal class PhoneInterpreter(
                         resolveMs, if (original.action is PlanAction.Wait || original.action is PlanAction.Read) 0 else (elapsed - waitMs).coerceAtLeast(0),
                         waitMs, dispatch?.waitedFor ?: WaitedFor.NONE, skipped, dispatch?.output,
                         waitEventCount = if (dispatch == null) resolveEvents else addCounts(resolveEvents, dispatch.waitEventCount),
-                        treeNodeVisits = if (dispatch == null) resolveNodes else addCounts(resolveNodes, dispatch.treeNodeVisits),
-                        packageAfter = frame.takeIf { frameCurrent }?.snapshot?.packageName)
+                        treeNodeVisits = if (dispatch == null) resolveNodes else addCounts(resolveNodes, dispatch.treeNodeVisits))
                     checkpoint()
                 }
                 val step = when (val bound = item.bound) {
@@ -175,16 +174,17 @@ internal class PhoneInterpreter(
                 }
                 if (condition != null) {
                     when (val verified = frame.takeIf { frameCurrent }?.let { RuntimeConditions.check(condition, it, before) } ?: ConditionCheck.Pending) {
-                        ConditionCheck.Met -> {
-                            if (step.expect != null) {
-                                results[results.lastIndex] = results.last().copy(satisfiedExpect = step.expect)
-                                checkpoint()
-                            }
-                        }
+                        ConditionCheck.Met -> Unit
                         ConditionCheck.Pending -> return finish(PlanOutcome.EXPECT_FAILED, number)
                         is ConditionCheck.Ambiguous -> return finish(PlanOutcome.AMBIGUOUS, number, verified.candidates)
                     }
                 }
+                // Publish postconditions together only after the returned frame has passed
+                // every required check. Failed, skipped and unacknowledged steps keep none.
+                results[results.lastIndex] = results.last().copy(
+                    packageAfter = frame.takeIf { frameCurrent }?.snapshot?.packageName,
+                    satisfiedExpect = step.expect)
+                checkpoint()
             } catch (error: InterruptedException) {
                 if (legacy) throw error
                 Thread.currentThread().interrupt()

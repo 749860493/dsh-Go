@@ -187,8 +187,51 @@ class PhoneInterpreterTest {
             tap(expect = PlanCondition.Exists(PlanSelector.Literal(text = "missing"))))
         assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
         assertEquals(listOf(null, expected, null, null), result.steps.map { it.satisfiedExpect })
-        assertEquals(listOf("example.app", "example.app", "example.app", "example.app"),
+        assertEquals(listOf("example.app", "example.app", "example.app", null),
             result.steps.map { it.packageAfter })
+    }
+
+    @Test fun rejectedDispatchCannotPublishPostconditionsFromItsReturnedFrame() {
+        for (outcome in listOf(PlanOutcome.DENIED, PlanOutcome.SENSITIVE, PlanOutcome.STOPPED, PlanOutcome.TIMEOUT)) {
+            val host = Host(frame()).apply { dispatchFailure = RuntimeStop(outcome) }
+            val result = execute(host, tap(expect = PlanCondition.App("example.app")))
+            assertEquals(outcome, result.outcome)
+            assertNull(result.steps.single().packageAfter)
+            assertNull(result.steps.single().satisfiedExpect)
+        }
+    }
+
+    @Test fun skippedTargetsDoNotTurnTheResolvingFrameIntoPostconditions() {
+        val result = execute(Host(frame()), tap("absent", optional = true))
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertTrue(result.steps.single().skipped)
+        assertNull(result.steps.single().packageAfter)
+        assertNull(result.steps.single().satisfiedExpect)
+    }
+
+    @Test fun ambiguousOrMissingReturnedFramesKeepPostconditionsUnknown() {
+        val ambiguous = Host(frame()).apply {
+            nextFrames += frame("s2", nodes = listOf(button("next"), button("next", 100)))
+        }
+        val missing = Host(frame()).apply { dispatchFrameNullAt = 1 }
+        for ((host, outcome) in listOf(ambiguous to PlanOutcome.AMBIGUOUS, missing to PlanOutcome.EXPECT_FAILED)) {
+            val result = execute(host, tap(expect = PlanCondition.TextEquals(PlanSelector.Literal(text = "next"), "next")))
+            assertEquals(outcome, result.outcome)
+            assertNull(result.steps.single().packageAfter)
+            assertNull(result.steps.single().satisfiedExpect)
+        }
+    }
+
+    @Test fun verifiedExpectationsRetainBoundLiteralsAndTheWholeSatisfiedAnyCondition() {
+        val host = Host(frame())
+        val expected = PlanCondition.AnyOf(listOf(PlanCondition.Exists(PlanSelector.Id("s1", 1)),
+            PlanCondition.App("another.app")))
+        val result = execute(host, tap(expect = expected))
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        val retained = result.steps.single().satisfiedExpect as PlanCondition.AnyOf
+        assertTrue((retained.conditions.first() as PlanCondition.Exists).selector is PlanSelector.Literal)
+        assertEquals(PlanCondition.App("another.app"), retained.conditions.last())
+        assertEquals("example.app", result.steps.single().packageAfter)
     }
 
     @Test fun anUnmetSecondExpectationPreventsTheThirdDispatch() {

@@ -108,6 +108,8 @@ class PhoneCore(
         val decision: String? = null,
         val planResult: PhonePlanResult? = null,
         val openedPackage: String? = null,
+        /** All sources represented in a multi-page body, not only its final screen. */
+        val readSources: Set<String> = emptySet(),
     )
 
     /** One invocation's plan; MAIN system launches are refreshed after resource admission. */
@@ -553,6 +555,8 @@ class PhoneCore(
         var lastOut: Out? = null
         var latestShown: ScreenSnapshot? = null
         var latestProgress: RuntimeProgress? = null
+        val collectedSources = mutableSetOf<String>()
+        var finalSourceRefusal: SafetyGate.Verdict.Refuse? = null
         var opened = false
         var allOpensConfirmed = true
         val references = synchronized(runtimeFrames) {
@@ -565,13 +569,15 @@ class PhoneCore(
             remaining() <= 0 -> RuntimeStop(PlanOutcome.TIMEOUT, "计划时间预算已用完；请核对当前屏幕，不要自动重试。") // l10n:keep
             else -> null
         }
-        fun finalFrame(snapshot: ScreenSnapshot?, policy: PhonePolicies): RuntimeFrame? = snapshot?.let {
-            val shown = safety.filterScreen(it, policy)
+        fun finalFrame(snapshot: ScreenSnapshot?, policy: PhonePolicies): RuntimeFrame? {
+            val source = snapshot ?: latestShown ?: return null
+            val shown = safety.filterScreen(source, policy)
             latestShown = shown
-            if (it.secure || safety.checkReadSources(policy, it.readPackages + listOfNotNull(it.packageName)) != null) {
+            if (source.secure || safety.checkReadSources(policy, source.readPackages + listOfNotNull(source.packageName)) != null) {
                 synchronized(runtimeFrames) { runtimeFrames.remove(plan.screen) }
-                null
-            } else cachedFrame(owner, it.id)?.copy(snapshot = shown)
+                return null
+            }
+            return snapshot?.let { cachedFrame(owner, it.id)?.copy(snapshot = shown) }
         }
         fun readRefusal(snapshot: ScreenSnapshot?, policy: PhonePolicies) = snapshot?.let {
             safety.checkReadSources(policy, it.readPackages + listOfNotNull(it.packageName))
@@ -706,9 +712,10 @@ class PhoneCore(
                 }
                 val observed = if (driver == null) RuntimeDriverResult(invoke()) else driver.withRuntimeWait(request, ::invoke)
                 val out = observed.value.also { lastOut = it }
+                collectedSources += out.readSources
                 val policy = env.policies()
                 val actual = finalFrame(out.screen, policy)
-                val readRefused = readRefusal(out.screen, policy)
+                val readRefused = readRefusal(out.screen, policy) ?: safety.checkReadSources(policy, collectedSources)
                 if (legacy) {
                     val shown = out.copy(screen = latestShown)
                     lastOut = if (readRefused == null) shown else shown.copy(text = if (out.error) out.text else readRefused.message,
@@ -731,7 +738,14 @@ class PhoneCore(
                     observed.waitEventCount, observed.treeNodeVisits)
             }
         }
-        val result = PhoneInterpreter(host, { state -> latestProgress = state; progress?.invoke(state) }).run(plan, ::remaining, legacy).let {
+        val result = PhoneInterpreter(host, { state -> latestProgress = state; progress?.invoke(state) }).run(plan, ::remaining, legacy).let { raw ->
+            val policy = env.policies()
+            finalFrame(null, policy)
+            finalSourceRefusal = safety.checkReadSources(policy, collectedSources)
+            val it = if (finalSourceRefusal == null) raw else raw.copy(
+                outcome = if (raw.outcome == PlanOutcome.DONE) PlanOutcome.DENIED else raw.outcome,
+                message = finalSourceRefusal!!.message,
+                steps = raw.steps.map { step -> step.copy(output = null) })
             when {
                 !legacy && !current(owner) -> it.copy(outcome = if (it.outcome == PlanOutcome.TIMEOUT) PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
                     stoppedAt = it.stoppedAt ?: latestProgress?.currentStep, screen = null, candidates = emptyList(),
@@ -740,7 +754,12 @@ class PhoneCore(
                 else -> it
             }
         }
-        if (legacy) return (lastOut ?: stoppedOut(call.name)).copy(planResult = result)
+        if (legacy) {
+            val out = lastOut ?: stoppedOut(call.name)
+            return if (finalSourceRefusal == null) out.copy(screen = latestShown ?: out.screen, planResult = result)
+            else out.copy(text = finalSourceRefusal!!.message, error = true,
+                screen = latestShown, decision = "refused:${finalSourceRefusal!!.rule}", planResult = result)
+        }
         if (call.name != PhoneToolCatalog.RUN) {
             if (!current(owner)) return stoppedOut(call.name)
             lastOut?.let { if (runtimeOutcome(it) == result.outcome) return it.copy(planResult = result) }
@@ -1056,6 +1075,7 @@ class PhoneCore(
         return try {
             if (!current(owner)) return null
             val settled = if (waitForStable) d.awaitRuntime(RuntimeWait(remainingMs = { 3000L }, timeoutMs = 3000L)) else null
+            if (!current(owner)) return null
             val snap = settled?.frame?.snapshot ?: d.observe(detail = false, image = false)
             if (!current(owner)) return null
             returnedScreen(d, snap, owner)
@@ -1265,14 +1285,21 @@ class PhoneCore(
      * committed. This also covers post-action and stale-refresh frames, not just screen(). */
     private fun returnedScreen(driver: PhoneDriver, snapshot: ScreenSnapshot, owner: PhoneTasks.Owner,
                                policy: PhonePolicies = env.policies()): ScreenSnapshot {
+        val readable = !snapshot.secure && safety.checkReadSources(policy,
+            snapshot.readPackages + listOfNotNull(snapshot.packageName)) == null
+        val frame = if (readable) driver.runtimeFrame(snapshot.id) else null
+        return publishReturnedScreen(driver, snapshot, owner, policy, frame)
+    }
+
+    private fun publishReturnedScreen(driver: PhoneDriver, snapshot: ScreenSnapshot, owner: PhoneTasks.Owner,
+                                     policy: PhonePolicies, frame: RuntimeFrame?): ScreenSnapshot {
         val shown = safety.filterScreen(snapshot, policy)
         if (!current(owner)) throw InterruptedException()
         if (shown === snapshot) driver.acceptVisualObservation(shown.id)
         val readable = !snapshot.secure && safety.checkReadSources(policy,
             snapshot.readPackages + listOfNotNull(snapshot.packageName)) == null
-        val frame = if (readable) driver.runtimeFrame(shown.id) else null
         synchronized(runtimeFrames) {
-            if (frame == null) runtimeFrames.remove(driver.screen)
+            if (!readable || frame == null) runtimeFrames.remove(driver.screen)
             else runtimeFrames[driver.screen] = SeenFrame(owner, frame.copy(snapshot = shown))
         }
         observedScreen = owner to driver.screen
@@ -1352,24 +1379,28 @@ class PhoneCore(
                 addAll(snap.readPackages)
             }
         }
+        // Finish metadata access before freezing the one policy used for this whole batch.
+        // A final page alone cannot authorize the earlier pages represented in its body.
+        val collectedFrame = collectedScreen?.let { driver.runtimeFrame(it.id) }
         val readPolicy = env.policies()
+        fun publish(snapshot: ScreenSnapshot) = publishReturnedScreen(driver, snapshot, owner, readPolicy, collectedFrame)
         safety.checkReadSources(readPolicy, sources)?.let { readRefusal.compareAndSet(null, it) }
         readRefusal.get()?.let {
             return Out(it.message, error = true, app = pkg, summary = summary, decision = "refused:${it.rule}",
-                screen = if (runtime) collectedScreen?.let { snapshot -> returnedScreen(driver, snapshot, owner, readPolicy) } else null)
+                screen = if (runtime) collectedScreen?.let(::publish) else null)
         }
         if (collectedScreen?.secure == true) {
-            val shown = if (runtime) returnedScreen(driver, collectedScreen, owner, readPolicy) else safety.filterScreen(collectedScreen, readPolicy)
+            val shown = if (runtime) publish(collectedScreen) else safety.filterScreen(collectedScreen, readPolicy)
             return Out(shown.text, error = true, app = pkg, summary = summary,
                 decision = if (runtime) "refused:secure" else "refused:read", screen = shown.takeIf { runtime })
         }
         r.rejection?.let { rejection ->
             return Out(r.stopReason, error = true,
-                screen = collectedScreen?.let { returnedScreen(driver, it, owner, readPolicy) },
+                screen = collectedScreen?.let(::publish),
                 app = pkg, summary = summary,
                 decision = if (rejection == CollectRejection.UNAVAILABLE) "unavailable" else "refused:collect")
         }
-        val screen = collectedScreen?.let { returnedScreen(driver, it, owner, readPolicy) }
+        val finalScreen = collectedScreen?.let(::publish)
         val text = buildString {
             // l10n:keep agent tool result
             append("收集到 ${r.items.size} 条（翻了 ${r.pages} 页，停下原因：${r.stopReason}）：\n")
@@ -1385,7 +1416,8 @@ class PhoneCore(
                 append(line)
             }
         }.trimEnd()
-        return Out(text, screen = screen, app = screen?.appLabel ?: pkg, summary = summary, decision = "ok")
+        return Out(text, screen = finalScreen, app = finalScreen?.appLabel ?: pkg, summary = summary, decision = "ok",
+            readSources = sources.filterNotNull().toSet())
     }
 
     /** Selection insertion is distinct from type's whole-field replacement and never submits. */

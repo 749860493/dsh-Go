@@ -182,13 +182,13 @@ class PhoneOperatorLegacy {
         String? interjection;
         if (step.action == 'collect' && !output.isError) {
           // PhoneCore may prepend several quoted user messages to the completed collection.
-          final header = RegExp(r'^(?:(用户插话：「[\s\S]*」)\n\n)?(收集到 \d+ 条（翻了 \d+ 页)，停下原因：[^\n]*）：(?:\n|$)')
+          final header = RegExp(r'^(?:(用户插话：「[\s\S]*」)\n\n)?((收集到 \d+ 条（翻了 \d+ 页)，停下原因：[^\n]*）：)(?:\n|$)')
               .firstMatch(output.text);
           if (header != null) {
             interjection = header[1];
-            detail = '${header[2]}）'; // l10n:keep
+            detail = '${header[3]}）'; // l10n:keep
             final rows = const LineSplitter().convert(output.text.substring(header.end));
-            data = rows.takeWhile((line) => line.isNotEmpty).join('\n');
+            data = [header[2]!, ...rows.takeWhile((line) => line.isNotEmpty)].join('\n');
           }
         }
         observed = await _observe(
