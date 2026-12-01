@@ -226,7 +226,9 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             prompts.stopTask(record.tasks)
         })
     private val server = McpServer(PhoneToolCatalog.listJson(), { name, args, _ -> sessions.run(sessions.admit(null), name, args) }, SERVER_VERSION,
-        diagnostics = { args, caller -> RuntimeController.get(app).diagnosticsTool.call(args, caller) })
+        diagnostics = { args, caller -> trace.call(null, caller, DiagnosticsTool.NAME, SystemClock.elapsedRealtime()) {
+            RuntimeController.get(app).diagnosticsTool.call(args, caller)
+        } })
     private val bridge = PhoneBridge(server, { line -> logger(line) }, { call ->
         if (call.name == DiagnosticsTool.NAME) PhoneCallWork({ call.run() })
         else if (call.name == PhoneCore.REPLAY) replayWork(call) else {
@@ -252,11 +254,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
 
     /** Private prepared invocation only; status/cancel/duplicates never take a Task admission. */
     private fun replayWork(call: McpServer.Dispatch.Call): PhoneCallWork {
+        val startedAt = SystemClock.elapsedRealtime()
         fun reply(value: Map<String, Any?>) = PhoneCallWork({ call.run { _, _, _ ->
-            // Internal debt recovery is not a grant to query/execute an old source. Even a
-            // rejected/retired invocation can trigger it on the existing call executor.
-            skillReplaySelections.retryAccounting(skillReplayOutcomes)
-            PhoneSkillReplaySelections.output(value)
+            trace.call(null, call.caller, call.name, startedAt) {
+                // Internal debt recovery is not a grant to query/execute an old source. Even a
+                // rejected/retired invocation can trigger it on the existing call executor.
+                skillReplaySelections.retryAccounting(skillReplayOutcomes)
+                PhoneSkillReplaySelections.output(value)
+            }
         } })
         fun rejected() = reply(mapOf("v" to 1, "state" to "rejected", "stepDispatch" to "not_dispatched",
             "completedSteps" to 0, "cancelRequested" to false, "reason" to "没有匹配的本机当前路线准备，未执行。")) // l10n:keep replay result
@@ -270,8 +275,10 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         if (operation != "start") {
             skillReplaySelections.control(selection, caller, operation == "cancel") ?: return rejected()
             return PhoneCallWork({ call.run { _, _, _ ->
-                skillReplaySelections.retryAccounting(skillReplayOutcomes)
-                PhoneSkillReplaySelections.output(skillReplaySelections.snapshot(selection))
+                trace.call(null, call.caller, call.name, startedAt) {
+                    skillReplaySelections.retryAccounting(skillReplayOutcomes)
+                    PhoneSkillReplaySelections.output(skillReplaySelections.snapshot(selection))
+                }
             } })
         }
         // Native static registration stays empty until 3255 device/compatibility evidence permits it.
@@ -287,16 +294,18 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         }
         return PhoneCallWork(
             invoke = { call.run { _, _, _ ->
-                var normal = false
-                try {
-                    val out = sessions.runReplay(admission, selection, skillReplaySelections, skillReplayOutcomes)
-                    normal = !out.isError
-                } finally {
-                    skillReplaySelections.finish(selection, normal, sessions.deadlineMs(admission))
-                    // Only call executor threads settle IO. The deadline callback below does not.
-                    skillReplaySelections.retryAccounting(skillReplayOutcomes)
+                trace.call(admission.task?.tasks, call.caller, call.name, admission.startedAt) {
+                    var normal = false
+                    try {
+                        val out = sessions.runReplay(admission, selection, skillReplaySelections, skillReplayOutcomes)
+                        normal = !out.isError
+                    } finally {
+                        skillReplaySelections.finish(selection, normal, sessions.deadlineMs(admission))
+                        // Only call executor threads settle IO. The deadline callback below does not.
+                        skillReplaySelections.retryAccounting(skillReplayOutcomes)
+                    }
+                    PhoneSkillReplaySelections.output(skillReplaySelections.snapshot(selection))
                 }
-                PhoneSkillReplaySelections.output(skillReplaySelections.snapshot(selection))
             } },
             remainingMs = { sessions.remainingMs(admission) },
             expiredReply = { call.run { _, _, _ ->
@@ -585,8 +594,9 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
                                     onStepReady: (String, () -> Unit) -> Unit): PhoneCallWork {
         val admission = synchronized(companionRunLock) {
             if (companionRunEpoch != expectedEpoch) return PhoneCallWork({
-                McpServer.result(caller.callId, McpServer.toolResult(ToolOutput(
-                    "手机操控已重新启动，原授权已结束；请重新发起。", isError = true))) // l10n:keep agent error
+                McpServer.result(caller.callId, McpServer.toolResult(trace.call(null, caller, name, SystemClock.elapsedRealtime()) {
+                    ToolOutput("手机操控已重新启动，原授权已结束；请重新发起。", isError = true) // l10n:keep agent error
+                }))
             })
             companionAdmission.set(true)
             try { sessions.admit(caller) } finally { companionAdmission.remove() }

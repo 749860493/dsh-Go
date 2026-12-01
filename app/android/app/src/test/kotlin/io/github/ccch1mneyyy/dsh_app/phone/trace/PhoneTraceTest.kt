@@ -13,8 +13,7 @@ class PhoneTraceTest {
     private val caller = PhoneCaller("session", "run", "call", 1)
     private fun advance(ms: Long) { time.addAndGet(ms) }
     private fun begin(task: PhoneTasks = tasks): PhoneTasks.Owner {
-        trace.executing()
-        return (task.begin() as PhoneTasks.Begin.Go).owner
+        return (task.begin() as PhoneTasks.Begin.Go).owner.also(trace::bind)
     }
     @Suppress("UNCHECKED_CAST")
     private fun calls(task: Map<String, Any?> = saved.single()) = task["calls"] as List<Map<String, Any?>>
@@ -168,7 +167,7 @@ class PhoneTraceTest {
             }
             // Its admission overlaps the previous user's wait, but this is a different invocation.
             trace.call(tasks, caller.copy(callId = "second"), "screen", 105) {
-                trace.executing()
+                trace.bind(checkNotNull(tasks.activeOwner()))
                 advance(5)
                 ToolOutput("screen")
             }
@@ -177,5 +176,27 @@ class PhoneTraceTest {
         tasks.endTask()
         assertEquals("denied", calls().single { it["call_id"] == "call" }["outcome"])
         assertEquals("success", calls().single { it["call_id"] == "second" }["outcome"])
+    }
+
+    @Test fun idleRolloverBetweenCallEntryAndBeginUsesTheActualOwner() {
+        val legacy = PhoneTasks(clock = time::get, idleMs = 10).also { task -> task.addListener { trace.state(task, it) } }
+        trace.call(legacy, null, "screen", time.get()) { begin(legacy); ToolOutput("one") }
+        advance(9)
+        trace.call(legacy, null, "screen", time.get()) { advance(2); begin(legacy); ToolOutput("two") }
+        legacy.endTask()
+        assertEquals(listOf(1L, 2L), saved.map { it["task_id"] })
+        assertEquals(listOf(1, 1), saved.map { calls(it).size })
+    }
+
+    @Test fun replayEnvelopeCountsOnceAndMeasuresTheFinalResponse() {
+        trace.call(tasks, caller, "replay", time.get()) {
+            trace.call(tasks, caller, "replay", time.get()) { begin(); advance(5); ToolOutput("inner") }
+            advance(3)
+            ToolOutput("final reply")
+        }
+        tasks.endTask()
+        assertEquals(1L, saved.single()["call_count"])
+        assertEquals("final reply".length, calls().single()["response_chars"])
+        assertEquals(108L, calls().single()["end_ms"])
     }
 }

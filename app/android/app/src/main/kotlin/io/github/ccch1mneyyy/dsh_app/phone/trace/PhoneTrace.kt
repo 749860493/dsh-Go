@@ -26,38 +26,23 @@ class PhoneTrace(
     }
 
     private class Wait(val start: Long, val kind: String, var end: Long? = null)
-    private class Invocation(val task: Task) { var denied = false }
+    private class Invocation(val tasks: PhoneTasks?, val caller: PhoneCaller?, val tool: String, val start: Long) {
+        var task: Task? = null
+        var denied = false
+    }
     private val lock = Any()
     private val active = mutableMapOf<PhoneTasks, Task>()
+    private val draining = mutableSetOf<Task>()
     private val recent = ArrayDeque<Map<String, Any?>>()
     private val invoking = ThreadLocal<Invocation>()
     private var sequence = 0L
 
     /** One envelope around the registry entry, including admission/lease/worker waits. */
     fun call(tasks: PhoneTasks?, caller: PhoneCaller?, tool: String, startedAt: Long, block: () -> ToolOutput): ToolOutput {
-        val state = tasks?.snapshot()
-        var idle: Map<String, Any?>? = null
-        val record = synchronized(lock) {
-            var current = tasks?.let { active[it] }
-            // A legacy begin() can roll an idle task over before the periodic idle listener fires.
-            if (current != null && current.inFlight == 0 && current.taskId != null && state?.active != true) {
-                current.ended = startedAt
-                idle = finish(tasks, current)
-                current = null
-            }
-            (current ?: Task("$process-${++sequence}", state?.takeIf { it.active }?.id,
-                caller?.takeIf { it.runLifecycle == 1 }?.sessionId,
-                caller?.takeIf { it.runLifecycle == 1 }?.runId, startedAt).also {
-                if (tasks != null) active[tasks] = it
-            }).also {
-                it.start = minOf(it.start, startedAt)
-                it.callCount++
-                it.inFlight++
-            }
-        }
-        if (idle != null) completed(checkNotNull(idle))
-        val invocation = Invocation(record)
         val previous = invoking.get()
+        // Replay transforms the registry output. Keep its outer response, without a second call.
+        if (previous != null && previous.tasks === tasks && previous.caller == caller && previous.tool == tool) return block()
+        val invocation = Invocation(tasks, caller, tool, startedAt)
         invoking.set(invocation)
         var output: ToolOutput? = null
         try {
@@ -67,7 +52,8 @@ class PhoneTrace(
             val after = tasks?.snapshot()
             val steps = if (tool == "run") readSteps(output?.text) else emptyList()
             val snapshot = synchronized(lock) {
-                if (record.taskId == null && after?.active == true) record.taskId = after.id
+                // A refusal before begin() has no admitted native owner.
+                val record = invocation.task ?: newTask(invocation).also { it.ended = now }
                 if (after?.stopped == true && (record.taskId == null || after.id == record.taskId)) record.stopped = true
                 if (record.calls.size < MAX_CALLS) {
                     val selected = steps.take(record.stepsLeft)
@@ -91,7 +77,6 @@ class PhoneTrace(
                 }
                 record.inFlight--
                 if (record.executing === invocation) record.executing = null
-                // A refusal before begin() has no native task. A stop can arrive inside the call.
                 if (after?.active != true && record.ended == null) record.ended = now
                 if (record.ended != null) record.ended = maxOf(record.ended!!, now)
                 finish(tasks, record)
@@ -101,19 +86,49 @@ class PhoneTrace(
         }
     }
 
-    /** The registry selected this invocation, not another call queued for the same task. */
-    fun executing() {
+    /** Bind the owner returned by begin(), after any idle rollover and before driver/gate work. */
+    fun bind(owner: PhoneTasks.Owner) {
         val call = invoking.get() ?: return
-        synchronized(lock) { call.task.executing = call }
+        val tasks = call.tasks ?: return
+        var retired: Map<String, Any?>? = null
+        synchronized(lock) {
+            var current = active[tasks]
+            if (current != null && current.taskId != owner.taskId) {
+                current.ended = clock()
+                draining += current
+                retired = finish(tasks, current)
+                current = null
+            }
+            val record = current ?: Task("$process-${++sequence}", owner.taskId,
+                call.caller?.takeIf { it.runLifecycle == 1 }?.sessionId,
+                call.caller?.takeIf { it.runLifecycle == 1 }?.runId, call.start).also { active[tasks] = it }
+            record.start = minOf(record.start, call.start)
+            record.callCount++
+            record.inFlight++
+            record.executing = call
+            call.task = record
+        }
+        if (retired != null) completed(checkNotNull(retired))
     }
+
+    private fun newTask(call: Invocation): Task = Task("$process-${++sequence}", null,
+        call.caller?.takeIf { it.runLifecycle == 1 }?.sessionId,
+        call.caller?.takeIf { it.runLifecycle == 1 }?.runId, call.start).also {
+            it.callCount = 1; it.inFlight = 1
+        }
 
     /** Called by the existing task-state listener, outside the task/registry locks. */
     fun state(tasks: PhoneTasks, state: PhoneTasks.Snapshot) {
         val now = clock()
         val snapshot = synchronized(lock) {
             val record = active[tasks] ?: return
-            if (record.taskId == null && state.active) record.taskId = state.id
-            if (record.taskId != state.id) return
+            if (record.taskId != state.id) {
+                if (!state.active) return // An old listener cannot end the new owner.
+                record.ended = now
+                active.remove(tasks)
+                draining += record
+                return@synchronized finish(tasks, record)
+            }
             if (state.paused && record.pause == null) {
                 record.pause = addWait(record, now, "pause")
             } else if (!state.paused) {
@@ -145,7 +160,7 @@ class PhoneTrace(
 
     fun current(): List<Map<String, Any?>> = synchronized(lock) {
         val now = clock()
-        recent.toList() + active.values.map { map(it, now, false) }
+        recent.toList() + (active.values + draining).map { map(it, now, false) }
     }
 
     private fun addWait(task: Task, now: Long, kind: String): Wait? {
@@ -158,6 +173,7 @@ class PhoneTrace(
         val end = record.ended ?: return null
         if (record.inFlight != 0) return null
         if (tasks != null && active[tasks] === record) active.remove(tasks)
+        draining.remove(record)
         return map(record, end, true).also {
             recent.addLast(it)
             while (recent.size > PhoneTraceStore.MAX_TASKS) recent.removeFirst()

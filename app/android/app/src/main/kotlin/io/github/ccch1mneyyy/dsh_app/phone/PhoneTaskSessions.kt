@@ -284,7 +284,6 @@ class PhoneTaskSessions(
                 task.running = true
                 running = true
             }
-            trace?.executing()
             // Legacy can start another logical task in this same record. Clean the prior
             // scope before beginning it, while this call exclusively owns the execution slot.
             if (task.sessionId == null && !task.tasks.isActive && !task.resourcesReleased) {
@@ -322,6 +321,7 @@ class PhoneTaskSessions(
                 }
                 is PhoneTasks.Begin.Refused -> return ToolOutput(b.message, isError = true)
             }
+            trace?.bind(owner)
             if (journal != null) {
                 val previous = synchronized(lock) { task.journalRecord }
                 if (previous != null && (previous.taskId != owner.taskId || previous.lifecycle != owner.lifecycle)) {
