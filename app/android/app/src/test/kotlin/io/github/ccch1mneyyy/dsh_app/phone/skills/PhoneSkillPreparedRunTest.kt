@@ -19,11 +19,11 @@ class PhoneSkillPreparedRunTest {
 
     private fun prepare(action: PlanAction, resolved: PlanSelector.Literal? = null,
         observed: PlanCondition? = done, parameter: String? = null, requested: PlanCondition? = observed,
-        packageAfter: String? = app): PhoneSkillScriptCompiler.PreparedRun {
+        packageAfter: String? = app, inputLabel: String? = null): PhoneSkillScriptCompiler.PreparedRun {
         val plan = PhonePlan(listOf(PlanStep(action, requested)))
         return PhoneSkillScriptCompiler.prepareRun(plan, PhonePlanResult(PlanOutcome.DONE,
             steps = listOf(PlanStepResult(1, action.name, resolved, parameter,
-                packageAfter = packageAfter, satisfiedExpect = observed))))
+                packageAfter = packageAfter, satisfiedExpect = observed, inputLabel = inputLabel))))
     }
 
     private fun typed(value: String = privateValue, target: PlanSelector.Literal = input, parameter: String? = "text_1",
@@ -88,6 +88,78 @@ class PhoneSkillPreparedRunTest {
             trace().copy(gap = PhoneTaskTrace.Gap.UNCERTAIN_RESULT))) {
             assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.INELIGIBLE_TRACE),
                 PhoneSkillScriptCompiler.compilePrepared(source, records.map { it.record }))
+        }
+    }
+
+    @Test fun anActualInputNameBecomesASafeParameterLabelWithoutRemainingInTheReceipt() {
+        val prepared = prepare(PlanAction.Type(privateValue, input), input, parameter = "text_1", inputLabel = "Search products")
+        assertNull(prepared.record.result.steps.single().inputLabel)
+        assertEquals("Search products", prepared.record.script!!.parameters.single().label)
+        val records = append(prepared)
+        val script = ready(records)
+        assertEquals("run_1_input_1", script.parameters.single().name)
+        assertEquals("Search products", script.parameters.single().label)
+        assertNull(records.single().record.result.steps.single().inputLabel)
+        assertFalse(retained(records).contains(privateValue))
+    }
+
+    @Test fun anUnknownInputNameDoesNotUseTheResolvedValueAsItsLabel() {
+        val target = input.copy(text = "An unrelated visible value")
+        val records = append(prepare(PlanAction.Type(privateValue, target), target, parameter = "text_1"))
+        val parameter = ready(records).parameters.single()
+        assertEquals(parameter.name, parameter.label)
+    }
+
+    @Test fun inputNamesContainingRawNormalizedOrEncodedInputUseOnlyTheParameterSlot() {
+        for ((value, label) in listOf(
+            privateValue to "Search $privateValue",
+            "  secret name  " to "Search SECRET NAME",
+            "ＡＢＣ" to "Search ABC",
+            "secret/name" to "Search secret%2Fname",
+        )) {
+            val records = append(prepare(PlanAction.Type(value, input), input, parameter = "text_1", inputLabel = label))
+            val parameter = ready(records).parameters.single()
+            assertEquals(parameter.name, parameter.label)
+            assertNull(records.single().record.result.steps.single().inputLabel)
+            assertFalse(retained(records).contains(label))
+        }
+    }
+
+    @Test fun aLaterInputRemovesAnEarlierParameterLabelBeforeDraining() {
+        val first = prepare(PlanAction.Type("first private value", input), input, parameter = "text_1", inputLabel = "Delivery city")
+        assertEquals("Delivery city", first.record.script!!.parameters.single().label)
+        val second = prepare(PlanAction.Type("Delivery city", input), input, parameter = "text_1", inputLabel = "Search products")
+        val records = append(first, second)
+        val parameters = ready(records).parameters
+        assertEquals("run_1_input_1", parameters[0].label)
+        assertEquals("Search products", parameters[1].label)
+        assertFalse(retained(records).contains("Delivery city"))
+        assertTrue(records.all { it.record.result.steps.single().inputLabel == null })
+    }
+
+    @Test fun invalidOrConflictingObservedNamesDoNotInventAFieldLabel() {
+        for (label in listOf("", " ", "field\nname", "x".repeat(301))) {
+            val records = append(prepare(PlanAction.Type(privateValue, input), input, parameter = "text_1", inputLabel = label))
+            val parameter = ready(records).parameters.single()
+            assertEquals(parameter.name, parameter.label)
+        }
+        val plan = PhonePlan(List(2) { PlanStep(PlanAction.Type(privateValue, input), done) })
+        val result = PhonePlanResult(PlanOutcome.DONE, steps = listOf("Search", "Address").mapIndexed { index, label ->
+            PlanStepResult(index + 1, "type", input, "same_input", packageAfter = app, satisfiedExpect = done, inputLabel = label)
+        })
+        val parameter = ready(append(PhoneSkillScriptCompiler.prepareRun(plan, result))).parameters.single()
+        assertEquals(parameter.name, parameter.label)
+    }
+
+    @Test fun theDirectCompilerAlsoUsesTheObservedInputNameAndKeepsItsPrivacyFilter() {
+        for ((label, expected) in listOf("Search products" to "Search products", "Search $privateValue" to "input_1")) {
+            val action = PlanAction.Type(privateValue, input)
+            val plan = PhonePlan(listOf(PlanStep(action, done)))
+            val result = PhonePlanResult(PlanOutcome.DONE, steps = listOf(PlanStepResult(1, "type", input)))
+            val observed = PhoneSkillScriptCompiler.Observation(app, done, inputLabel = label)
+            val compiled = PhoneSkillScriptCompiler.compile(trace(), listOf(PhoneSkillScriptCompiler.Run(plan, result, mapOf(1 to observed))))
+            assertTrue(compiled.toString(), compiled is PhoneSkillScriptCompiler.Result.Ready)
+            assertEquals(expected, (compiled as PhoneSkillScriptCompiler.Result.Ready).script.parameters.single().label)
         }
     }
 

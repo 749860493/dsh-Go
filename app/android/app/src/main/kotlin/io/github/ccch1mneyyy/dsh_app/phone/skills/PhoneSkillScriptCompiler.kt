@@ -22,9 +22,9 @@ import java.util.Collections
 internal object PhoneSkillScriptCompiler {
     data class Run(val plan: PhonePlan, val result: PhonePlanResult,
         val observations: Map<Int, Observation> = emptyMap())
-    /** Temporary native facts until core supplies its non-JSON post-observation fields. */
+    /** Native facts consumed while the raw call is still transient. */
     data class Observation(val foregroundPackage: String? = null, val observedExpect: PlanCondition? = null,
-        val selection: Selection? = null, val localPopup: Boolean = false)
+        val selection: Selection? = null, val localPopup: Boolean = false, val inputLabel: String? = null)
     data class Selection(val field: Field, val label: String) {
         enum class Field { TEXT, DESC }
     }
@@ -74,7 +74,7 @@ internal object PhoneSkillScriptCompiler {
 
     /** Does not grant learning eligibility. Raw plans/results never escape in the returned value. */
     fun prepareRun(plan: PhonePlan, result: PhonePlanResult, observations: Map<Int, Observation> =
-        result.steps.associate { it.step to Observation(it.packageAfter, it.satisfiedExpect) }): PreparedRun {
+        result.steps.associate { it.step to Observation(it.packageAfter, it.satisfiedExpect, inputLabel = it.inputLabel) }): PreparedRun {
         val safeResult = receiptOnly(plan, result)
         fun failed(reason: Reason) = PreparedRun(RunRecord(plan.screen, safeResult, null, reason), emptyList())
         return try {
@@ -88,7 +88,8 @@ internal object PhoneSkillScriptCompiler {
             val inputs = mutableListOf<InputFingerprint>()
             val named = mutableMapOf<String, Int>()
             val references = mutableMapOf<Pair<Int, String>, String>()
-            fun source(value: String, number: Int, field: String, name: String? = null) {
+            val labels = mutableMapOf<String, MutableSet<String>>()
+            fun source(value: String, number: Int, field: String, name: String? = null, label: String? = null) {
                 if (value.length > PhoneTaskTrace.MAX_BYTES) reject(Reason.LIMIT)
                 val exact = fingerprint(value)
                 val previous = name?.let(named::get)
@@ -102,6 +103,7 @@ internal object PhoneSkillScriptCompiler {
                     name?.let { named[it] = index }
                 }
                 references[number to field] = inputs[index].name
+                label?.let { labels.getOrPut(inputs[index].name) { linkedSetOf() } += it }
             }
             for ((index, step) in plan.steps.withIndex()) {
                 val number = index + 1
@@ -109,7 +111,7 @@ internal object PhoneSkillScriptCompiler {
                 if (actual.action != step.action.name) reject(Reason.UNKNOWN_STEP)
                 if (actual.skipped) reject(Reason.SKIPPED_STEP)
                 when (val action = step.action) {
-                    is PlanAction.Type -> source(action.text, number, "text", actual.textParameter)
+                    is PlanAction.Type -> source(action.text, number, "text", actual.textParameter, observations[number]?.inputLabel)
                     is PlanAction.Open -> if (action.target is OpenTarget.Url) source(action.target.url, number, "url")
                     else -> Unit
                 }
@@ -156,7 +158,8 @@ internal object PhoneSkillScriptCompiler {
                     step.timeoutMs?.let { put("timeout_ms", it) }
                 }
             }
-            val document = scriptDocument(plan.screen, steps, inputs.map { it.name })
+            val document = scriptDocument(plan.screen, steps, inputs.map { it.name },
+                labels.mapNotNull { (name, values) -> values.singleOrNull()?.let { name to it } }.toMap())
             val script = sanitize(document, inputs, PrivacyScan(inputs))
             val receipts = safeResult.copy(steps = immutable(safeResult.steps.map { step ->
                 step.copy(textParameter = references[step.step to "text"])
@@ -214,8 +217,10 @@ internal object PhoneSkillScriptCompiler {
                 PhoneSkillScript.parse(renamed), null, true), immutable(nextInputs))
             val inputs = prepared.flatMap { it.inputs }
             val scan = PrivacyScan(inputs)
+            val labels = prepared.flatMap { checkNotNull(it.record.script).parameters }.groupBy { it.name }
+                .mapValues { (name, values) -> values.firstOrNull { it.label != name }?.label ?: name }
             val cleaned = prepared.map { value ->
-                val script = sanitize(checkNotNull(value.record.script).toMap(), inputs, scan)
+                val script = sanitize(checkNotNull(value.record.script).toMap(), inputs, scan, labels)
                 PreparedRun(RunRecord(value.record.screen, value.record.result, script, null, true), value.inputs)
             }
             if (retainedBytes(cleaned) > PhoneTaskTrace.MAX_BYTES) reject(Reason.LIMIT)
@@ -236,7 +241,8 @@ internal object PhoneSkillScriptCompiler {
             val scripts = runs.map { checkNotNull(it.script) }
             if (scripts.sumOf { it.steps.size } > PhonePlanParser.MAX_STEPS) reject(Reason.LIMIT)
             val parameters = scripts.flatMap { it.parameters }.distinctBy { it.name }
-            val document = scriptDocument(screens.single(), scripts.flatMap { it.steps }, parameters.map { it.name }) +
+            val document = scriptDocument(screens.single(), scripts.flatMap { it.steps }, parameters.map { it.name },
+                parameters.associate { it.name to it.label }) +
                 ("apps" to apps.map { it.toMap() })
             Result.Ready(PhoneSkillScript.parse(document))
         } catch (failure: CannotCompile) { Result.Rejected(failure.reason)
@@ -248,7 +254,7 @@ internal object PhoneSkillScriptCompiler {
         steps = immutable(result.steps.take(PhoneTaskTrace.MAX_STEPS).map { step -> step.copy(
             action = step.action.takeIf { it in ACTIONS } ?: "unknown", resolved = null,
             textParameter = if (plan.steps.getOrNull(step.step - 1)?.action is PlanAction.Type) "input_${step.step}" else null,
-            output = null, packageAfter = PhoneTaskTrace.safePackage(step.packageAfter), satisfiedExpect = null,
+            output = null, packageAfter = PhoneTaskTrace.safePackage(step.packageAfter), satisfiedExpect = null, inputLabel = null,
         ) }))
 
     private fun literal(selector: PlanSelector): Map<String, Any?> {
@@ -271,11 +277,15 @@ internal object PhoneSkillScriptCompiler {
     }
 
     private fun parameter(name: String): Map<String, Any?> = mapOf("parameter" to name)
-    private fun scriptDocument(screen: PhoneScreen, steps: List<Map<String, Any?>>, names: List<String>): Map<String, Any?> =
+    private fun scriptDocument(screen: PhoneScreen, steps: List<Map<String, Any?>>, names: List<String>,
+                               labels: Map<String, String> = emptyMap()): Map<String, Any?> =
         mapOf("version" to 1, "revision" to 1, "screen" to screen.name.lowercase(), "steps" to steps,
-            "parameters" to names.distinct().map { mapOf("name" to it, "label" to it) }, "apps" to emptyList<Any>())
+            "parameters" to names.distinct().map { mapOf("name" to it, "label" to (labels[it] ?: it)) }, "apps" to emptyList<Any>())
 
-    private fun sanitize(document: Map<String, Any?>, inputs: List<InputFingerprint>, scan: PrivacyScan): PhoneSkillScript {
+    private fun sanitize(document: Map<String, Any?>, inputs: List<InputFingerprint>, scan: PrivacyScan,
+                         labels: Map<String, String> = (document["parameters"] as List<*>).associate {
+                             objectMap(it).let { parameter -> parameter["name"] as String to parameter["label"] as String }
+                         }): PhoneSkillScript {
         val byName = inputs.associateBy { it.name }
         fun select(matches: List<InputFingerprint>): String {
             // The current input slot does not establish the source of another literal.
@@ -330,7 +340,11 @@ internal object PhoneSkillScriptCompiler {
         references(steps)
         require(used.all { it in byName })
         return PhoneSkillScript.parse(document + mapOf("steps" to steps,
-            "parameters" to inputs.map { it.name }.distinct().filter { it in used }.map { mapOf("name" to it, "label" to it) }))
+            "parameters" to inputs.map { it.name }.distinct().filter { it in used }.map { name ->
+                val label = labels[name]?.takeIf { it.length <= 300 && it.isNotBlank() && it.none(Char::isISOControl) }
+                    ?.takeUnless { it != name && scan.containsPrivate(it) } ?: name
+                mapOf("name" to name, "label" to label)
+            }))
     }
 
     @Suppress("UNCHECKED_CAST")
@@ -342,7 +356,13 @@ internal object PhoneSkillScriptCompiler {
             is List<*> -> item.map(::visit)
             else -> item
         }
-        return objectMap(visit(value)) + ("parameters" to names.values.map { mapOf("name" to it, "label" to it) })
+        val parameters = (value["parameters"] as List<*>).map { raw ->
+            val parameter = objectMap(raw)
+            val old = parameter["name"] as String
+            val name = names.getValue(old)
+            mapOf("name" to name, "label" to parameter["label"].let { if (it == old) name else it })
+        }
+        return objectMap(visit(value)) + ("parameters" to parameters)
     }
 
     private fun privateFingerprints(value: String): List<ValueFingerprint> {
@@ -433,7 +453,8 @@ internal object PhoneSkillScriptCompiler {
         val sources = buildList {
             for ((index, row) in rows.withIndex()) {
                 when (val action = row.step.action) {
-                    is PlanAction.Type -> add(Source(index, action.text, row.result.textParameter ?: "input_${index + 1}",
+                    is PlanAction.Type -> add(Source(index, action.text, row.observation.inputLabel ?: row.result.inputLabel
+                        ?: row.result.textParameter ?: "input_${index + 1}",
                         "text", name = row.result.textParameter?.let { row.run to it }))
                     is PlanAction.Open -> if (action.target is OpenTarget.Url) {
                         add(Source(index, action.target.url, "url", "url"))
