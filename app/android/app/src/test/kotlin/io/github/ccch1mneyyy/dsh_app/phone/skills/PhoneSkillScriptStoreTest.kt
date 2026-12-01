@@ -25,10 +25,10 @@ class PhoneSkillScriptStoreTest {
 
     private fun script(revision: Long = 1) = linkedMapOf<String, Any?>(
         "version" to 1L, "revision" to revision,
-        "steps" to listOf(mapOf("do" to "type", "text" to mapOf("param" to "query"),
+        "steps" to listOf(mapOf("do" to "type", "text" to mapOf("parameter" to "query"),
             "on" to mapOf("view_id" to "com.example.notes:id/search", "role" to "input"))),
         "parameters" to listOf(mapOf("name" to "query", "label" to "Search")),
-        "apps" to listOf(mapOf("package" to "com.example.notes", "version" to "1")),
+        "apps" to listOf(mapOf("package" to "com.example.notes", "version" to 1L)),
     )
 
     private fun guest(file: String, name: String = document.name) = File(home, "skills/$name/$file")
