@@ -14,6 +14,7 @@ class ToolOutput(
     internal var focusObservation: FocusObservation? = null
     /** Detailed local execution evidence; excluded from the model's MCP content. */
     internal var nativePlanResult: PhonePlanResult? = null
+    internal var nativeInterjections: List<String> = emptyList()
     internal var openedPackage: String? = null
 }
 

@@ -307,7 +307,7 @@ internal object PhoneSkillScriptCompiler {
             }
             return literal
         }
-        fun selector(raw: Any?): Map<String, Any?> {
+        fun selector(raw: Any?, allowReduction: Boolean = true, allowScopeReduction: Boolean = true): Map<String, Any?> {
             fun project(raw: Any?): Pair<Map<String, Any?>, Boolean> {
                 val fields = linkedMapOf<String, Any?>()
                 var reduced = false
@@ -319,6 +319,7 @@ internal object PhoneSkillScriptCompiler {
                     "role" -> fields[key] = value
                     "in" -> {
                         val (parent, parentReduced) = project(value)
+                        if (parentReduced && !allowScopeReduction) reject(Reason.PRIVATE_LITERAL)
                         fields[key] = parent
                         reduced = reduced || parentReduced
                     }
@@ -330,11 +331,17 @@ internal object PhoneSkillScriptCompiler {
                 if (reduced) fields.remove("index")
                 return fields to reduced
             }
-            return project(raw).first
+            val (fields, reduced) = project(raw)
+            if (reduced && !allowReduction) reject(Reason.PRIVATE_LITERAL)
+            return fields
         }
+        // Only positive existence remains implied after widening a local predicate.
         fun condition(raw: Any?): Map<String, Any?> = objectMap(raw).mapValues { (key, value) -> when (key) {
-            "exists", "gone" -> selector(value)
-            "text_equals" -> objectMap(value).let { mapOf("on" to selector(it["on"]), "text" to text(it["text"])) }
+            "exists" -> selector(value, allowScopeReduction = false)
+            "gone" -> selector(value, allowReduction = false)
+            "text_equals" -> objectMap(value).let {
+                mapOf("on" to selector(it["on"], allowReduction = false), "text" to text(it["text"]))
+            }
             "any", "all" -> (value as? List<*> ?: reject(Reason.INVALID_INPUT)).map(::condition)
             "app", "changed" -> value
             else -> reject(Reason.INVALID_INPUT)
@@ -527,7 +534,7 @@ internal object PhoneSkillScriptCompiler {
                 else -> reject(Reason.AMBIGUOUS_PARAMETER)
             }
         }
-        fun selector(value: PlanSelector): Map<String, Any?> {
+        fun selector(value: PlanSelector, allowReduction: Boolean = true, allowScopeReduction: Boolean = true): Map<String, Any?> {
             fun project(value: PlanSelector): Pair<Map<String, Any?>, Boolean> {
                 val literal = value as? PlanSelector.Literal ?: reject(Reason.MISSING_RESOLUTION)
                 val fields = linkedMapOf<String, Any?>()
@@ -544,6 +551,7 @@ internal object PhoneSkillScriptCompiler {
                 if (fields.isEmpty()) reject(Reason.EMPTY_SELECTOR)
                 literal.within?.let {
                     val (parent, parentReduced) = project(it)
+                    if (parentReduced && !allowScopeReduction) reject(Reason.PRIVATE_LITERAL)
                     fields["in"] = parent
                     reduced = reduced || parentReduced
                 }
@@ -551,17 +559,19 @@ internal object PhoneSkillScriptCompiler {
                 if (!reduced) literal.index?.let { fields["index"] = it }
                 return fields to reduced
             }
-            return project(value).first
+            val (fields, reduced) = project(value)
+            if (reduced && !allowReduction) reject(Reason.PRIVATE_LITERAL)
+            return fields
         }
         fun condition(value: PlanCondition): Map<String, Any?> = when (value) {
-            is PlanCondition.Exists -> mapOf("exists" to selector(value.selector))
-            is PlanCondition.Gone -> mapOf("gone" to selector(value.selector))
+            is PlanCondition.Exists -> mapOf("exists" to selector(value.selector, allowScopeReduction = false))
+            is PlanCondition.Gone -> mapOf("gone" to selector(value.selector, allowReduction = false))
             is PlanCondition.App -> mapOf("app" to value.packageName)
             PlanCondition.Changed -> mapOf("changed" to true)
             is PlanCondition.TextEquals -> {
                 val parameter = exact(value.text)
                 if (parameter == null && containsPrivate(value.text)) reject(Reason.PRIVATE_LITERAL)
-                mapOf("text_equals" to mapOf("on" to selector(value.selector),
+                mapOf("text_equals" to mapOf("on" to selector(value.selector, allowReduction = false),
                     "text" to (parameter?.let(::reference) ?: value.text)))
             }
             is PlanCondition.AnyOf -> mapOf("any" to value.conditions.map { condition(it) })
