@@ -35,6 +35,70 @@ class PhoneSelectorTest {
 
     private fun found(result: SelectorResolution) = result as SelectorResolution.Found
 
+    private fun deepRows(tailText: String = "尾项"): FormattedScreen {
+        var child = UiNode(text = tailText, clickable = true, ref = 100, bounds = frame)
+        for (id in 12 downTo 1) child = UiNode(text = "同名行", clickable = true, ref = id,
+            bounds = frame, children = listOf(child))
+        return format(child)
+    }
+
+    private fun selectorDepth(selector: PlanSelector): Int =
+        1 + ((selector as? PlanSelector.Literal)?.within?.let(::selectorDepth) ?: 0)
+
+    private fun parseTap(selector: PlanSelector): PlanSelector =
+        (PhonePlanParser.parse(mapOf("steps" to listOf(mapOf("do" to "tap", "on" to selector.toJson()))))
+            .steps.single().action as PlanAction.Tap).on
+
+    @Test fun deepNumberedTargetsRemainUniqueAndParseableAsReturnedLiterals() {
+        val screen = deepRows()
+        for (ref in 1..12) {
+            val element = screen.elements.single { it.ref == ref }
+            val result = found(PhoneSelector.resolve(PlanSelector.Id("s1", element.id), screen, "s1"))
+            assertEquals(ref, result.element.ref)
+            assertTrue(selectorDepth(result.resolved) <= PhonePlanParser.MAX_DEPTH)
+            val reparsed = parseTap(result.resolved)
+            assertEquals(ref, found(PhoneSelector.resolve(reparsed, screen)).element.ref)
+        }
+    }
+
+    @Test fun numberedContainersShareTheRemainingDepthWithExistingInClauses() {
+        val screen = deepRows()
+        for (outerDepth in 1 until PhonePlanParser.MAX_DEPTH) {
+            val ancestor = screen.elements.single { it.ref == 13 - outerDepth }
+            var selector: PlanSelector = PlanSelector.Id("s1", ancestor.id)
+            repeat(outerDepth - 1) {
+                selector = PlanSelector.Literal(text = "同名行", within = selector, index = 0)
+            }
+            selector = PlanSelector.Literal(text = "尾项", within = selector)
+            val result = found(PhoneSelector.resolve(parseTap(selector), screen, "s1"))
+            assertEquals(100, result.element.ref)
+            assertTrue(selectorDepth(result.resolved) <= PhonePlanParser.MAX_DEPTH)
+            assertEquals(100, found(PhoneSelector.resolve(parseTap(result.resolved), screen)).element.ref)
+        }
+    }
+
+    @Test fun numberedTargetsWithLongViewIdsStillReturnAUniqueParseableLiteral() {
+        val longId = "example.app:id/" + "a".repeat(PhonePlanParser.MAX_SELECTOR_CHARS)
+        val screen = format(button("继续", 100, "$longId.first", ref = 1),
+            button("继续", 200, "$longId.second", ref = 2))
+        val element = screen.elements.single { it.ref == 2 }
+        val result = found(PhoneSelector.resolve(PlanSelector.Id("s1", element.id), screen, "s1"))
+        assertNull(result.resolved.viewId) // Omitting an unrepresentable attribute must not truncate-match it.
+        assertEquals(1, result.resolved.index)
+        assertEquals(2, found(PhoneSelector.resolve(parseTap(result.resolved), screen)).element.ref)
+    }
+
+    @Test fun bindingFreezesTheNumberedScopeBeforeTheLiteralTargetAppears() {
+        val reference = deepRows()
+        val container = reference.elements.single { it.ref == 12 }
+        val selector = PlanSelector.Literal(text = "新项", within = PlanSelector.Id("s1", container.id))
+        val bound = checkNotNull(PhoneSelector.bind(selector, "s1", reference))
+        assertTrue(selectorDepth(bound) <= PhonePlanParser.MAX_DEPTH)
+        assertSame(SelectorResolution.NotFound, PhoneSelector.resolve(bound, reference))
+        assertEquals(100, found(PhoneSelector.resolve(parseTap(bound), deepRows("新项"))).element.ref)
+        assertNull(PhoneSelector.bind(selector, "s2", reference))
+    }
+
     @Test fun literalPropertiesAreConjoinedAndNeverMatchedSemantically() {
         val screen = format(
             button("继续", 100, "example.app:id/next", "下一页", ref = 11),

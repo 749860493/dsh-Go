@@ -23,16 +23,28 @@ object PhoneSelector {
         referenceId: String? = null,
         reference: FormattedScreen = current,
     ): SelectorResolution {
+        val literal = bind(selector, referenceId, reference) ?: return SelectorResolution.NotFound
+        return Elements(current.elements).resolve(literal)
+    }
+
+    /** Freeze ids without requiring surrounding literal targets to exist before execution. */
+    internal fun bind(
+        selector: PlanSelector,
+        referenceId: String?,
+        reference: FormattedScreen,
+    ): PlanSelector.Literal? {
         val source = Elements(reference.elements)
-        fun bind(value: PlanSelector): PlanSelector.Literal? = when (value) {
-            is PlanSelector.Id -> if (value.screen != referenceId) null
-                else source.byId[value.id]?.let(source::literal)
-            is PlanSelector.Literal -> if (value.within == null) value else {
-                bind(value.within)?.let { value.copy(within = it) }
+        fun bind(value: PlanSelector, remainingDepth: Int): PlanSelector.Literal? {
+            if (remainingDepth < 1) return null
+            return when (value) {
+                is PlanSelector.Id -> if (value.screen != referenceId) null
+                    else source.byId[value.id]?.let { source.literal(it, remainingDepth) }
+                is PlanSelector.Literal -> if (value.within == null) value else {
+                    bind(value.within, remainingDepth - 1)?.let { value.copy(within = it) }
+                }
             }
         }
-        val literal = bind(selector) ?: return SelectorResolution.NotFound
-        return Elements(current.elements).resolve(literal)
+        return bind(selector, PhonePlanParser.MAX_DEPTH)
     }
 
     private class Elements(val elements: List<ScreenElement>) {
@@ -56,22 +68,25 @@ object PhoneSelector {
         }
 
         /** Produce a selector that names this exact element in the reference screen. */
-        fun literal(element: ScreenElement): PlanSelector.Literal {
+        fun literal(element: ScreenElement, remainingDepth: Int): PlanSelector.Literal {
             val base = PlanSelector.Literal(
                 text = element.label.takeIf { it.isNotEmpty() },
-                viewId = element.viewId?.takeIf { it.isNotEmpty() },
+                viewId = element.viewId?.takeIf { it.isNotEmpty() && it.length <= PhonePlanParser.MAX_SELECTOR_CHARS },
                 role = role(element),
             )
             var selector = base
             var matches = matching(base)
             if (matches.size == 1) return selector
-            for (id in listOfNotNull(element.parentId, element.listId).distinct()) {
-                val parent = byId[id] ?: continue // Page budgeting may omit an enclosing element.
-                val scoped = matching(base).filter { inside(it, parent) }
-                if (scoped.size < matches.size) {
-                    selector = base.copy(within = literal(parent))
-                    matches = scoped
-                    if (matches.size == 1) return selector
+            // Existing `in` clauses and generated ancestors share the parser's depth budget.
+            if (remainingDepth > 1) {
+                for (id in listOfNotNull(element.parentId, element.listId).distinct()) {
+                    val parent = byId[id] ?: continue // Page budgeting may omit an enclosing element.
+                    val scoped = matching(base).filter { inside(it, parent) }
+                    if (scoped.size < matches.size) {
+                        selector = base.copy(within = literal(parent, remainingDepth - 1))
+                        matches = scoped
+                        if (matches.size == 1) return selector
+                    }
                 }
             }
             return selector.copy(index = matches.indexOfFirst { it.id == element.id })
