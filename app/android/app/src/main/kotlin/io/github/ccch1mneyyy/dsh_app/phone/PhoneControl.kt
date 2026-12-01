@@ -218,13 +218,14 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
                 runtime.completePhoneSkill(origin, work)
             }
         }
-        return PhoneSkillPlanResolver.resolve(name, params, owner, skillRuns, worker, onPrepared)
+        return PhoneSkillPlanResolver.resolve(name, params, owner, skillRuns, worker,
+            currentApps = system::currentSkillApps, onPrepared = onPrepared)
     }
     private fun learnsSkills() = prefs.getBoolean(K_LEARN_SKILLS, prefs.getBoolean(K_SKILL_PROMPT, true))
     private val learnedSkills = PhoneSkillService(skillRuns, ::learnsSkills, { on ->
         check(prefs.edit().putBoolean(K_LEARN_SKILLS, on).commit()) { "Could not save learning preference." }
     }, { AppStrings.isEnglish(app) }, { app.assets.open(PhoneSkillDrafter.TEMPLATE_ASSET).bufferedReader().use { it.readText() } },
-        ::publishSkillEvent)
+        ::publishSkillEvent, system::currentSkillApps)
     private val displaySelection = PhoneDisplaySelection()
     private val legacyObservations = PhoneTaskObservations(tasks)
     val core = PhoneCore(this, tasks, log, skillTrace = skillTrace,
