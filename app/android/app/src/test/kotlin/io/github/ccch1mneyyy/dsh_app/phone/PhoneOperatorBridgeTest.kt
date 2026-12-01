@@ -59,10 +59,10 @@ class PhoneOperatorBridgeTest {
         { tasks, _ -> core(tasks) }, legacy, core(legacy))
     private val bridge = PhoneOperatorBridge(clock::get)
     private val start = CompletableFuture<Map<String, Any?>>()
-    private lateinit var finish: (ToolOutput) -> Unit
+    private lateinit var finish: (ToolOutput?) -> Unit
     private val cancelled = CompletableFuture<String>()
     private val host = object : PhoneOperatorBridge.Client {
-        override fun start(arguments: Map<String, Any?>, complete: (ToolOutput) -> Unit) {
+        override fun start(arguments: Map<String, Any?>, complete: (ToolOutput?) -> Unit) {
             finish = complete
             start.complete(arguments)
         }
@@ -78,6 +78,13 @@ class PhoneOperatorBridgeTest {
         return work to pool.submit<String?> { work.run() }
     }
     private fun invocation() = start.get(3, TimeUnit.SECONDS)["invocation"] as String
+    private fun toolResult(reply: String?): ToolOutput {
+        val envelope = Json.parse(checkNotNull(reply)) as Map<*, *>
+        val result = envelope["result"] as Map<*, *>
+        val content = (result["content"] as List<*>).single() as Map<*, *>
+        assertEquals("text", content["type"])
+        return ToolOutput(content["text"] as String, result["isError"] as Boolean)
+    }
     private fun step(id: String, name: String, args: Map<String, Any?> = emptyMap()): ToolOutput {
         val result = CompletableFuture<ToolOutput>()
         bridge.step(host, id, name, args) { result.complete(it) }
@@ -91,6 +98,7 @@ class PhoneOperatorBridgeTest {
         assertEquals("session", start.get()["sessionId"])
         assertEquals("屏幕 s1 · Example\n[1] 公开屏幕", (start.get()["initialOutput"] as Map<*, *>)["text"])
         val owner = sessions.all().single { it.sessionId == "session" }.tasks.activeOwner()!!
+        assertEquals(owner.taskId, start.get()["taskId"])
         val args = mapOf("screen" to "s1", "id" to 1)
         decision = Decision.ALLOW_ONCE
         assertFalse(step(id, "tap", args).isError)
@@ -101,7 +109,71 @@ class PhoneOperatorBridgeTest {
         assertEquals(1, reads.get())
         assertTrue(sessions.ownerCurrent(owner.taskId, owner))
         finish(ToolOutput("result"))
-        assertTrue(reply.get(3, TimeUnit.SECONDS)!!.contains("result"))
+        val out = toolResult(reply.get(3, TimeUnit.SECONDS))
+        assertEquals("result", out.text)
+        assertFalse(out.isError)
+    }
+
+    @Test fun pendingMainStartCannotReachAReRegisteredClientForTheSameEngine() {
+        val (_, reply) = startRun()
+        val id = invocation()
+        assertTrue(bridge.canDeliverStart(host, id))
+        bridge.detach(host)
+        bridge.attach(host)
+        assertFalse(bridge.canDeliverStart(host, id))
+        finish(ToolOutput("stale"))
+        val out = toolResult(reply.get(3, TimeUnit.SECONDS))
+        assertTrue(out.isError)
+        assertTrue(out.text.contains("目标：goal"))
+        assertFalse(out.text.contains("stale"))
+        assertEquals(0, actions.get())
+    }
+
+    private fun failedChannelAfterTap(invalid: Any?) {
+        val (_, reply) = startRun()
+        val id = invocation()
+        decision = Decision.ALLOW_ONCE
+        assertFalse(step(id, "tap", mapOf("screen" to "s1", "id" to 1)).isError)
+        val result = PhoneOperatorBridge.dartResult(invalid)
+        assertNull(result)
+        finish(result)
+        val out = toolResult(reply.get(3, TimeUnit.SECONDS))
+        assertTrue(out.isError)
+        assertTrue(out.text.contains("目标：goal"))
+        assertTrue(out.text.contains("tap → ok"))
+        assertTrue(out.text.contains("[2] 已保存"))
+        assertFalse(out.text.contains("[1] 公开屏幕"))
+        assertFalse(bridge.canDeliverStart(host, id))
+        assertEquals(1, actions.get())
+    }
+
+    @Test fun channelErrorAfterTapKeepsTheConfirmedStepAndPostActionScreen() = failedChannelAfterTap(null)
+
+    @Test fun malformedCompletionAfterTapKeepsTheConfirmedStepAndPostActionScreen() =
+        failedChannelAfterTap(mapOf("text" to "malformed", "isError" to "false"))
+
+    @Test fun genuineDartToolErrorIsReturnedUnchanged() {
+        val (_, reply) = startRun()
+        invocation()
+        finish(PhoneOperatorBridge.dartResult(mapOf("text" to "cannot load the selected model", "isError" to true)))
+        val out = toolResult(reply.get(3, TimeUnit.SECONDS))
+        assertTrue(out.isError)
+        assertEquals("cannot load the selected model", out.text)
+    }
+
+    @Test fun replacingTheNativeScopeCannotReassignTheReceiptOrReleaseAQueuedStart() {
+        val (_, reply) = startRun()
+        val id = invocation()
+        val tasks = sessions.all().single { it.sessionId == caller.sessionId }.tasks
+        val original = start.get()["taskId"] as Long
+        assertEquals(original, tasks.activeOwner()!!.taskId)
+        assertTrue(tasks.finish(original))
+        val successor = tasks.begin() as PhoneTasks.Begin.Go
+        assertNotEquals(original, successor.taskId)
+        assertFalse(bridge.canDeliverStart(host, id))
+        assertTrue(step(id, "screen").isError)
+        assertTrue(toolResult(reply.get(3, TimeUnit.SECONDS)).isError)
+        assertTrue(tasks.isCurrent(successor.owner))
     }
 
     @Test fun unreadyOrRetiredDartAndUnattributedCallersNeverAdmitADriverRead() {

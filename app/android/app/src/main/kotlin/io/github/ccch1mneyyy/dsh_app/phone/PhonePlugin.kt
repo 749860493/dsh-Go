@@ -202,20 +202,20 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
         val channel = MethodChannel(binding.binaryMessenger, "dsh/phone/operator")
         val bridge = control.operatorBridge
         val client = object : PhoneOperatorBridge.Client {
-            override fun start(arguments: Map<String, Any?>, complete: (ToolOutput) -> Unit) {
+            override fun start(arguments: Map<String, Any?>, complete: (ToolOutput?) -> Unit) {
                 main.post {
-                    if (!attached || operatorClient !== this) { complete(PhoneOperatorBridge.unavailable()); return@post }
-                    channel.invokeMethod("operatorStart", arguments, object : MethodChannel.Result {
-                        override fun success(value: Any?) {
-                            val result = value as? Map<*, *>
-                            val text = result?.get("text") as? String
-                            val error = result?.get("isError") as? Boolean
-                            complete(if (!text.isNullOrBlank() && error != null) ToolOutput(text, error)
-                                else PhoneOperatorBridge.unavailable())
-                        }
-                        override fun notImplemented() = complete(PhoneOperatorBridge.unavailable())
-                        override fun error(code: String, message: String?, details: Any?) = complete(PhoneOperatorBridge.unavailable())
-                    })
+                    val id = arguments.getValue("invocation") as String
+                    if (!attached || operatorClient !== this || !bridge.canDeliverStart(this, id)) {
+                        complete(null)
+                        return@post
+                    }
+                    try {
+                        channel.invokeMethod("operatorStart", arguments, object : MethodChannel.Result {
+                            override fun success(value: Any?) = complete(PhoneOperatorBridge.dartResult(value))
+                            override fun notImplemented() = complete(null)
+                            override fun error(code: String, message: String?, details: Any?) = complete(null)
+                        })
+                    } catch (_: RuntimeException) { complete(null) }
                 }
             }
             override fun cancel(invocation: String) {

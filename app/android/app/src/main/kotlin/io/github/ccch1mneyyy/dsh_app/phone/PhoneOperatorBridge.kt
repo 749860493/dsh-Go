@@ -5,7 +5,8 @@ import java.util.UUID
 /** The engine's original MCP call drives the loop, without occupying a device execution lane between steps. */
 internal class PhoneOperatorBridge(private val clock: () -> Long) {
     interface Client {
-        fun start(arguments: Map<String, Any?>, complete: (ToolOutput) -> Unit)
+        /** A null completion means the channel could not deliver a valid Dart tool result. */
+        fun start(arguments: Map<String, Any?>, complete: (ToolOutput?) -> Unit)
         fun cancel(invocation: String)
     }
 
@@ -69,6 +70,9 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
     @Synchronized private fun current(host: Client, id: String): Run? =
         runs[id]?.takeIf { client === host && it.client === host }
 
+    /** Recheck the exact invocation on main when a previously posted start is about to be delivered. */
+    fun canDeliverStart(host: Client, id: String) = current(host, id)?.canDeliverStart() == true
+
     fun abort(host: Client, id: String) = current(host, id)?.cancel(
         ToolOutput("本次快档调用已中止。请先核对在途动作的结果。", true)) == true // l10n:keep agent tool result
 
@@ -89,6 +93,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
         private var busy = false
         private var active: PhoneTaskSessions.Admission? = first
         private var started = false
+        private var initialOwner: PhoneTasks.Owner? = null
         private var activeName: String? = null
         private val receipts = mutableListOf<String>()
         private val screen = StringBuilder()
@@ -96,6 +101,12 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
         private val collections = mutableListOf<String>()
 
         fun remaining() = (deadline - clock()).coerceAtLeast(0)
+
+        fun canDeliverStart(): Boolean = synchronized(lock) {
+            val owner = initialOwner ?: return false
+            started && terminal == null && remaining() > 0 && task.isCurrent(owner) &&
+                task.admissionEpoch() == first.scopeEpoch && !task.isPaused
+        }
 
         fun offer(step: Step): Boolean = synchronized(lock) {
             if (!started || terminal != null || busy || remaining() == 0L) return false
@@ -153,9 +164,17 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
         }
 
         fun execute(hint: String?): ToolOutput {
-            val changed: (PhoneTasks.Snapshot) -> Unit = {
+            val changed: (PhoneTasks.Snapshot) -> Unit = { observed ->
+                // Bind the original record's active lifetime before/during the initial screen call.
+                // Its task number must never be replaced by a successor between capture and Dart delivery.
+                val ended = synchronized(lock) {
+                    if (initialOwner == null && observed.active) {
+                        initialOwner = task.activeOwner(observed.id)?.takeIf { it.lifecycle == observed.lifecycle }
+                    }
+                    initialOwner?.let { !task.isCurrent(it) } == true
+                }
                 val state = task.snapshot()
-                if (task.admissionEpoch() != first.scopeEpoch || state.stopped) cancel(stopped())
+                if (ended || task.admissionEpoch() != first.scopeEpoch || state.stopped) cancel(stopped())
                 else if (state.paused) cancel(paused())
             }
             task.addListener(changed)
@@ -164,25 +183,32 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                 // Even a cancelled first admission must enter run once to discharge its pending count.
                 synchronized(lock) { if (terminal == null) activeName = "screen" }
                 val initial = sessions.run(first, PhoneToolCatalog.SCREEN, mapOf("image" to false))
-                val owner = task.activeOwner()
+                val owner: PhoneTasks.Owner?
                 synchronized(lock) {
                     active = null
                     terminal?.let { return it() }
                     activeName = null
                     rememberOutput(PhoneToolCatalog.SCREEN, initial)
                     if (initial.isError) return handoff(initial)
-                    if (owner == null || task.admissionEpoch() != first.scopeEpoch) return handoff(stopped())
+                    owner = initialOwner
+                    if (owner == null || !task.isCurrent(owner) || task.admissionEpoch() != first.scopeEpoch)
+                        return handoff(stopped())
                     if (remaining() == 0L) return handoff(timeout())
                     val request = mutableMapOf<String, Any?>("invocation" to id, "sessionId" to caller.sessionId,
-                        "goal" to goal, "initialOutput" to output(initial), "deadlineRemainingMs" to remaining(),
+                        "taskId" to owner.taskId, "goal" to goal, "initialOutput" to output(initial), "deadlineRemainingMs" to remaining(),
                         "supportsRun" to ("run" in PhoneToolCatalog.names))
                     if (hint != null) request["hint"] = hint
                     started = true
                     // Client posts to main; this orders start before a racing cancel, without waiting for Dart.
                     client.start(request) { result ->
+                        if (result == null) {
+                            cancel(if (remaining() == 0L) timeout() else unavailable())
+                            return@start
+                        }
                         synchronized(lock) {
                             if (terminal == null) {
                                 val failure = when {
+                                    remaining() == 0L -> timeout()
                                     !task.isCurrent(owner) || task.admissionEpoch() != first.scopeEpoch -> stopped()
                                     task.isPaused -> paused()
                                     else -> null
@@ -241,6 +267,12 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
         private val screenHeader = Regex("""(?:\A|\n\n)(屏幕 [sb]\d+ · )""") // l10n:keep native screen heading
         private val deltaMarker = Regex("""(?m)^（(?:与 |只列变化：其余 \d+ 项与 )[sb]\d+ 相同，编号不变）$""") // l10n:keep native digest
         private val stepNames = setOf("screen", "apps", "open", "tap", "type", "scroll", "key", "collect", "run")
+        fun dartResult(value: Any?): ToolOutput? {
+            val result = value as? Map<*, *> ?: return null
+            val text = (result["text"] as? String)?.takeUnless { it.isBlank() } ?: return null
+            val error = result["isError"] as? Boolean ?: return null
+            return ToolOutput(text, error)
+        }
         fun output(value: ToolOutput): Map<String, Any?> = linkedMapOf<String, Any?>("text" to value.text,
             "isError" to value.isError).apply {
             if (value.image != null && value.imageMime != null) {
