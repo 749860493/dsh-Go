@@ -355,8 +355,10 @@ class _WebEntryHostState extends ConsumerState<WebEntryHost> {
       case OpenChatEntry(:final host, :final sessionId):
         if (!mounted || !await DiscardGuard.confirmLeave(context) || !mounted) return;
         if (host.kind == HostKind.ssh) {
+          final selection = ref.read(currentSessionProvider.notifier).selectionRevision;
           await ref.read(hostsProvider.notifier).ready;
           if (!mounted || generation != _entryGeneration) return;
+          if (ref.read(currentSessionProvider.notifier).selectionRevision != selection) return;
           final hosts = ref.read(hostsProvider);
           if (hosts.sshById(host.id) == null) {
             final problem = hosts.loaded ? context.l10n.webChatGone : context.l10n.commonFailedTryAgain;

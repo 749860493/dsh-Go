@@ -173,8 +173,10 @@ class _SystemEntryHostState extends ConsumerState<SystemEntryHost> {
       case OpenChatEntry(:final host, :final sessionId):
         if (!await _showChat() || !mounted) return;
         if (host.kind == HostKind.ssh) {
+          final selection = ref.read(currentSessionProvider.notifier).selectionRevision;
           await ref.read(hostsProvider.notifier).ready;
           if (!mounted || generation != _entryGeneration) return;
+          if (ref.read(currentSessionProvider.notifier).selectionRevision != selection) return;
           final hosts = ref.read(hostsProvider);
           if (hosts.sshById(host.id) == null) {
             final problem = hosts.loaded ? appL10n.shellChatGone : appL10n.commonFailedTryAgain;
