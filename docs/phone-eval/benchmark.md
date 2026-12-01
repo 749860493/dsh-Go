@@ -2,7 +2,7 @@
 
 [English](benchmark.en.md) · [评测流程](README.md)
 
-本文保留历史单步基准；下面的运行命令与报告文件名对应 `b4870a01768e46016852cb8c54b162a70755e24e` 检出。四份历史资源不随新 Core 重新生成。当前 Core 的另名基准、回归入口和批量计划对照见[相同任务的请求策略比较](plan-benchmark.md)。
+本文说明当前单步基准。启动等待接缝变化前的四份历史资源保存在[固定提交 b4870a01](https://github.com/ccch1mneyyy/dsh-Go/tree/b4870a01768e46016852cb8c54b162a70755e24e/app/android/app/src/test/resources/phone)，不能把当前同名资源当作那次测量。当前 Core 的另名基准、回归入口和批量计划对照见[相同任务的请求策略比较](plan-benchmark.md)。
 
 这组 JVM 基准把确定的设备屏幕、无障碍事件和模型指令脚本交给生产 `PhoneCore`，记录可重复的计数。25 个场景覆盖搜索、填表、开关、翻页、弹窗、慢换页、持续事件、同名按钮、键盘、确认拒绝、交还用户、列表收集、后台路由和文字回退边界。默认运行旧等待策略；接入真实等待器的前后计数见[25 场景等待对比](wait-benchmark.md)。没有真机提速或成功率结论。
 
@@ -17,7 +17,7 @@ gradle :app:testArm64DebugUnitTest \
   -x :app:compileFlutterBuildArm64Debug
 ```
 
-需要仓库正常 Android JVM 环境（JDK、Android SDK、Flutter 插件与 Gradle）。报告写到 `app/build/reports/phone-benchmark/current.tsv` 和同目录 `events.tsv`，测试逐字比对资源目录 `app/android/app/src/test/resources/phone/` 中的 `benchmark-baseline.tsv` 和 `benchmark-events-baseline.tsv`。CI 同时上传两份报告。报告稳定排序，不含日历时间戳或机器性能数据；基线不匹配时仍保存当前报告，供审阅差异。
+需要仓库正常 Android JVM 环境（JDK、Android SDK、Flutter 插件与 Gradle）。报告写到 `app/build/reports/phone-benchmark/core-baseline.tsv` 和同目录 `core-baseline-events.tsv`，测试逐字比对资源目录 `app/android/app/src/test/resources/phone/` 中的 `benchmark-core-baseline.tsv` 和 `benchmark-core-baseline-events.tsv`。CI 同时上传两份报告。报告稳定排序，不含日历时间戳或机器性能数据；基线不匹配时仍保存当前报告，供审阅差异。
 
 初始基线使用 `04aab0ac3010f69118dc5e4fcdb83ea30426a253` 的生产代码。更新基线前，先解释每个计数变化及场景断言是否仍覆盖原目标；CI 不会自动接受新数字。
 
@@ -27,7 +27,7 @@ gradle :app:testArm64DebugUnitTest \
 |---|---|
 | `model_calls` | 脚本模型实际生成并发出的请求数；每个请求生成一个工具调用，不含最终自然语言总结。未调用真实 provider，不能与运行时物理 HTTP 请求计数混用 |
 | `screen_reads` | 模拟设备的树捕获次数，含 `target` 复核、动作前重新定位、动作后读取、稀疏树重试；不等于返回给模型的屏幕数 |
-| `wait_ms` | 假时钟推进的设备等待，含动作后静默等待、稀疏树重试及 `PhoneCore` 启动后的 `env.sleep` |
+| `wait_ms` | 假时钟 `waitFor` 推进的纯设备等待，含动作后静默等待、稀疏树重试及 `PhoneCore` 系统启动后经 `awaitRuntime` 的等待；捕获时间另计 |
 | `output_chars` | 真实 `ToolOutput.text.length` 之和（UTF-16 代码单元），含模拟驱动的固定动作回执；不含工具目录、历史重发和模型生成文本 |
 | `user_wait_ms` | 真实审批路径调用模拟 `UserGate` 时推进的时间；独立于 `wait_ms` |
 | `elapsed_ms` | 假时钟从开始到结束的差，含模型、捕获、动作、等待和用户时间；不是机器挂钟耗时 |
@@ -84,4 +84,4 @@ gradle :app:testArm64DebugUnitTest \
 
 基底 `EventClock` 直接绑定 Android 的 `SystemClock`、`Looper` 与 `Object.wait`，普通动作使用其首事件 1500 ms、静默间隔 300 ms、总上限 3000 ms 的离散事件语义。事件与截止时刻相同时，模拟器先交付该时刻事件；真实 Android 调度不保证这个顺序。模拟器没有执行 Android `EventClock`、Binder、真实输入回读、识别引擎、截图、实际后台屏或平台线程调度，不能由此推出真机速度或错误率。
 
-等待策略是模拟驱动的可替换参数。[运行时对比](wait-benchmark.md)已将生产 `RuntimeWaiter` 接入同一假时钟，保留场景事件和后置断言；默认基底策略与原资源不变。模型批量/快档执行仍需接上实际执行入口，不能直接把脚本的请求数改小。
+等待策略是模拟驱动的可替换参数。[运行时对比](wait-benchmark.md)已将生产 `RuntimeWaiter` 接入同一假时钟，保留场景事件和后置断言。[请求策略对比](plan-benchmark.md)通过真实批量请求调用生产 `run`，计数来自假模型实际发出的请求；它不测物理 provider 请求或快档模型行为。

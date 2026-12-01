@@ -4,6 +4,8 @@
 
 这组对照把相同的 25 个任务交给同一生产 `PhoneCore`、`PhoneInterpreter`、等待器与设备夹具，只改变假模型发出请求的方式。一次 `run` 请求可以包含多个动作，模型计数在实际请求生成入口递增。没有预设或改写报告中的 `model_calls`。
 
+主线 `a76cbcdc8fe82133811e5fe99ede57ad6edaa1a8` 合入 `run` 后，重新编译其真实生产源码，分别执行逐请求和批量路线，各完成25个场景。下面三列与全部14项指标均来自这次重新执行；两张主表恰与此前固定 e042 的结果逐字相同，并非用旧表替代本轮运行。所有生产编译输入与该主线逐字一致，测试请求控制器和设备夹具保持相同。
+
 ## 实际计数
 
 25 场景实际执行得到 58→52 次假模型请求，减少6次；5个场景合批，另外20个保留原请求。捕获增加5次，纯等待保持9575 ms。全部28次动作、16次确认、3次交还、3500 ms人等不变；确认文案/选项与交还原因/时限也逐项相同。比较确认内容时仅去掉两次独立任务的 owner 身份。
@@ -72,11 +74,11 @@
 
 | 组 | 固定源码 | 资源文件 |
 |---|---|---|
-| 历史等待对照 | S08 `b4870a01768e46016852cb8c54b162a70755e24e` | `benchmark-baseline.tsv`、`benchmark-events-baseline.tsv`、`benchmark-runtime.tsv`、`benchmark-runtime-events.tsv` |
-| 当前 Core 单步 | core `e042b9e676a97aae089c39bc35a6d37c9214ffba`，同一 25 场景 | `benchmark-core-baseline.tsv` / `benchmark-core-baseline-events.tsv`，以及 `benchmark-core-runtime.tsv` / `benchmark-core-runtime-events.tsv` |
-| 当前 Core 批量 | 同一 e042 Core、同一 runtime 等待策略与驱动 | `benchmark-plan-runtime.tsv` / `benchmark-plan-runtime-events.tsv` |
+| 历史等待对照 | [S08 固定提交 b4870a01](https://github.com/ccch1mneyyy/dsh-Go/tree/b4870a01768e46016852cb8c54b162a70755e24e/app/android/app/src/test/resources/phone) | 该提交中的 `benchmark-baseline.tsv`、`benchmark-events-baseline.tsv`、`benchmark-runtime.tsv`、`benchmark-runtime-events.tsv` |
+| 当前 Core 单步 | 主线 `a76cbcdc8fe82133811e5fe99ede57ad6edaa1a8`，同一 25 场景；与原 e042 结果逐字相同 | `benchmark-core-baseline.tsv` / `benchmark-core-baseline-events.tsv`，以及 `benchmark-core-runtime.tsv` / `benchmark-core-runtime-events.tsv` |
+| 当前 Core 批量 | 同一 a76cbcdc 主线、同一 runtime 等待策略与驱动 | `benchmark-plan-runtime.tsv` / `benchmark-plan-runtime-events.tsv` |
 
-文件都在 `app/android/app/src/test/resources/phone/`。第一组四表逐字保留；当前回归迁到另名 golden，避免用新生产代码覆盖历史测量。Core 在 S08 后把启动等待从 `env.sleep` 改接真实 `awaitRuntime`；单步组需要先体现这项版本变化，再和同版本批量组比较。不能把历史 S08 与新批量表直接相减后全部归因为批量化。
+文件都在各自提交的 `app/android/app/src/test/resources/phone/`。历史四表按固定 S08 提交读取。主线已经更新其同名资源中的冷启动记录，本片保留这些主线内容；当前回归使用另名 golden，历史来源不随之重标。Core 在 S08 后把启动等待从 `env.sleep` 改接真实 `awaitRuntime`；单步组需要先体现这项版本变化，再和同版本批量组比较。不能把历史 S08 与新批量表直接相减后全部归因为批量化。
 
 实际核对两种等待策略的历史与当前单步表，均只有 cold-start-popup 改变。其 runtime 组从历史到当前单步再到批量，捕获为 `11→14→15`，纯等待 `1550→1320→1320` ms，虚拟总时长 `2265→2050→1855` ms。前一段 −215 ms 属于启动等待入口变化；后一段 −195 ms 才是本次同版本请求分组的差值。其他24个场景的历史和当前单步计数保持不变。
 
@@ -94,7 +96,7 @@ e042 增加的计划生命周期完成器也在当前生产路径中。该夹具
 
 ## 时间与计数的解释
 
-`model_calls` 是假模型实际发出的请求数，一次请求对应一次真实 `PhoneCore.call`；不是网络 provider 的物理请求数。`output_chars` 统计实际工具文本的 UTF-16 长度，不是 token 数。设备捕获每次推进 5 ms，派发和模型时长也是夹具输入，均不能作为真机速度测量。
+`model_calls` 是假模型实际发出的请求数，一次请求对应一次真实 `PhoneCore.call`；不是网络 provider 的物理请求数。`output_chars` 统计实际 `ToolOutput.text.length`，即返回给模型的工具正文 UTF-16 代码单元；不含模型发出的计划或参数 JSON、MCP 包装、图片字节，也不是 token 数。设备捕获每次推进 5 ms，派发和模型时长也是夹具输入，均不能作为真机速度测量。
 
 每个场景检查同一个守恒式：
 
@@ -108,7 +110,7 @@ E = \sum_{r\in R} \mathrm{think}_r + \sum_{a\in A}\mathrm{dispatch}_a + 5C + W +
 
 ## 运行与报告
 
-本次在 Android-free JVM 编译中运行 47 项测试全部通过，六份直接执行报告、JUnit报告与当前资源逐字一致；五次实际比较器调用均通过。没有运行完整 Gradle/Flutter 或真机，下面是仓库正常 Android JVM 环境中的复现入口。
+本次对固定 a76cbcdc 主线重新进行 Android-free JVM 编译，运行 47 项测试全部通过，六份直接执行报告、JUnit报告与当前资源逐字一致；五次实际比较器调用均通过。原 e042 与本次主线的单步、批量报告分别比较，全部指标差值均为零。没有运行完整 Gradle/Flutter 或真机，下面是仓库正常 Android JVM 环境中的复现入口。
 
 在正常 Android JVM 环境执行：
 
@@ -129,4 +131,4 @@ python3 tooling/phone_compare.py app/build/reports/phone-benchmark/core-runtime.
 python3 tooling/phone_compare.py app/build/reports/phone-benchmark/core-runtime-events.tsv app/build/reports/phone-benchmark/plan-runtime-events.tsv --format tsv --output app/build/reports/phone-benchmark/plan-event-comparison.tsv
 ```
 
-Kotlin main 的 `--runtime` 选择当前单步 runtime 组，`--runtime --plans` 选择批量组；加 `--events` 输出事件表。无参数输出当前 Core 的旧等待适配组。它们都不重新生成历史 S08 表。
+Kotlin main 的 `--runtime` 选择当前单步 runtime 组，`--runtime --plans` 选择批量组；加 `--events` 输出事件表。无参数输出当前 Core 的旧等待适配组。这些命令只输出报告，不改写资源文件或固定提交中的历史 S08 表。

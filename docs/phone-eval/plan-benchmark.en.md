@@ -4,6 +4,8 @@
 
 This comparison runs the same 25 tasks through the same production `PhoneCore`, `PhoneInterpreter`, waiter and device fixture. Only the fake model's request strategy changes. One `run` request can contain several actions, and the model counter increments at the actual request generation entry point. Reported `model_calls` values are never assigned in advance or rewritten.
 
+After `run` merged into main `a76cbcdc8fe82133811e5fe99ede57ad6edaa1a8`, its actual production sources were compiled again and both request strategies executed all 25 scenarios. The three requested columns and all 14 metrics below come from this new execution. Both summary files happen to match the earlier fixed-e042 results byte-for-byte; historical tables did not substitute for this run. Every compiled production input matches that main commit exactly, using the same request controller and device fixtures.
+
 ## Executed counters
 
 Actual execution of all 25 scenarios produced 58→52 fake-model requests: six fewer requests across five batched scenarios, while the other 20 retained their requests. Captures increased by five and pure waiting remained 9575 ms. All 28 dispatches, 16 confirmations, three handoffs and 3500 ms of user time were preserved. Confirmation text/options and handoff reasons/timeouts also matched; only the identity of each independent task owner was removed from prompt comparisons.
@@ -72,11 +74,11 @@ Both groups delivered 30 events, including 30 during waits and one fixture-noise
 
 | Group | Fixed source | Resources |
 |---|---|---|
-| Historical wait comparison | S08 `b4870a01768e46016852cb8c54b162a70755e24e` | `benchmark-baseline.tsv`, `benchmark-events-baseline.tsv`, `benchmark-runtime.tsv`, `benchmark-runtime-events.tsv` |
-| Current Core, individual requests | core `e042b9e676a97aae089c39bc35a6d37c9214ffba`, the same 25 scenarios | `benchmark-core-baseline.tsv` / `benchmark-core-baseline-events.tsv`, and `benchmark-core-runtime.tsv` / `benchmark-core-runtime-events.tsv` |
-| Current Core, batched requests | The same e042 Core, runtime wait policy and driver | `benchmark-plan-runtime.tsv` / `benchmark-plan-runtime-events.tsv` |
+| Historical wait comparison | [S08 fixed commit b4870a01](https://github.com/ccch1mneyyy/dsh-Go/tree/b4870a01768e46016852cb8c54b162a70755e24e/app/android/app/src/test/resources/phone) | That commit's `benchmark-baseline.tsv`, `benchmark-events-baseline.tsv`, `benchmark-runtime.tsv`, `benchmark-runtime-events.tsv` |
+| Current Core, individual requests | main `a76cbcdc8fe82133811e5fe99ede57ad6edaa1a8`, the same 25 scenarios; byte-identical to the original e042 results | `benchmark-core-baseline.tsv` / `benchmark-core-baseline-events.tsv`, and `benchmark-core-runtime.tsv` / `benchmark-core-runtime-events.tsv` |
+| Current Core, batched requests | The same a76cbcdc main, runtime wait policy and driver | `benchmark-plan-runtime.tsv` / `benchmark-plan-runtime-events.tsv` |
 
-All files live in `app/android/app/src/test/resources/phone/`. The four historical tables remain byte-identical. Current regressions use separately named goldens so newer production code cannot overwrite an earlier measurement. After S08, Core moved launch waiting from `env.sleep` to production `awaitRuntime`. The current individual-request group must expose that version change before being compared with batching on the same version. Subtracting the historical S08 table from the new batched table cannot attribute the entire difference to batching.
+Files live in `app/android/app/src/test/resources/phone/` at their respective commits. Read the four historical tables at the fixed S08 commit. Main has already updated the cold-start records in its resources with the same names; this branch preserves those main-branch files. Current regressions use separately named goldens without relabeling the historical source. After S08, Core moved launch waiting from `env.sleep` to production `awaitRuntime`. The current individual-request group must expose that version change before being compared with batching on the same version. Subtracting the historical S08 table from the new batched table cannot attribute the entire difference to batching.
 
 Comparing historical and current individual-request tables for both wait policies changes only cold-start-popup. In the runtime group, historical→current individual→batched captures are `11→14→15`, pure waits are `1550→1320→1320` ms, and virtual elapsed times are `2265→2050→1855` ms. The first −215 ms comes from the launch-wait entry-point change. Only the second −195 ms is the request-grouping difference on one production version. Historical and current individual-request counters for the other 24 scenarios are unchanged.
 
@@ -94,7 +96,7 @@ Keyboard visibility, Loading, page-by-page lists, explicit duplicate-target occu
 
 ## Interpreting time and counters
 
-`model_calls` counts requests emitted by the fake model, each invoking production `PhoneCore.call` once. It is not the number of physical provider requests. `output_chars` measures actual UTF-16 tool text length, not tokens. Every capture advances the clock by 5 ms; dispatch and model durations are fixture inputs as well. They do not measure real-device speed.
+`model_calls` counts requests emitted by the fake model, each invoking production `PhoneCore.call` once. It is not the number of physical provider requests. `output_chars` measures actual `ToolOutput.text.length`: the tool response body returned to the model, in UTF-16 code units. It excludes model-emitted plan or argument JSON, MCP envelopes and image bytes, and is not a token count. Every capture advances the clock by 5 ms; dispatch and model durations are fixture inputs as well. They do not measure real-device speed.
 
 Each scenario checks the same accounting identity:
 
@@ -108,7 +110,7 @@ Event reports continue to record synthetic events actually delivered in 1000 ms 
 
 ## Running and reports
 
-This result passed 47 tests in an Android-free JVM compilation. Six direct-execution reports, JUnit reports and current resources matched byte-for-byte; five actual comparison-tool invocations also passed. Full Gradle/Flutter and real-device runs were not performed. The entry point below is for the repository's normal Android JVM environment.
+A fresh Android-free JVM compilation of fixed main a76cbcdc passed 47 tests. Six direct-execution reports, JUnit reports and current resources matched byte-for-byte; five actual comparison-tool invocations also passed. Separate comparisons of original e042 versus this main produced zero changes in every metric for both request strategies. Full Gradle/Flutter and real-device runs were not performed. The entry point below is for the repository's normal Android JVM environment.
 
 With the normal Android JVM environment:
 
@@ -129,4 +131,4 @@ python3 tooling/phone_compare.py app/build/reports/phone-benchmark/core-runtime.
 python3 tooling/phone_compare.py app/build/reports/phone-benchmark/core-runtime-events.tsv app/build/reports/phone-benchmark/plan-runtime-events.tsv --format tsv --output app/build/reports/phone-benchmark/plan-event-comparison.tsv
 ```
 
-The Kotlin main accepts `--runtime` for current individual requests and `--runtime --plans` for batching. Add `--events` for the event table. With no flags it runs current Core with the baseline wait adapter. None of these modes regenerates the historical S08 tables.
+The Kotlin main accepts `--runtime` for current individual requests and `--runtime --plans` for batching. Add `--events` for the event table. With no flags it runs current Core with the baseline wait adapter. These commands only emit reports; they do not rewrite resources or historical S08 tables at the fixed commit.
