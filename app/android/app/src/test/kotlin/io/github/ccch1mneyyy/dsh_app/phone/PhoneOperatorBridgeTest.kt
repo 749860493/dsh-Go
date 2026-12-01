@@ -1,0 +1,242 @@
+package io.github.ccch1mneyyy.dsh_app.phone
+
+import java.time.ZoneId
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Real admission, policy and worker; the model channel and Android device are the two fakes. */
+class PhoneOperatorBridgeTest {
+    private val clock = AtomicLong(1)
+    private val reads = AtomicInteger()
+    private val confirms = AtomicInteger()
+    private val actions = AtomicInteger()
+    private var decision = Decision.DENY
+    private var beforeConfirm: () -> Unit = {}
+    private val worker = SerialWorker("operator-test")
+    private val pool = Executors.newSingleThreadExecutor()
+    private val driver = object : PhoneDriver {
+        override val screen = PhoneScreen.MAIN
+        override fun availability() = Availability(true)
+        override fun foregroundPackage() = "example.app"
+        override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
+            reads.incrementAndGet()
+            return ScreenSnapshot("s1", "屏幕 s1 · Example\n[1] 公开屏幕", "Example", "example.app")
+        }
+        override fun target(screenId: String, elementId: Int) =
+            TargetInfo(screenId, elementId, "button", "Example", "example.app", "Example", false, false, false)
+        override fun perform(action: PhoneAction): ActionResult { actions.incrementAndGet(); return ActionResult(true, "done", ScreenSnapshot("s2", "屏幕 s2 · Example\n[2] 已保存", "Example", "example.app")) }
+        override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?) =
+            CollectResult(listOf("第一项", "第二项"), 2, "完成", ScreenSnapshot("s2",
+                "屏幕 s2 · Example\n（与 s1 相同，编号不变）", "Example", "example.app"))
+        override fun open(target: PhoneAppIdentity) = error("unused")
+    }
+    private val env = object : PhoneEnv {
+        override fun enabled() = true
+        override fun policies() = PhonePolicies()
+        override fun isLocked() = false
+        override fun driver(screen: PhoneScreen) = driver
+        override fun a11yState() = A11yState.CONNECTED
+        override fun gate() = object : UserGate {
+            override fun confirm(request: ConfirmRequest): Decision { confirms.incrementAndGet(); beforeConfirm(); return decision }
+            override fun handoff(reason: String, timeoutMs: Long) = HandoffResult.STOP
+            override fun status(text: String?) {}
+        }
+        override fun backgroundUnavailable() = "unavailable"
+        override fun zone(): ZoneId = ZoneId.of("UTC")
+        override fun notifyFix(kind: String) {}
+        override fun system(): SystemApi = error("unused")
+    }
+    private val legacy = PhoneTasks()
+    private fun core(tasks: PhoneTasks) = PhoneCore(env, tasks, ActionLog(), worker)
+    private val sessions = PhoneTaskSessions(clock::get, AtomicLong()::incrementAndGet,
+        { tasks, _ -> core(tasks) }, legacy, core(legacy))
+    private val bridge = PhoneOperatorBridge(clock::get)
+    private val start = CompletableFuture<Map<String, Any?>>()
+    private lateinit var finish: (ToolOutput) -> Unit
+    private val cancelled = CompletableFuture<String>()
+    private val host = object : PhoneOperatorBridge.Client {
+        override fun start(arguments: Map<String, Any?>, complete: (ToolOutput) -> Unit) {
+            finish = complete
+            start.complete(arguments)
+        }
+        override fun cancel(invocation: String) { cancelled.complete(invocation) }
+    }
+    private val caller = PhoneCaller("session", "run", "call", 1)
+    private val server = McpServer(PhoneToolCatalog.listJson(), { _, _, _ -> error("unexpected path") })
+    private fun admit(from: PhoneCaller? = caller) = bridge.admit(McpServer.Dispatch.Call(1, "task",
+        mapOf("goal" to "goal", "hint" to "hint"), from, server), sessions)
+    private fun startRun(): Pair<PhoneCallWork, java.util.concurrent.Future<String?>> {
+        bridge.attach(host)
+        val work = admit()
+        return work to pool.submit<String?> { work.run() }
+    }
+    private fun invocation() = start.get(3, TimeUnit.SECONDS)["invocation"] as String
+    private fun step(id: String, name: String, args: Map<String, Any?> = emptyMap()): ToolOutput {
+        val result = CompletableFuture<ToolOutput>()
+        bridge.step(host, id, name, args) { result.complete(it) }
+        return result.get(3, TimeUnit.SECONDS)
+    }
+    @After fun close() { bridge.detach(host); pool.shutdownNow(); worker.shutdown() }
+
+    @Test fun allowedAndDeniedStepsUseTheSameManagedOwnerAndExistingConfirmation() {
+        val (_, reply) = startRun()
+        val id = invocation()
+        assertEquals("session", start.get()["sessionId"])
+        assertEquals("屏幕 s1 · Example\n[1] 公开屏幕", (start.get()["initialOutput"] as Map<*, *>)["text"])
+        val owner = sessions.all().single { it.sessionId == "session" }.tasks.activeOwner()!!
+        val args = mapOf("screen" to "s1", "id" to 1)
+        decision = Decision.ALLOW_ONCE
+        assertFalse(step(id, "tap", args).isError)
+        decision = Decision.DENY
+        assertTrue(step(id, "tap", args).isError)
+        assertEquals(2, confirms.get())
+        assertEquals(1, actions.get())
+        assertEquals(1, reads.get())
+        assertTrue(sessions.ownerCurrent(owner.taskId, owner))
+        finish(ToolOutput("result"))
+        assertTrue(reply.get(3, TimeUnit.SECONDS)!!.contains("result"))
+    }
+
+    @Test fun unreadyOrRetiredDartAndUnattributedCallersNeverAdmitADriverRead() {
+        assertTrue(admit().run()!!.contains("单步"))
+        bridge.attach(host)
+        assertTrue(admit(null).run()!!.contains("单步"))
+        bridge.detach(host)
+        assertTrue(admit().run()!!.contains("单步"))
+        assertEquals(0, reads.get())
+    }
+
+    @Test fun sameRunIsBusyAndRunEndFencesLateStepsAndCompletion() {
+        val (_, reply) = startRun()
+        val id = invocation()
+        assertTrue(admit().run()!!.contains("正在执行"))
+        assertTrue(step(id, "android_shell").isError)
+        bridge.endRun("session", "run")
+        val task = sessions.admitEnd("session", "run")!!
+        // The host has fenced/ACKed the end but the asynchronous drain has not run.
+        finish(ToolOutput("stale"))
+        assertEquals(id, cancelled.get(3, TimeUnit.SECONDS))
+        assertTrue(step(id, "screen").isError)
+        assertFalse(reply.get(3, TimeUnit.SECONDS)!!.contains("stale"))
+        sessions.settleEnd(task)
+        assertEquals(1, reads.get())
+        assertEquals(0, task.pending)
+    }
+
+    @Test fun pauseDuringModelRequestRetiresTheOldPlanEvenAfterResume() {
+        val (_, reply) = startRun()
+        val id = invocation()
+        val task = sessions.all().single { it.sessionId == caller.sessionId }
+        task.tasks.setPaused(true)
+        assertEquals(id, cancelled.get(3, TimeUnit.SECONDS))
+        task.tasks.setPaused(false)
+        assertTrue(step(id, "tap", mapOf("screen" to "s1", "id" to 1)).isError)
+        assertTrue(reply.get(3, TimeUnit.SECONDS)!!.contains("暂停"))
+        assertEquals(0, actions.get())
+    }
+
+    @Test fun deadlineBeforeStartingConsumesOneAdmissionAndReadsNothing() {
+        bridge.attach(host)
+        val work = admit()
+        clock.addAndGet(PhoneCore.MAX_TOTAL_MS)
+        assertNotNull(work.expire())
+        assertNull(work.run())
+        assertEquals(0, sessions.all().single { it.sessionId == caller.sessionId }.pending)
+        assertEquals(0, reads.get())
+        assertFalse(start.isDone)
+    }
+
+    @Test fun dartBudgetAbortsOnlyThisInvocationAndKeepsTheEngineRunUsable() {
+        val (_, reply) = startRun()
+        val id = invocation()
+        val confirming = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        beforeConfirm = { confirming.countDown(); release.await() }
+        val stepReply = CompletableFuture<ToolOutput>()
+        try {
+            bridge.step(host, id, "tap", mapOf("screen" to "s1", "id" to 1)) { stepReply.complete(it) }
+            assertTrue(confirming.await(3, TimeUnit.SECONDS))
+            assertFalse(bridge.abort(host, "another-invocation"))
+            assertTrue(bridge.abort(host, id))
+            assertTrue(stepReply.get(3, TimeUnit.SECONDS).isError)
+            val handoff = reply.get(3, TimeUnit.SECONDS)!!
+            assertTrue(handoff.contains("在途步骤（结果未确认）：tap"))
+            assertTrue(step(id, "screen").isError)
+            assertEquals(0, actions.get())
+            assertFalse(sessions.run(sessions.admit(caller), "screen", mapOf("image" to false)).isError)
+            assertEquals(2, reads.get())
+        } finally { release.countDown() }
+    }
+
+    @Test fun deadlineDuringConfirmationCannotDispatchThePendingWrite() {
+        val (work, reply) = startRun()
+        val id = invocation()
+        val confirming = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        beforeConfirm = { confirming.countDown(); release.await() }
+        decision = Decision.ALLOW_ONCE
+        val stepReply = CompletableFuture<ToolOutput>()
+        try {
+            bridge.step(host, id, "tap", mapOf("screen" to "s1", "id" to 1)) { stepReply.complete(it) }
+            assertTrue(confirming.await(3, TimeUnit.SECONDS))
+            clock.addAndGet(PhoneCore.MAX_TOTAL_MS)
+            val handoff = work.expire()!!
+            assertTrue(handoff.contains("在途步骤（结果未确认）：tap"))
+            assertTrue(handoff.contains("[1] 公开屏幕"))
+            assertEquals(id, cancelled.get(3, TimeUnit.SECONDS))
+            assertTrue(stepReply.get(3, TimeUnit.SECONDS).isError)
+            assertNull(reply.get(3, TimeUnit.SECONDS))
+            assertEquals(0, actions.get())
+        } finally { release.countDown() }
+    }
+
+    @Test fun deadlineKeepsCollectedDataAndLabelsANativeDigestAsPartial() {
+        val (work, reply) = startRun()
+        val id = invocation()
+        assertFalse(step(id, "collect", mapOf("screen" to "s1", "list" to 1)).isError)
+        clock.addAndGet(PhoneCore.MAX_TOTAL_MS)
+        val handoff = work.expire()!!
+        assertTrue(handoff.contains("采集数据（资料）"))
+        assertTrue(handoff.contains("1. 第一项"))
+        assertTrue(handoff.contains("2. 第二项"))
+        assertTrue(handoff.contains("当前全文未确认"))
+        assertTrue(handoff.contains("[1] 公开屏幕"))
+        assertTrue(handoff.contains("与 s1 相同"))
+        assertNull(reply.get(3, TimeUnit.SECONDS))
+    }
+
+    @Test fun deadlineHandsBackConfirmedActionAndTheActualPostActionScreen() {
+        val (work, reply) = startRun()
+        val id = invocation()
+        decision = Decision.ALLOW_ONCE
+        assertFalse(step(id, "tap", mapOf("screen" to "s1", "id" to 1)).isError)
+        clock.addAndGet(PhoneCore.MAX_TOTAL_MS)
+        val handoff = work.expire()!!
+        assertTrue(handoff.contains("目标：goal"))
+        assertTrue(handoff.contains("tap → ok"))
+        assertTrue(handoff.contains("[2] 已保存"))
+        assertFalse(handoff.contains("[1] 公开屏幕"))
+        assertFalse(handoff.contains("在途步骤"))
+        assertNull(reply.get(3, TimeUnit.SECONDS))
+        assertEquals(1, reads.get())
+    }
+
+    @Test fun admittedDeadlineCancelsPendingModelAndDropsLateDispatch() {
+        val (work, reply) = startRun()
+        val id = invocation()
+        clock.addAndGet(PhoneCore.MAX_TOTAL_MS)
+        assertTrue(work.expire()!!.contains("总期限"))
+        assertEquals(id, cancelled.get(3, TimeUnit.SECONDS))
+        assertTrue(step(id, "screen").isError)
+        finish(ToolOutput("late"))
+        assertNull(reply.get(3, TimeUnit.SECONDS))
+        assertEquals(1, reads.get())
+    }
+}
