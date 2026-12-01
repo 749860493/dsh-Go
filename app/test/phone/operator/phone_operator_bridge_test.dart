@@ -48,7 +48,7 @@ Future<Object?> push(String method, Map<String, Object?> arguments) {
 
 http.Response response(String records, {Map<String, Object?>? usage}) {
   final event = jsonEncode({
-    if (usage != null) 'usage': usage,
+    'usage': ?usage,
     'choices': [
       {
         'delta': {'content': records},
