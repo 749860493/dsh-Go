@@ -199,4 +199,61 @@ class PhoneTraceTest {
         assertEquals("final reply".length, calls().single()["response_chars"])
         assertEquals(108L, calls().single()["end_ms"])
     }
+
+    @Test fun delayedStateFromAnOldTaskCannotEndItsReplacement() {
+        val legacy = PhoneTasks(time::get)
+        var delayed: PhoneTasks.Snapshot? = null
+        legacy.addListener { state ->
+            if (state.id == 1L && state.active && state.paused) delayed = state else trace.state(legacy, state)
+        }
+        trace.call(legacy, null, "screen", time.get()) { begin(legacy); ToolOutput("one") }
+        advance(10); legacy.setPaused(true)
+        advance(10); legacy.endTask()
+        advance(10)
+        trace.call(legacy, null, "tap", time.get()) {
+            begin(legacy)
+            trace.state(legacy, checkNotNull(delayed))
+            trace.wait(legacy, "confirm", { it == Decision.DENY }) { advance(5); Decision.DENY }
+            ToolOutput("denied", true)
+        }
+        val current = trace.current().single { it["task_id"] == 2L }
+        assertTrue(legacy.snapshot().active)
+        assertEquals(false, current["completed"])
+        assertEquals("denied", calls(current).single()["outcome"])
+        assertEquals(5L, calls(current).single()["user_wait_ms"])
+        legacy.endTask()
+    }
+
+    @Test fun pauseObservedBeforeBindingKeepsItsOriginalOpeningTime() {
+        trace.call(tasks, caller, "screen", time.get()) {
+            val owner = (tasks.begin() as PhoneTasks.Begin.Go).owner
+            advance(10); tasks.setPaused(true)
+            advance(5); trace.bind(owner)
+            advance(85); tasks.setPaused(false)
+            ToolOutput("screen")
+        }
+        tasks.endTask()
+        assertEquals(90L, saved.single()["user_wait_ms"])
+        assertEquals(90L, calls().single()["user_wait_ms"])
+        assertEquals(false, saved.single()["waits_truncated"])
+    }
+
+    @Test fun reorderedPauseEvidenceIsUnknownInsteadOfAFalseZero() {
+        val observed = PhoneTasks(time::get)
+        var delayed: PhoneTasks.Snapshot? = null
+        observed.addListener { state ->
+            if (state.paused) delayed = state else trace.state(observed, state)
+        }
+        trace.call(observed, caller, "screen", time.get()) {
+            begin(observed)
+            advance(10); observed.setPaused(true)
+            advance(10); observed.setPaused(false)
+            advance(10); trace.state(observed, checkNotNull(delayed))
+            ToolOutput("screen")
+        }
+        observed.endTask()
+        assertEquals(true, saved.single()["waits_truncated"])
+        assertNull(saved.single()["user_wait_ms"])
+        assertNull(calls().single()["user_wait_ms"])
+    }
 }

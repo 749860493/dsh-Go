@@ -5,6 +5,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.PhoneCaller
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
 import io.github.ccch1mneyyy.dsh_app.phone.ToolOutput
 import java.util.UUID
+import java.util.WeakHashMap
 
 /** Local counters only. The clock includes suspend; no arguments or returned text are retained. */
 class PhoneTrace(
@@ -12,26 +13,31 @@ class PhoneTrace(
     private val completed: (Map<String, Any?>) -> Unit,
     private val process: String = UUID.randomUUID().toString(),
 ) {
-    private class Task(val traceId: String, var taskId: Long?, val session: String?, val run: String?, var start: Long) {
+    private class Task(val traceId: String, var taskId: Long?, val session: String?, val run: String?, var start: Long,
+                       val waits: WaitState = WaitState()) {
         val calls = mutableListOf<Map<String, Any?>>()
-        val waits = mutableListOf<Wait>()
         var callCount = 0L
         var inFlight = 0
         var ended: Long? = null
         var stopped = false
-        var pause: Wait? = null
-        var waitsTruncated = false
         var stepsLeft = MAX_STEPS_PER_TASK
         var executing: Invocation? = null
     }
 
     private class Wait(val start: Long, val kind: String, var end: Long? = null)
+    private class WaitState {
+        val intervals = mutableListOf<Wait>()
+        var pause: Wait? = null
+        var truncated = false
+    }
+    private class PendingPause(val taskId: Long, val lifecycle: Long, val waits: WaitState = WaitState())
     private class Invocation(val tasks: PhoneTasks?, val caller: PhoneCaller?, val tool: String, val start: Long) {
         var task: Task? = null
         var denied = false
     }
     private val lock = Any()
     private val active = mutableMapOf<PhoneTasks, Task>()
+    private val pendingPauses = WeakHashMap<PhoneTasks, PendingPause>()
     private val draining = mutableSetOf<Task>()
     private val recent = ArrayDeque<Map<String, Any?>>()
     private val invoking = ThreadLocal<Invocation>()
@@ -62,7 +68,7 @@ class PhoneTrace(
                         "call_id" to caller?.callId,
                         "tool" to tool.takeIf { it in TOOLS }.orEmpty().ifEmpty { "unknown" },
                         "start_ms" to startedAt, "end_ms" to now,
-                        "user_wait_ms" to if (record.waitsTruncated) null else overlap(record.waits, startedAt, now),
+                        "user_wait_ms" to if (record.waits.truncated) null else overlap(record.waits.intervals, startedAt, now),
                         "outcome" to when {
                             record.stopped -> "stopped"
                             invocation.denied -> "denied"
@@ -90,6 +96,7 @@ class PhoneTrace(
     fun bind(owner: PhoneTasks.Owner) {
         val call = invoking.get() ?: return
         val tasks = call.tasks ?: return
+        val state = tasks.snapshot()
         var retired: Map<String, Any?>? = null
         synchronized(lock) {
             var current = active[tasks]
@@ -99,9 +106,16 @@ class PhoneTrace(
                 retired = finish(tasks, current)
                 current = null
             }
+            val pending = pendingPauses.remove(tasks)?.takeIf { it.taskId == owner.taskId && it.lifecycle == owner.lifecycle }
             val record = current ?: Task("$process-${++sequence}", owner.taskId,
                 call.caller?.takeIf { it.runLifecycle == 1 }?.sessionId,
-                call.caller?.takeIf { it.runLifecycle == 1 }?.runId, call.start).also { active[tasks] = it }
+                call.caller?.takeIf { it.runLifecycle == 1 }?.runId, call.start,
+                pending?.waits ?: WaitState()).also { active[tasks] = it }
+            if (state.id == owner.taskId && state.lifecycle == owner.lifecycle && state.paused && record.waits.pause == null) {
+                // The state is known, but its opening callback has not been observed.
+                record.waits.truncated = true
+                observePause(record.waits, true, clock())
+            }
             record.start = minOf(record.start, call.start)
             record.callCount++
             record.inFlight++
@@ -120,21 +134,26 @@ class PhoneTrace(
     /** Called by the existing task-state listener, outside the task/registry locks. */
     fun state(tasks: PhoneTasks, state: PhoneTasks.Snapshot) {
         val now = clock()
+        val current = tasks.snapshot()
         val snapshot = synchronized(lock) {
-            val record = active[tasks] ?: return
-            if (record.taskId != state.id) {
-                if (!state.active) return // An old listener cannot end the new owner.
-                record.ended = now
-                active.remove(tasks)
-                draining += record
-                return@synchronized finish(tasks, record)
+            // Listener delivery is outside PhoneTasks' lock and may arrive out of order.
+            if (state.id != current.id || state.lifecycle != current.lifecycle) return
+            val record = active[tasks]?.takeIf { it.taskId == state.id }
+            if (record == null) {
+                var pending = pendingPauses[tasks]?.takeIf { it.taskId == state.id && it.lifecycle == state.lifecycle }
+                if (pending == null && (state.paused || state.paused != current.paused)) {
+                    pending = PendingPause(state.id, state.lifecycle).also { pendingPauses[tasks] = it }
+                }
+                pending?.waits?.let {
+                    if (state.paused != current.paused) it.truncated = true else observePause(it, state.paused, now)
+                }
+                return
             }
-            if (state.paused && record.pause == null) {
-                record.pause = addWait(record, now, "pause")
-            } else if (!state.paused) {
-                record.pause?.end = now
-                record.pause = null
+            if (state.paused != current.paused) {
+                record.waits.truncated = true
+                return
             }
+            observePause(record.waits, state.paused, now)
             if (!state.active) {
                 record.stopped = record.stopped || state.stopped
                 record.ended = now
@@ -149,7 +168,7 @@ class PhoneTrace(
         val start = clock()
         val (wait, invocation) = synchronized(lock) {
             val task = active[tasks]
-            task?.let { addWait(it, start, kind) } to task?.executing
+            task?.let { addWait(it.waits, start, kind) } to task?.executing
         }
         try {
             return block().also { result -> synchronized(lock) { if (denied(result)) invocation?.denied = true } }
@@ -163,9 +182,14 @@ class PhoneTrace(
         recent.toList() + (active.values + draining).map { map(it, now, false) }
     }
 
-    private fun addWait(task: Task, now: Long, kind: String): Wait? {
-        if (task.waits.size == MAX_WAITS) { task.waitsTruncated = true; return null }
-        return Wait(now, kind).also { task.waits += it }
+    private fun addWait(waits: WaitState, now: Long, kind: String): Wait? {
+        if (waits.intervals.size == MAX_WAITS) { waits.truncated = true; return null }
+        return Wait(now, kind).also { waits.intervals += it }
+    }
+
+    private fun observePause(waits: WaitState, paused: Boolean, now: Long) {
+        if (paused && waits.pause == null) waits.pause = addWait(waits, now, "pause")
+        else if (!paused) { waits.pause?.end = now; waits.pause = null }
     }
 
     // lock held; returned snapshots are independent of the mutable record.
@@ -186,9 +210,9 @@ class PhoneTrace(
         "session_id" to task.session, "run_id" to task.run,
         "start_ms" to task.start, "end_ms" to if (done) now else null, "completed" to done,
         "call_count" to task.callCount, "calls_truncated" to (task.callCount > task.calls.size),
-        "waits_truncated" to task.waitsTruncated,
-        "user_wait_ms" to if (task.waitsTruncated) null else overlap(task.waits, task.start, now),
-        "user_waits" to task.waits.map { linkedMapOf("start_ms" to it.start, "end_ms" to (it.end ?: now), "kind" to it.kind) },
+        "waits_truncated" to task.waits.truncated,
+        "user_wait_ms" to if (task.waits.truncated) null else overlap(task.waits.intervals, task.start, now),
+        "user_waits" to task.waits.intervals.map { linkedMapOf("start_ms" to it.start, "end_ms" to (it.end ?: now), "kind" to it.kind) },
         "calls" to task.calls.sortedWith(compareBy({ it["start_ms"] as Long }, { it["end_ms"] as Long })),
     )
 

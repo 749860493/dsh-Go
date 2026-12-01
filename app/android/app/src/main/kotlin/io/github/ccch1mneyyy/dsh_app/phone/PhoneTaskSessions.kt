@@ -295,6 +295,7 @@ class PhoneTaskSessions(
             if (remainingMs(admission) <= 0) return deadlineOutput()
             owner = when (val b = task.tasks.begin(admission.scopeEpoch)) {
                 is PhoneTasks.Begin.Go -> {
+                    trace?.bind(b.owner)
                     if (b.newTask) {
                         // A legacy idle rollover can create a scope before its old inactive
                         // listener settles. Do not overwrite that old trace/resource identity.
@@ -321,7 +322,6 @@ class PhoneTaskSessions(
                 }
                 is PhoneTasks.Begin.Refused -> return ToolOutput(b.message, isError = true)
             }
-            trace?.bind(owner)
             if (journal != null) {
                 val previous = synchronized(lock) { task.journalRecord }
                 if (previous != null && (previous.taskId != owner.taskId || previous.lifecycle != owner.lifecycle)) {
