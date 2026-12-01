@@ -29,6 +29,7 @@ class PhoneRuntimeCoreTest {
         var locked = false
         var enabled = true
         var policies = PhonePolicies()
+        var policyReadCountdown: Int? = null
         var answer: (ConfirmRequest) -> Decision = { Decision.ALLOW_ONCE }
         var afterAction: (PhoneAction) -> Unit = {}
         var afterRuntimeFrame: () -> Unit = {}
@@ -48,6 +49,9 @@ class PhoneRuntimeCoreTest {
             var latest: RuntimeFrame? = null
             var collectStop: RuntimeStop? = null
             var secureCollect = false
+            var collectPackage: String? = null
+            var collectSources: Set<String> = emptySet()
+            var afterCollect: () -> Unit = {}
             val waiting = RuntimeDriverWait()
             override fun availability() = Availability(available, "driver unavailable")
             override fun foregroundPackage() = packageName
@@ -125,13 +129,21 @@ class PhoneRuntimeCoreTest {
             }
             override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?): CollectResult {
                 collectStop?.let { waiting.current()?.recordStop(it) }
+                collectPackage?.let { packageName = it }
                 val snapshot = publish().copy(secure = secureCollect)
-                return CollectResult(listOf("row one", "row two"), 1, "end", snapshot)
+                afterCollect()
+                return CollectResult(listOf("row one", "row two"), 1, "end", snapshot, readPackages = collectSources)
             }
         }
         val core = PhoneCore(object : PhoneEnv {
             override fun enabled() = enabled
-            override fun policies() = policies
+            override fun policies(): PhonePolicies {
+                policyReadCountdown?.let { n ->
+                    policyReadCountdown = n - 1
+                    if (n <= 1) policies = policies.copy(denyPackages = listOf("sample.app"))
+                }
+                return policies
+            }
             override fun isLocked() = locked
             override fun nowMs() = time.get()
             override fun resolvePlanSkill(name: String, params: Map<String, Any?>, owner: PhoneTasks.Owner): Either<String, PhonePlan> {
@@ -400,6 +412,70 @@ class PhoneRuntimeCoreTest {
             assertNull(steps(result).single()["output"])
             assertFalse(f.lastOutput!!.text.contains("row one"))
             if (secure) assertFalse((result["screen"] as String).contains("条目"))
+        }
+    }
+
+    @Test fun finalCollectMetadataCannotHideARevokedEarlierPageSource() {
+        for (runtime in listOf(false, true)) Fixture().use { f ->
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            f.main.collectPackage = "final.app"
+            f.main.collectSources = setOf("sample.app", "final.app")
+            f.main.afterCollect = { f.afterRuntimeFrame = { f.policies = f.policies.copy(denyPackages = listOf("sample.app")) } }
+            val out = if (runtime) {
+                f.run(mapOf("do" to "collect", "on" to mapOf("role" to "列表")))
+                checkNotNull(f.lastOutput)
+            } else {
+                f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+                f.core.call(PhoneToolCatalog.COLLECT, mapOf("screen" to "s1", "list" to 1))
+            }
+            assertTrue(out.text, out.isError)
+            assertFalse(out.text.contains("row one"))
+            if (runtime) {
+                assertEquals(PlanOutcome.DENIED, out.nativePlanResult!!.outcome)
+                assertNull(out.nativePlanResult!!.steps.single().output)
+            }
+        }
+    }
+
+    @Test fun aLaterStepCannotReturnCollectionFromANewlyRevokedSource() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            f.main.collectPackage = "final.app"
+            f.main.collectSources = setOf("sample.app", "final.app")
+            f.afterAction = { f.policies = f.policies.copy(denyPackages = listOf("sample.app")) }
+            val result = f.run(mapOf("do" to "collect", "on" to mapOf("role" to "列表")), mapOf("do" to "key", "key" to "back"))
+            assertEquals("denied", result["outcome"])
+            assertNull(steps(result).first()["output"])
+            assertFalse(f.lastOutput!!.text.contains("row one"))
+        }
+    }
+
+    @Test fun deniedCollectedSourceCannotRemainInAFailedExpectationMessage() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            f.main.collectPackage = "final.app"
+            f.main.collectSources = setOf("sample.app", "final.app")
+            f.main.afterCollect = { f.afterRuntimeFrame = { if (f.policyReadCountdown == null) f.policyReadCountdown = 3 } }
+            val result = f.run(mapOf("do" to "collect", "on" to mapOf("role" to "列表"),
+                "expect" to mapOf("exists" to mapOf("text" to "Missing"))))
+            assertEquals(listOf("sample.app"), f.policies.denyPackages)
+            assertEquals("expect_failed", result["outcome"])
+            assertNull(steps(result).single()["output"])
+            assertFalse((result["message"] as String).contains("row one"))
+            assertFalse(f.lastOutput!!.text.contains("row one"))
+        }
+    }
+
+    @Test fun refusalWithoutANewScreenRechecksTheLastShownPolicy() {
+        Fixture().use { f ->
+            f.answer = { f.policies = f.policies.copy(denyPackages = listOf("sample.app")); Decision.ALLOW_ONCE }
+            val result = f.run(tap("继续"))
+            assertEquals("denied", result["outcome"])
+            assertEquals(0, f.actions.size)
+            assertFalse((result["screen"] as String).contains("[1]"))
         }
     }
 

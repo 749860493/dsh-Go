@@ -1,12 +1,17 @@
 package io.github.ccch1mneyyy.dsh_app.phone.benchmark
 
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWaitClock
 import java.util.PriorityQueue
 
 /** A single deterministic device timeline. Only the worker (or the idle model) advances it. */
-internal class BenchmarkClock {
-    private data class Event(val at: Long, val order: Long, val accessibility: Boolean, val apply: () -> Unit)
+internal class BenchmarkClock : RuntimeWaitClock {
+    private data class Event(val at: Long, val order: Long, val accessibility: Boolean,
+        val type: String, val noise: Boolean, val apply: () -> Unit)
+    data class Delivered(val atMs: Long, val type: String, val duringWait: Boolean, val fixtureNoise: Boolean)
     private val events = PriorityQueue(compareBy<Event>({ it.at }, { it.order }))
+    private val delivered = mutableListOf<Delivered>()
     private var nextOrder = 0L
+    private var waiting = false
     @Volatile var now = 1L
         private set
     var eventCount = 0L
@@ -16,9 +21,11 @@ internal class BenchmarkClock {
     var waitMs = 0L
         private set
 
-    fun schedule(afterMs: Long, accessibility: Boolean = true, apply: () -> Unit = {}) {
+    fun schedule(afterMs: Long, accessibility: Boolean = true, type: String = "content_changed",
+                 fixtureNoise: Boolean = false, apply: () -> Unit = {}) {
         require(afterMs >= 0)
-        events += Event(now + afterMs, nextOrder++, accessibility, apply)
+        require(type in setOf("content_changed", "window_changed", "text_changed"))
+        events += Event(now + afterMs, nextOrder++, accessibility, type, fixtureNoise, apply)
     }
 
     fun advance(ms: Long) {
@@ -31,6 +38,7 @@ internal class BenchmarkClock {
             if (event.accessibility) {
                 eventCount++
                 lastEventAt = now
+                delivered += Delivered(now - 1, event.type, waiting, event.noise)
             }
         }
         now = end
@@ -38,7 +46,21 @@ internal class BenchmarkClock {
 
     fun waitFor(ms: Long) {
         waitMs += ms
-        advance(ms)
+        check(!waiting)
+        waiting = true
+        try { advance(ms) } finally { waiting = false }
+    }
+
+    fun deliveredEvents(): List<Delivered> = delivered.toList()
+
+    override fun nowMs() = now
+    override fun stamp() = RuntimeWaitClock.Stamp(eventCount, lastEventAt)
+
+    override fun awaitChange(since: Long, deadlineMs: Long, cancelled: () -> Boolean) {
+        while (!cancelled() && eventCount == since && now < deadlineMs) {
+            val next = minOf(events.peek()?.at ?: deadlineMs, deadlineMs)
+            waitFor(next - now)
+        }
     }
 
     /**
