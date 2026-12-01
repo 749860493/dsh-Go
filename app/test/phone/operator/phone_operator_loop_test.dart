@@ -41,6 +41,65 @@ class _Run {
 }
 
 void main() {
+  test('a skipped optional control does not reset a repeated failed attempt', () async {
+    final run = _Run();
+    var observed = _screen(1, '首页');
+    const failed = '{"do":"tap","on":{"text":"目标"},"expect":{"changed":true}}\n';
+    final result = await run.run(
+      (round) => Stream.value('${round == 1 ? '' : '{"do":"tap","on":{"text":"无弹窗"},"optional":true}\n'}$failed'),
+      (step, n) {
+        if (step.json['optional'] == true) return PhoneOperatorStepResult(PhoneOperatorOutcome.skipped, observed);
+        observed = _screen(n + 1, '首页');
+        return PhoneOperatorStepResult(PhoneOperatorOutcome.expectFailed, observed);
+      },
+    );
+    expect(run.requests, hasLength(2));
+    expect(run.actions, hasLength(3));
+    expect(result.reason, contains('expectFailed'));
+  });
+
+  test('skipped controls neither consume nor reset the repeated-screen guard', () async {
+    final run = _Run();
+    var observed = _screen(1, '首页');
+    final result = await run.run(
+      (_) => Stream.value(
+        '{"do":"read"}\n'
+        '{"do":"tap","on":{"text":"无弹窗"},"optional":true}\n'
+        '{"do":"read"}\n'
+        '{"do":"key","key":"home"}\n',
+      ),
+      (step, n) {
+        if (step.json['optional'] == true) return PhoneOperatorStepResult(PhoneOperatorOutcome.skipped, observed);
+        observed = _screen(n + 1, '首页');
+        return PhoneOperatorStepResult(PhoneOperatorOutcome.done, observed);
+      },
+    );
+    expect(result.reason, contains('连续两屏重复'));
+    expect(run.actions.map((step) => step.action), ['read', 'tap', 'read']);
+    expect(run.requests, hasLength(1));
+  });
+
+  test('each round validates selectors against its actual main or background screen', () async {
+    for (final screenId in ['b1', 's1']) {
+      final dispatched = <PhoneOperatorStep>[];
+      final initial = PhoneOperatorScreen('屏幕 b1 · App\n  [1] 首页');
+      final result = await runPhoneOperator(
+        goal: '检查后台屏幕',
+        initialScreen: initial,
+        request: (_, _, _) => Stream.value('{"do":"tap","on":{"screen":"$screenId","id":1}}\n'),
+        execute: (step, _, _) async {
+          dispatched.add(step);
+          return PhoneOperatorStepResult(PhoneOperatorOutcome.unknown, initial);
+        },
+        cancellation: PhoneOperatorCancellation(),
+        maxSteps: 5,
+        timeBudget: const Duration(seconds: 2),
+      );
+      expect(result.completed, isFalse);
+      expect(dispatched.length, screenId == 'b1' ? 1 : 0);
+    }
+  });
+
   test('stream cleanup failure cannot replace the chosen handoff context', () async {
     final run = _Run();
     final chunks = StreamController<String>(
