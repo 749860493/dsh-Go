@@ -126,6 +126,25 @@ class PhoneSkillStateMirrorTest {
         assertEquals("unowned fixture bytes", File(preserved, "keep.txt").readText())
     }
 
+    @Test fun pendingDeletionCanBeReusedAfterItsArchiveObstacleIsRemoved() {
+        install()
+        val archive = File(root, "root/.dsh/skills/.archive")
+        val outside = tmp.newFolder("outside")
+        Files.createSymbolicLink(archive.toPath(), outside.toPath())
+        assertEquals("invalid", assertThrows(PhoneSkillProblem::class.java) {
+            store().delete(document.name)
+        }.code)
+        assertTrue(pending().isFile)
+        Files.delete(archive.toPath())
+        val listing = store().list()
+        assertTrue(listing.skills.isEmpty())
+        assertEquals(listOf(document.name), listing.archived)
+        assertTrue(outside.list()!!.isEmpty())
+        val draft = store().putDraft(document.copy(display = "Reused after recovery"), from)
+        store().accept(draft.id)
+        assertEquals("Reused after recovery", store().get(document.name).document.display)
+    }
+
     @Test fun archivedNamesStayOccupiedWhileUnknownFilesRemain() {
         install()
         val unowned = collide()
@@ -135,14 +154,36 @@ class PhoneSkillStateMirrorTest {
         }.code)
         assertEquals("unowned fixture bytes", unowned.readText())
         Files.move(unowned.parentFile.toPath(), File(tmp.root, "preserved-mirror").toPath())
+        val mirror = guest(".state.json").apply { writeText("external state bytes") }
         for (file in listOf("notes.txt", "SKILL.md")) {
             val external = guest(file).apply { writeText("external $file bytes") }
             assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
                 store().putDraft(document, from)
             }.code)
             assertEquals("external $file bytes", external.readText())
+            assertEquals("external state bytes", mirror.readText())
             Files.delete(external.toPath())
         }
+    }
+
+    @Test fun archivedMirrorDirectoriesAndLinksAreNotReclaimed() {
+        install()
+        store().delete(document.name)
+        assertTrue(guest("").mkdirs())
+        val mirror = guest(".state.json")
+        assertTrue(mirror.mkdir())
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertTrue(mirror.isDirectory)
+        Files.delete(mirror.toPath())
+        val outside = tmp.newFile("external-state").apply { writeText("external target bytes") }
+        Files.createSymbolicLink(mirror.toPath(), outside.toPath())
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertTrue(Files.isSymbolicLink(mirror.toPath()))
+        assertEquals("external target bytes", outside.readText())
     }
 
     @Test fun unmanagedEmptyDirectoriesAndDirectoryLinksAreNotReclaimed() {
@@ -153,6 +194,12 @@ class PhoneSkillStateMirrorTest {
             store().putDraft(document, from)
         }.code)
         assertTrue(dir.isDirectory)
+        val unownedMirror = guest(".state.json").apply { writeText("unmanaged state bytes") }
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertEquals("unmanaged state bytes", unownedMirror.readText())
+        Files.delete(unownedMirror.toPath())
         Files.delete(dir.toPath())
         install()
         store().delete(document.name)

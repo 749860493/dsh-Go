@@ -264,8 +264,13 @@ internal class PhoneSkillStore(
         val old = load(name)
         if (old?.body != null) return true
         val dir = skillDir(name)
-        // A confirmed deletion may have left an empty directory after mirror cleanup failed.
-        if (old != null && Files.exists(dir, NOFOLLOW_LINKS)) removeEmpty(dir)
+        // A confirmed deletion may leave only its derived state mirror after recovery.
+        if (old != null && Files.exists(dir, NOFOLLOW_LINKS)) {
+            val mirror = dir.resolve(".state.json")
+            if (Files.isRegularFile(mirror, NOFOLLOW_LINKS) && children(dir).singleOrNull() == mirror)
+                Files.delete(mirror)
+            removeEmpty(dir)
+        }
         return Files.exists(dir, NOFOLLOW_LINKS)
     }
 
