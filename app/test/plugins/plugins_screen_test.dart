@@ -67,6 +67,38 @@ void main() {
     }
   });
 
+  testWidgets('all build packages and the permission warning can be read on a short screen', (tester) async {
+    const request = PluginInstallRequest(name: 'offline-only', spec: '/imports/package.tgz', localArchive: true);
+    final builds = [for (var i = 1; i <= 8; i++) 'native-dependency-$i'];
+    carrier.handlers['pluginManager/listBundles'] = (_) => [];
+    carrier.handlers['pluginManager/installBundle'] = (args) => (args['options']! as Map).containsKey('approvedBuilds')
+        ? installResult(target: request.name)
+        : installResult(target: request.name, application: 'failed', kind: 'build-blocked', pendingBuilds: builds);
+
+    await pumpScreen(tester);
+    final container = ProviderScope.containerOf(tester.element(find.byType(PluginsScreen)));
+    await container.read(pluginInstallsProvider.notifier).install(request);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('允许构建脚本并重试'));
+    await tester.pumpAndSettle();
+
+    tester.view.physicalSize = const Size(1440, 720); // 720 × 360 logical, still at 2×.
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    final body = find.descendant(of: find.byType(AlertDialog), matching: find.byType(SingleChildScrollView));
+    await tester.drag(body, const Offset(0, -420));
+    await tester.pumpAndSettle();
+    expect(find.text('• ${builds.last}').hitTestable(), findsOneWidget);
+    expect(find.textContaining('只在你信任这个插件时允许').hitTestable(), findsOneWidget);
+    expect(carrier.argsOf('pluginManager/installBundle'), hasLength(1));
+
+    await tester.tap(find.widgetWithText(FilledButton, '允许并重试').hitTestable());
+    await tester.pumpAndSettle();
+    final calls = carrier.argsOf('pluginManager/installBundle');
+    expect(calls, hasLength(2));
+    expect((calls.last['options']! as Map)['approvedBuilds'], builds);
+  });
+
   for (final scenario in ['confirm', 'replace archive', 'switch host']) {
     testWidgets('a blocked local import can be approved from Installed: $scenario', (tester) async {
       const name = 'offline-only';
