@@ -2,6 +2,9 @@ package io.github.ccch1mneyyy.dsh_app.phone.skills
 
 import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.OpenTarget
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanAction
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanCondition
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -75,9 +78,7 @@ class PhoneSkillScriptCompilerTest {
         assertFalse(Json.write(script.toMap()).contains(value))
         assertEquals(1, script.parameters.size)
         val plan = script.bind(mapOf(script.parameters.single().name to "replacement"))
-        val step = (plan["steps"] as List<*>).single() as Map<*, *>
-        val equal = (step["expect"] as Map<*, *>)["text_equals"] as Map<*, *>
-        assertEquals("replacement", equal["text"])
+        assertEquals("replacement", (plan.steps.single().expect as PlanCondition.TextEquals).text)
     }
 
     @Test fun embeddedInputInSelectorsOrUrlsIsNotSavedAsLiteralText() {
@@ -156,7 +157,7 @@ class PhoneSkillScriptCompilerTest {
         assertEquals(mapOf("parameter" to "url"), script.steps.single()["url"])
         assertFalse(Json.write(script.toMap()).contains("private-query-417"))
         val replacement = "https://example.test/search?q=another"
-        val bound = (script.bind(mapOf("url" to replacement))["steps"] as List<*>).single() as Map<*, *>
-        assertEquals(replacement, bound["url"])
+        val bound = script.bind(mapOf("url" to replacement)).steps.single().action as PlanAction.Open
+        assertEquals(OpenTarget.Url(replacement), bound.target)
     }
 }

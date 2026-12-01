@@ -1,6 +1,11 @@
 package io.github.ccch1mneyyy.dsh_app.phone.skills
 
 import io.github.ccch1mneyyy.dsh_app.phone.Json
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlan
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlanParser
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanAction
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanCondition
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanSelector
 import java.util.Collections
 
 /** A data-only plan template. Only explicit parameter objects are substituted at invocation. */
@@ -22,7 +27,7 @@ internal class PhoneSkillScript private constructor(
 
     fun toMap(): Map<String, Any?> = document
 
-    fun bind(values: Map<String, String>): Map<String, Any?> {
+    fun bind(values: Map<String, String>): PhonePlan {
         require(values.keys == parameters.map { it.name }.toSet()) { "Script parameters do not match." }
         fun fill(value: Any?): Any? = when (value) {
             is Map<*, *> -> if (value.keys == setOf("parameter")) values.getValue(value["parameter"] as String)
@@ -30,17 +35,19 @@ internal class PhoneSkillScript private constructor(
             is List<*> -> value.map(::fill)
             else -> value
         }
-        return mapOf("steps" to fill(steps))
+        val plan = mutableMapOf("steps" to fill(steps))
+        if ("screen" in document) plan["screen"] = document["screen"]
+        return PhonePlanParser.parse(plan)
     }
 
     companion object {
         const val MAX_DEPTH = 16
         const val MAX_BYTES = PhoneTaskTrace.MAX_BYTES
 
-        /** File/result boundary; the returned tree cannot be changed by a caller retaining its input. */
+        /** File boundary: metadata and parameter references belong here; plan grammar belongs to core. */
         fun parse(raw: Map<*, *>): PhoneSkillScript {
             val document = objectValue(freeze(raw, 0))
-            keys(document, setOf("version", "revision", "steps", "parameters", "apps"))
+            keys(document, setOf("version", "revision", "steps", "parameters", "apps"), setOf("screen"))
             require(integer(document["version"]) == 1L) { "Unsupported script version." }
             val revision = integer(document["revision"])
             require(revision in 1..Int.MAX_VALUE.toLong()) { "Invalid script revision." }
@@ -53,80 +60,20 @@ internal class PhoneSkillScript private constructor(
             require(names.size == parameters.size && names.none { it.isBlank() || it.any(Char::isISOControl) }) {
                 "Invalid script parameter names."
             }
-            val used = linkedSetOf<String>()
-            fun text(value: Any?, parameterOnly: Boolean = false) {
-                if (value is String && !parameterOnly) return
-                val ref = objectValue(value)
-                keys(ref, setOf("parameter"))
-                val name = string(ref["parameter"])
-                require(name in names) { "Unknown script parameter." }
-                used += name
-            }
-            fun selector(value: Any?) {
-                val on = objectValue(value)
-                keys(on, emptySet(), setOf("text", "desc", "view_id", "role", "in", "index"))
-                require(on.keys.any { it in setOf("text", "desc", "view_id", "role") }) { "Empty script selector." }
-                for (key in listOf("text", "desc", "view_id")) if (key in on) text(on[key])
-                if ("role" in on) string(on["role"])
-                if ("index" in on) require(integer(on["index"]) >= 0) { "Invalid selector index." }
-                if ("in" in on) selector(on["in"])
-            }
-            fun condition(value: Any?) {
-                val c = objectValue(value)
-                require(c.size == 1) { "Invalid script condition." }
-                when (val key = c.keys.single()) {
-                    "exists", "gone" -> selector(c[key])
-                    "app" -> require(PhoneTaskTrace.safePackage(string(c[key])) != null) { "Invalid condition app." }
-                    "changed" -> require(c[key] == true) { "Invalid changed condition." }
-                    "text_equals" -> {
-                        val equal = objectValue(c[key])
-                        keys(equal, setOf("on", "text"))
-                        selector(equal["on"])
-                        text(equal["text"])
-                    }
-                    "any", "all" -> list(c[key]).also {
-                        require(it.isNotEmpty()) { "Empty script condition." }
-                        it.forEach(::condition)
-                    }
-                    else -> throw IllegalArgumentException("Unsupported script condition.")
-                }
-            }
             val steps = list(document["steps"]).map(::objectValue)
-            require(steps.size in 1..PhoneTaskTrace.MAX_STEPS) { "Invalid script step count." }
-            for (step in steps) {
-                val operation = string(step["do"])
-                val fields = when (operation) {
-                    "open" -> setOf("app", "url")
-                    "tap" -> setOf("on", "long")
-                    "type" -> setOf("on", "text", "submit")
-                    "scroll" -> setOf("on", "dir")
-                    "key" -> setOf("key")
-                    "wait" -> setOf("until")
-                    "collect" -> setOf("on", "max_pages")
-                    "read" -> emptySet()
-                    else -> throw IllegalArgumentException("Unsupported script action.")
-                }
-                keys(step, setOf("do"), fields + setOf("expect", "optional", "timeout_ms"))
-                if ("on" in step) selector(step["on"])
-                if ("expect" in step) condition(step["expect"])
-                for (key in listOf("optional", "long", "submit")) {
-                    if (key in step) require(step[key] is Boolean) { "Invalid script flag." }
-                }
-                if ("timeout_ms" in step) require(integer(step["timeout_ms"]) > 0) { "Invalid script timeout." }
-                when (operation) {
-                    "open" -> {
-                        require(("app" in step) != ("url" in step)) { "Choose one script open target." }
-                        if ("app" in step) require(PhoneTaskTrace.safePackage(string(step["app"])) != null) { "Invalid script app." }
-                        else text(step["url"])
-                    }
-                    "tap" -> require("on" in step) { "Missing script target." }
-                    "type" -> text(step["text"], parameterOnly = true)
-                    "scroll" -> require(step["dir"] in setOf("up", "down", "left", "right")) { "Invalid scroll direction." }
-                    "key" -> require(step["key"] in setOf("back", "home", "recents", "notifications")) { "Invalid script key." }
-                    "wait" -> condition(step["until"])
-                    "collect" -> if ("max_pages" in step) require(integer(step["max_pages"]) > 0) { "Invalid page count." }
+            val used = linkedSetOf<String>()
+            fun references(value: Any?) {
+                when (value) {
+                    is Map<*, *> -> if ("parameter" in value) {
+                        keys(value, setOf("parameter"))
+                        val name = string(value["parameter"])
+                        require(name in names) { "Unknown script parameter." }
+                        used += name
+                    } else value.values.forEach(::references)
+                    is List<*> -> value.forEach(::references)
                 }
             }
+            references(steps)
             require(used == names) { "Unused script parameter." }
             val apps = list(document["apps"]).map {
                 val app = objectValue(it)
@@ -140,7 +87,47 @@ internal class PhoneSkillScript private constructor(
             }
             require(apps.map { it.packageName }.distinct().size == apps.size) { "Duplicate script app metadata." }
             require(Json.write(document).toByteArray(Charsets.UTF_8).size <= MAX_BYTES) { "Script is too large." }
-            return PhoneSkillScript(document, revision.toInt(), immutable(parameters), immutable(steps), immutable(apps))
+            val script = PhoneSkillScript(document, revision.toInt(), immutable(parameters), immutable(steps), immutable(apps))
+            val plan = script.bind(names.associateWith { "parameter" })
+            replayable(plan)
+            for ((index, step) in plan.steps.withIndex()) if (step.action is PlanAction.Type) {
+                require((steps[index]["text"] as? Map<*, *>)?.keys == setOf("parameter")) {
+                    "Script input must be a parameter."
+                }
+            }
+            return script
+        }
+
+        /** A previously observed screen/id is never a reusable locator. This is replay semantics. */
+        private fun replayable(plan: PhonePlan) {
+            fun selector(value: PlanSelector?) {
+                when (value) {
+                    is PlanSelector.Id -> throw IllegalArgumentException("Script selectors must be literal.")
+                    is PlanSelector.Literal -> selector(value.within)
+                    null -> Unit
+                }
+            }
+            fun condition(value: PlanCondition?) {
+                when (value) {
+                    is PlanCondition.Exists -> selector(value.selector)
+                    is PlanCondition.Gone -> selector(value.selector)
+                    is PlanCondition.TextEquals -> selector(value.selector)
+                    is PlanCondition.AnyOf -> value.conditions.forEach(::condition)
+                    is PlanCondition.AllOf -> value.conditions.forEach(::condition)
+                    is PlanCondition.App, PlanCondition.Changed, null -> Unit
+                }
+            }
+            for (step in plan.steps) {
+                when (val action = step.action) {
+                    is PlanAction.Tap -> selector(action.on)
+                    is PlanAction.Type -> selector(action.on)
+                    is PlanAction.Scroll -> selector(action.on)
+                    is PlanAction.Collect -> selector(action.on)
+                    is PlanAction.Wait -> condition(action.until)
+                    is PlanAction.Open, is PlanAction.Key, PlanAction.Read -> Unit
+                }
+                condition(step.expect)
+            }
         }
 
         private fun freeze(value: Any?, depth: Int): Any? {
@@ -164,7 +151,7 @@ internal class PhoneSkillScript private constructor(
             is Long -> value
             else -> throw IllegalArgumentException("Expected a script integer.")
         }
-        private fun keys(value: Map<String, Any?>, required: Set<String>, optional: Set<String> = emptySet()) {
+        private fun keys(value: Map<*, *>, required: Set<String>, optional: Set<String> = emptySet()) {
             require(value.keys.containsAll(required) && value.keys.all { it in required || it in optional }) { "Invalid script fields." }
         }
         private fun <T> immutable(values: List<T>): List<T> = Collections.unmodifiableList(ArrayList(values))
