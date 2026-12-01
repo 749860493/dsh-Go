@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_app/state/connection_state.dart';
@@ -24,10 +25,14 @@ class _Preferences extends InMemorySharedPreferencesStore {
         'flutter.${HostsController.prefsKey}': jsonEncode([_host.toJson()]),
       });
   bool unavailable = false;
+  Completer<void>? readStarted;
+  Completer<void>? releaseRead;
 
   @override
   Future<Map<String, Object>> getAll() async {
     if (unavailable) throw StateError('temporary preference failure');
+    if (readStarted case final started? when !started.isCompleted) started.complete();
+    await releaseRead?.future;
     return super.getAll();
   }
 }
@@ -68,8 +73,16 @@ void main() {
     expect(container.read(hostsProvider).sshById(_host.id)?.name, _host.name);
   });
 
-  for (final entry in ['native shortcut', 'web shortcut', 'host list', 'retry from the host list']) {
-    testWidgets('$entry re-reads saved hosts after a failed initial load without editing', (tester) async {
+  for (final (entry, newerChoice) in [
+    for (final shortcut in ['native shortcut', 'web shortcut'])
+      for (final choice in [null, 'host', 'session']) (shortcut, choice),
+    ('host list', null),
+    ('retry from the host list', null),
+  ]) {
+    final behavior = newerChoice == null
+        ? 're-reads saved hosts'
+        : 'leaves a newer manual $newerChoice selection alone';
+    testWidgets('$entry $behavior after a failed initial load', (tester) async {
       for (final name in ['dsh/shortcuts', 'dsh/share']) {
         final channel = MethodChannel(name);
         tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (_) async => true);
@@ -115,16 +128,40 @@ void main() {
         await tester.tap(retry);
         await pumpFrames(tester);
       } else if (entry.endsWith('shortcut')) {
-        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
-          'dsh/shortcuts',
-          const StandardMethodCodec().encodeMethodCall(
-            MethodCall('entry', {'kind': 'chat', 'host': HostRef.ssh(_host.id).encode(), 'sessionId': 'chat-a'}),
-          ),
-          (_) {},
-        );
-        await pumpFrames(tester);
-        expect(container.read(activeHostProvider), HostRef.ssh(_host.id));
-        expect(container.read(currentSessionProvider), 'chat-a');
+        Future<void> openChat(HostRef host, String id) async {
+          await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+            'dsh/shortcuts',
+            const StandardMethodCodec().encodeMethodCall(
+              MethodCall('entry', {'kind': 'chat', 'host': host.encode(), 'sessionId': id}),
+            ),
+            (_) {},
+          );
+          await pumpFrames(tester);
+        }
+
+        if (newerChoice == null) {
+          await openChat(HostRef.ssh(_host.id), 'chat-a');
+          expect(container.read(activeHostProvider), HostRef.ssh(_host.id));
+          expect(container.read(currentSessionProvider), 'chat-a');
+        } else {
+          // Warm the launcher and its independent startup reads before pausing SSH metadata.
+          await openChat(HostRef.local, 'first-local-chat');
+          SharedPreferences.resetStatic();
+          final started = store.readStarted = Completer<void>();
+          final release = store.releaseRead = Completer<void>();
+          final wanted = newerChoice == 'host' ? const HostRef.relay('manual-host') : HostRef.local;
+          try {
+            await openChat(HostRef.ssh(_host.id), 'older-shortcut');
+            expect(started.isCompleted, isTrue);
+            if (newerChoice == 'host') container.read(activeHostProvider.notifier).select(wanted);
+            container.read(currentSessionProvider.notifier).select('manual-chat');
+          } finally {
+            release.complete();
+          }
+          await pumpFrames(tester);
+          expect(container.read(activeHostProvider), wanted);
+          expect(container.read(currentSessionProvider), 'manual-chat');
+        }
       }
       expect(container.read(hostsProvider).sshById(_host.id)?.name, _host.name);
       await tester.pumpWidget(const SizedBox());
