@@ -12,7 +12,7 @@ from phone_eval import Invalid, MAX_FILE, METRICS, identifier, integer, parse, r
 BENCHMARK_METRICS = ("model_calls", "screen_reads", "wait_ms", "output_chars", "user_wait_ms", "elapsed_ms", "confirmations")
 BENCHMARK_EXTRA = ("capture_nodes", "dispatches", "handoffs", "ocr_calls", "events", "wait_events", "noise_events")
 EVENT_METRICS = ("events", "wait_events", "noise_events")
-EVENT_TYPES = ("content_changed", "window_changed", "notification")
+EVENT_TYPES = ("content_changed", "window_changed", "text_changed")
 NATIVE_METRICS = ("model_calls", "tool_calls", "screen_reads", "wait_ms", "phone_ms", "user_wait_ms",
                   "model_engine_ms", "output_chars", "elapsed_ms", "input_tokens", "output_tokens", "cached_input_tokens")
 NATIVE_FIELDS = {"schema_version", "source", "trace_id", "task_id", "completed", "calls_truncated", "waits_truncated",

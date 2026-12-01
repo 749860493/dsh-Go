@@ -71,12 +71,12 @@ class PhoneCompareTest(unittest.TestCase):
         self.assertEqual(self.rows(new, old)[("search", "events")], (8, None, None, None))
 
     def test_event_buckets_are_numeric_sorted_and_sparse_rows_remain_missing(self):
-        before = pc.benchmark(event_report([("search", 10000, "notification", 5, 1, 5),
+        before = pc.benchmark(event_report([("search", 10000, "text_changed", 5, 1, 5),
                                             ("search", 2000, "content_changed", 3, 3, 0)]))
         after = pc.benchmark(event_report([("search", 2000, "content_changed", 2, 2, 0)]))
         rows = pc.compare(before, after)
         self.assertEqual(rows[0], ("search", 2000, "content_changed", "events", 3, 2, -1, Decimal("-33.33")))
-        self.assertEqual(rows[3], ("search", 10000, "notification", "events", 5, "missing", None, None))
+        self.assertEqual(rows[3], ("search", 10000, "text_changed", "events", 5, "missing", None, None))
         self.assertIn("search\t2000\tcontent_changed\tevents\t3\t2\t-1\t-33.33%", pc.render(rows, "events", "tsv"))
         self.assertEqual(pc.benchmark(event_report([])).rows, {})
 
@@ -98,7 +98,7 @@ class PhoneCompareTest(unittest.TestCase):
             with self.subTest(row=row), self.assertRaises(pc.Invalid):
                 pc.benchmark(event_report([row]))
         with self.assertRaisesRegex(pc.Invalid, "duplicate_benchmark_row"):
-            pc.benchmark(event_report([("search", 0, "notification", 1, 0, 1)] * 2))
+            pc.benchmark(event_report([("search", 0, "text_changed", 1, 0, 1)] * 2))
 
     def test_native_uses_exported_counters_without_guessing_from_attempts(self):
         data = native_export()
