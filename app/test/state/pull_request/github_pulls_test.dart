@@ -211,6 +211,17 @@ void main() {
     });
   }
 
+  test('a just-closed PR is ranked by its detail among the closed candidates', () async {
+    final routes = _openRoutes(
+      pulls: [
+        _pull(number: 13, state: 'closed', updated: '2026-11-29T12:00:00Z'),
+        _pull(updated: '2026-11-29T10:00:00Z'),
+      ],
+    )..['/pulls/12'] = (_) => _pull(state: 'closed', updated: '2026-11-29T14:00:00Z');
+    final pull = (await GitHubPulls(_github(routes)).find(_git))!;
+    expect((pull.number, pull.state), (12, PullState.closed));
+  });
+
   for (final (code, failure) in [(404, GitHubFailure.notFound), (503, GitHubFailure.unavailable)]) {
     test('a failed detail read keeps its GitHub failure ($code)', () async {
       final routes = _openRoutes()..['/pulls/12'] = (_) => http.Response('{}', code);
