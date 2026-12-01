@@ -121,14 +121,13 @@ class PhoneOperatorBridge {
       PhoneOperatorPrelaunch? launch;
       if (legacy.supportsRun && args['supportsPrelaunch'] == true) {
         final apps = await legacy.call('apps', {});
-        if (task.isCancelled) return stoppedHandoff();
-        if (apps.isError || apps.text.startsWith('用户插话：「')) {
-          // l10n:keep native receipt
-          // The native tool appends its public installation list after any queued notices.
-          final end = apps.text.lastIndexOf('」\n\n'); // l10n:keep native receipt
-          final notice = end < 0 ? apps.text : apps.text.substring(0, end + 1);
-          return {'text': '目标：$goal\n停在：$notice\n最后确认的屏幕：\n$observation', 'isError': false}; // l10n:keep
+        final notice = apps.directNotice;
+        if (notice.isNotEmpty || apps.isError) {
+          final detail = notice.isEmpty ? apps.text : notice;
+          final reason = task.isCancelled ? '本次快档调用已中止。\n$detail' : detail; // l10n:keep model handoff
+          return {'text': '目标：$goal\n停在：$reason\n最后确认的屏幕：\n$observation', 'isError': false}; // l10n:keep
         }
+        if (task.isCancelled) return stoppedHandoff();
         final app = phoneLaunchApp(goal, apps.text);
         if (app != null) {
           launch = PhoneOperatorPrelaunch(
@@ -200,6 +199,9 @@ class PhoneOperatorBridge {
       raw['text'] as String,
       isError: raw['isError'] as bool,
       openedPackage: raw['openedPackage'] as String?,
+      userInterjections: raw['userInterjections'] == null
+          ? const []
+          : (raw['userInterjections'] as List).cast<String>(),
       planResult: raw['planResult'] is Map ? raw['planResult'] as Map : null,
       userInterjected: raw['userInterjected'] == true,
       postScreenConfirmed: raw['postScreenConfirmed'] == true,

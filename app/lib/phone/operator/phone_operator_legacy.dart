@@ -16,6 +16,7 @@ class PhoneOperatorToolOutput {
     this.imageMime,
     this.planResult,
     this.openedPackage,
+    this.userInterjections = const [],
     this.userInterjected = false,
     this.postScreenConfirmed = false,
     this.targetSensitive,
@@ -27,6 +28,8 @@ class PhoneOperatorToolOutput {
   final Map<Object?, Object?>? planResult;
   final bool userInterjected, postScreenConfirmed;
   final bool? targetSensitive;
+  final List<String> userInterjections;
+  String get directNotice => userInterjections.map((text) => '用户插话：「$text」').join('\n\n'); // l10n:keep native receipt
 }
 
 /// The callback executes one existing native tool under the enclosing task's owner.
@@ -67,7 +70,18 @@ class PhoneOperatorLegacy {
     // l10n:keep-begin native open result
     try {
       final output = await call('open', {'app': package, if (background) 'background': true});
-      final result = await _observe(output, task, before, fromRead: true, background: background);
+      final notice = output.directNotice;
+      if (notice.isNotEmpty) {
+        final prefix = '$notice\n\n';
+        final body = output.text.startsWith(prefix) ? output.text.substring(prefix.length) : '';
+        final frame = _Frame.parse(body, fromRead: true);
+        return PhoneOperatorStepResult(
+          PhoneOperatorOutcome.stopped,
+          frame != null && frame.id.startsWith('b') == background ? frame : before,
+          detail: notice,
+        );
+      }
+      final result = await _observe(output, task, before, fromRead: true, background: background, legacyNotice: false);
       if (result.outcome != PhoneOperatorOutcome.done) return result;
       final frame = result.screen;
       if (output.openedPackage == package &&
@@ -95,12 +109,13 @@ class PhoneOperatorLegacy {
     required bool fromRead,
     bool background = false,
     bool redactReceipt = false,
+    bool legacyNotice = true,
     String? interjection,
   }) async {
     final frame = _Frame.parse(output.text, fromRead: fromRead);
     if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, frame ?? last);
     // SafetyGate can replace an entire screen with a short native refusal, including after a successful action.
-    if (output.text.startsWith('用户插话：「')) {
+    if (legacyNotice && output.text.startsWith('用户插话：「')) {
       // Every queued interjection is drained into this receipt. A message can
       // itself contain a closing quote, so take the whole native prefix.
       final screenStart = frame == null ? -1 : output.text.lastIndexOf(frame.text);

@@ -128,13 +128,19 @@ Future<PhoneOperatorResult> runPhoneOperator({
   String? previousFailure;
   PhoneLaunchApp? heldOpen;
   var consumedOpen = false;
+  String? openStopNotice;
   PhoneOperatorResult handoff(String reason) => PhoneOperatorResult._(false, reason, const [], context);
-  // l10n:keep model handoff reasons
+  // l10n:keep-begin model handoff reasons
   String? interrupted() {
-    if (cancellation.isCancelled) return '任务已停止';
-    if (task.isCancelled || readTime() >= deadline) return '时间预算已用完';
-    return null;
+    final reason = cancellation.isCancelled
+        ? '任务已停止'
+        : task.isCancelled || readTime() >= deadline
+        ? '时间预算已用完'
+        : null;
+    if (reason == null || openStopNotice == null) return reason;
+    return '$reason\n$openStopNotice';
   }
+  // l10n:keep-end
 
   try {
     while (true) {
@@ -159,6 +165,9 @@ Future<PhoneOperatorResult> runPhoneOperator({
                     'open ${launch.app.package} → ${result.outcome.name} ${result.detail}'.trimRight(),
                     result.screen,
                   );
+                  if (result.outcome == PhoneOperatorOutcome.stopped && result.detail.isNotEmpty) {
+                    openStopNotice = result.detail;
+                  }
                   if (result.outcome == PhoneOperatorOutcome.done) {
                     heldOpen = launch.app;
                     previousRepeated = !seen.add(result.screen.identity);

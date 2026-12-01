@@ -135,6 +135,9 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             val name = call.name
             if (name != PhoneToolCatalog.RUN) {
                 receipts += name + if (result.isError) " → error" else " → ok"
+                if (name == PhoneToolCatalog.APPS || name == PhoneToolCatalog.OPEN) {
+                    if (result.nativeInterjections.isNotEmpty()) runNotice = result.directNotice()
+                }
                 rememberOutput(name, result)
                 return
             }
@@ -172,7 +175,11 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
         // Only public native screen text can enter the handoff. A delta needs its preceding full frame.
         private fun rememberOutput(name: String, result: ToolOutput) {
             if (name == "apps") return
-            val body = result.text
+            val body = if (name == PhoneToolCatalog.OPEN && result.nativeInterjections.isNotEmpty()) {
+                val prefix = result.directNotice() + "\n\n"
+                if (!result.text.startsWith(prefix)) return
+                result.text.substring(prefix.length)
+            } else result.text
             val header = screenHeader.findAll(body).lastOrNull()
             if (name == "collect" && !result.isError) {
                 val data = body.substring(0, header?.range?.first ?: body.length).trimEnd()
@@ -353,8 +360,13 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             return message.startsWith(prefix) && message != plan.message.orEmpty().trimEnd()
         }
 
+        private fun ToolOutput.directNotice() = nativeInterjections.joinToString("\n\n") { "用户插话：「$it」" } // l10n:keep native tool envelope
+
         fun output(value: ToolOutput, tool: String = PhoneToolCatalog.SCREEN): Map<String, Any?> = linkedMapOf<String, Any?>("text" to value.text,
             "isError" to value.isError).apply {
+            if ((tool == PhoneToolCatalog.APPS || tool == PhoneToolCatalog.OPEN) && value.nativeInterjections.isNotEmpty()) {
+                put("userInterjections", value.nativeInterjections)
+            }
             if (tool == PhoneToolCatalog.OPEN && !value.isError) {
                 value.openedPackage?.let { put("openedPackage", it) }
             }
