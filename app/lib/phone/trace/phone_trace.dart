@@ -204,10 +204,11 @@ class PhoneTraceStep {
   };
 }
 
-/// Whitelisted counters for one settled engine attempt. Its durable interval
-/// includes engine work; a model-only duration needs a separate request clock.
-class PhoneModelRequest {
-  const PhoneModelRequest({
+/// Reported usage for one settled engine attempt, not one physical request.
+/// Preflight may send nothing; an adapter may retry internally. Its durable
+/// interval also includes engine work, not just model time.
+class PhoneEngineAttempt {
+  const PhoneEngineAttempt({
     required this.step,
     required this.inputTokens,
     required this.outputTokens,
@@ -225,6 +226,7 @@ class PhoneModelRequest {
 
   Map<String, Object?> toJson(int index) => {
     'index': index,
+    'observation': 'engine_attempt',
     'step': step,
     'input_tokens': inputTokens,
     'output_tokens': outputTokens,
@@ -236,12 +238,13 @@ class PhoneModelRequest {
 }
 
 class PhoneTraceSummary {
-  const PhoneTraceSummary(this.trace, {this.modelRequests});
+  const PhoneTraceSummary(this.trace, {this.engineAttempts});
 
   final PhoneTrace trace;
 
-  /// Null until the exact full engine turn is known. An empty list proves zero.
-  final List<PhoneModelRequest>? modelRequests;
+  /// Null until the exact full engine turn is known. Even a complete turn does
+  /// not establish physical request coverage or complete provider token totals.
+  final List<PhoneEngineAttempt>? engineAttempts;
 
   Map<String, Object?> toJson() {
     final entry = trace.entry;
@@ -262,12 +265,12 @@ class PhoneTraceSummary {
       phoneMs = _length(active) - waitingInsideCalls;
       modelEngineMs = elapsed - phoneMs - waitMs!;
     }
-    final requests = modelRequests;
-    int? total(int? Function(PhoneModelRequest) field) {
-      if (requests == null) return null;
+    final attempts = engineAttempts;
+    int? engineDuration() {
+      if (attempts == null) return null;
       var sum = 0;
-      for (final request in requests) {
-        final value = field(request);
+      for (final attempt in attempts) {
+        final value = attempt.engineIntervalMs;
         if (value == null) return null;
         sum += value;
         if (sum > 9007199254740991) return null;
@@ -284,12 +287,14 @@ class PhoneTraceSummary {
       'calls_truncated': entry.callsTruncated,
       'waits_truncated': entry.waitsTruncated,
       'elapsed_scope': 'native_task',
-      'model_scope': requests == null ? 'unknown' : 'engine_turn',
+      'model_scope': attempts == null ? 'unknown' : 'engine_turn',
       'metrics': {
-        'model_calls': requests?.length,
-        'input_tokens': total((r) => r.partial ? null : r.inputTokens),
-        'output_tokens': total((r) => r.partial ? null : r.outputTokens),
-        'cached_input_tokens': total((r) => r.partial ? null : r.cachedInputTokens),
+        // Durable assistant records do not count physical dispatches. A missing
+        // retry receipt may also hide usage, so no complete totals are inferred.
+        'model_calls': null,
+        'input_tokens': null,
+        'output_tokens': null,
+        'cached_input_tokens': null,
         'misoperations': null,
         'main_interruptions': null,
       },
@@ -298,13 +303,15 @@ class PhoneTraceSummary {
       'user_wait_ms': waitMs,
       'model_engine_ms': modelEngineMs,
       'model_ms': null,
-      'engine_model_ms': total((r) => r.engineIntervalMs),
+      'engine_model_ms': engineDuration(),
       'tool_calls': entry.callCount,
       'calls': [
         for (final (index, call) in trace.calls.indexed) call.toJson(index, completeWaits: !entry.waitsTruncated),
       ],
+      // This container holds explicitly tagged engine observations. Its length
+      // and usage fields never establish physical request or task token totals.
       'model_requests': [
-        for (final (index, request) in (requests ?? <PhoneModelRequest>[]).indexed) request.toJson(index),
+        for (final (index, attempt) in (attempts ?? <PhoneEngineAttempt>[]).indexed) attempt.toJson(index),
       ],
     };
   }

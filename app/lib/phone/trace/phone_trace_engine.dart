@@ -4,7 +4,7 @@ import 'phone_trace.dart';
 
 /// Reads durable history without activating a session, starting a model request,
 /// retaining messages, or changing the conversation selected by the UI.
-Future<List<PhoneModelRequest>?> readPhoneModelRequests(DshClient client, PhoneTrace trace) async {
+Future<List<PhoneEngineAttempt>?> readPhoneEngineAttempts(DshClient client, PhoneTrace trace) async {
   final session = trace.sessionId;
   final turn = trace.engineTurn;
   if (session == null || turn == null || trace.entry.taskId == null || !trace.entry.completed || trace.calls.isEmpty) {
@@ -25,12 +25,13 @@ Future<List<PhoneModelRequest>?> readPhoneModelRequests(DshClient client, PhoneT
     if (page.events.any((event) => event is TurnStartedEvent && event.turn == turn) || !page.hasMore) break;
     before = oldest;
   }
-  return phoneModelRequests(trace, events);
+  return phoneEngineAttempts(trace, events);
 }
 
-/// Counts terminal request attempts, including retries. The UI's TurnTrace
-/// groups retries into one span, so its step count is not a request counter.
-List<PhoneModelRequest>? phoneModelRequests(PhoneTrace trace, Iterable<SessionLogEvent> history) {
+/// Reads terminal engine attempts, including retries visible in the log. An
+/// adapter may preflight or retry internally, so these are not physical model
+/// request counters and their reported usage cannot prove complete turn costs.
+List<PhoneEngineAttempt>? phoneEngineAttempts(PhoneTrace trace, Iterable<SessionLogEvent> history) {
   final turn = trace.engineTurn;
   if (turn == null ||
       trace.entry.taskId == null ||
@@ -45,8 +46,8 @@ List<PhoneModelRequest>? phoneModelRequests(PhoneTrace trace, Iterable<SessionLo
   if (starts.length != 1 || ends.length != 1 || ends.single.seq <= starts.single.seq) return null;
   final start = starts.single, end = ends.single;
   final run = events.where((event) => event.seq >= start.seq && event.seq <= end.seq).toList();
-  // A missing event could hold a billed attempt. Duplicates also invalidate the
-  // proof; summing two overlapping pages must not charge the same request twice.
+  // A missing event could hold another attempt. Duplicates also invalidate the
+  // association; overlapping pages must not repeat the same reported usage.
   if (run.length != end.seq - start.seq + 1) return null;
   for (var index = 0; index < run.length; index++) {
     if (run[index].seq != start.seq + index) return null;
@@ -66,7 +67,7 @@ List<PhoneModelRequest>? phoneModelRequests(PhoneTrace trace, Iterable<SessionLo
   // the whole turn would double-count across separate native task records.
   if (engineCalls.where((event) => event.name.startsWith('mcp__phone__')).length != nativeCalls.length) return null;
 
-  final requests = <PhoneModelRequest>[];
+  final attempts = <PhoneEngineAttempt>[];
   final startsByStep = <int, DateTime>{};
   final terminalSteps = <int>{};
   for (final event in run) {
@@ -101,8 +102,8 @@ List<PhoneModelRequest>? phoneModelRequests(PhoneTrace trace, Iterable<SessionLo
 
     final input = count('inputTokens'), cached = count('cacheReadTokens'), written = count('cacheWriteTokens');
     final allInput = input == null || cached == null || written == null ? null : input + cached + written;
-    requests.add(
-      PhoneModelRequest(
+    attempts.add(
+      PhoneEngineAttempt(
         step: step,
         inputTokens: allInput != null && allInput <= 9007199254740991 ? allInput : null,
         outputTokens: count('outputTokens'),
@@ -112,13 +113,13 @@ List<PhoneModelRequest>? phoneModelRequests(PhoneTrace trace, Iterable<SessionLo
       ),
     );
   }
-  // A crash may close the turn with no terminal record for the final request.
-  // Neither the earlier attempts nor their usage prove the complete totals.
+  // A crash may close the turn with no terminal record for its final attempt.
+  // Earlier records do not then prove a complete list of engine observations.
   if (startsByStep.isNotEmpty ||
       run.whereType<StepStartedEvent>().any((event) => !terminalSteps.contains(event.step))) {
     return null;
   }
-  return List.unmodifiable(requests);
+  return List.unmodifiable(attempts);
 }
 
 Map? _usage(SessionLogEvent event) {

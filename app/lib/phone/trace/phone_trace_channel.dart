@@ -31,15 +31,15 @@ class PhoneTraceChannel {
   Future<PhoneTraceSummary?> summary(String traceId, {DshClient? localClient}) async {
     final trace = await read(traceId);
     if (trace == null) return null;
-    List<PhoneModelRequest>? requests;
+    List<PhoneEngineAttempt>? attempts;
     if (localClient != null) {
       try {
-        requests = await readPhoneModelRequests(localClient, trace);
+        attempts = await readPhoneEngineAttempts(localClient, trace);
       } on DshException {
-        // An offline, deleted or unavailable history cannot prove model totals.
+        // An offline, deleted or unavailable history cannot identify engine attempts.
       }
     }
-    return PhoneTraceSummary(trace, modelRequests: requests);
+    return PhoneTraceSummary(trace, engineAttempts: attempts);
   }
 
   Future<String?> exportJson(String traceId, {DshClient? localClient}) async =>

@@ -135,7 +135,7 @@ void main() {
       expect(summary['elapsed_ms'], 400);
       expect(summary['phone_ms'], isNull);
       expect(summary['model_engine_ms'], isNull);
-      expect(phoneModelRequests(trace, _history()), isNull);
+      expect(phoneEngineAttempts(trace, _history()), isNull);
     });
 
     test('unfinished native tasks have no final elapsed or partition totals', () {
@@ -176,51 +176,55 @@ void main() {
   });
 
   group('engine attribution', () {
-    test('joins exact call identities and includes the final model reply', () {
+    test('joins the final engine reply without inferring physical request totals', () {
       final trace = PhoneTrace.fromMap(_native());
-      final requests = phoneModelRequests(trace, _history());
-      final summary = PhoneTraceSummary(trace, modelRequests: requests).toJson();
+      final attempts = phoneEngineAttempts(trace, _history());
+      final summary = PhoneTraceSummary(trace, engineAttempts: attempts).toJson();
       expect(summary['model_scope'], 'engine_turn');
       expect(summary['metrics'], {
-        'model_calls': 3,
-        'input_tokens': 440,
-        'output_tokens': 35,
-        'cached_input_tokens': 90,
+        'model_calls': null,
+        'input_tokens': null,
+        'output_tokens': null,
+        'cached_input_tokens': null,
         'misoperations': null,
         'main_interruptions': null,
       });
       expect(summary['engine_model_ms'], 30);
       expect(summary['model_ms'], isNull);
-      expect(requests!.map((r) => r.engineIntervalMs), [10, 10, 10]);
+      expect(attempts!.map((r) => r.engineIntervalMs), [10, 10, 10]);
+      expect(attempts.map((r) => r.inputTokens), [140, 250, 50]);
+      expect(attempts.map((r) => r.outputTokens), [10, 20, 5]);
+      expect(attempts.map((r) => r.cachedInputTokens), [40, 50, 0]);
+      expect((summary['model_requests'] as List).map((r) => (r as Map)['observation']), everyElement('engine_attempt'));
     });
 
     test('native completion before the final engine end proves no final usage', () {
       final trace = PhoneTrace.fromMap(_native());
-      expect(phoneModelRequests(trace, _history().take(14)), isNull);
-      expect(phoneModelRequests(trace, _history().skip(1)), isNull);
+      expect(phoneEngineAttempts(trace, _history().take(14)), isNull);
+      expect(phoneEngineAttempts(trace, _history().skip(1)), isNull);
     });
 
     test('missing or duplicated events do not produce plausible partial sums', () {
       final trace = PhoneTrace.fromMap(_native());
       final missing = _history()..removeAt(7);
       final duplicate = _history()..add(_history()[7]);
-      expect(phoneModelRequests(trace, missing), isNull);
-      expect(phoneModelRequests(trace, duplicate), isNull);
+      expect(phoneEngineAttempts(trace, missing), isNull);
+      expect(phoneEngineAttempts(trace, duplicate), isNull);
     });
 
     test('a different run, duplicate call, or split native task is not guessed', () {
       final trace = PhoneTrace.fromMap(_native());
       final differentCall = _history();
       differentCall[3] = _replace(differentCall[3], data: {...differentCall[3].data, 'callId': 'other-call'});
-      expect(phoneModelRequests(trace, differentCall), isNull);
+      expect(phoneEngineAttempts(trace, differentCall), isNull);
       final native = _native()..['run_id'] = 'companion-direct';
-      expect(phoneModelRequests(PhoneTrace.fromMap(native), _history()), isNull);
+      expect(phoneEngineAttempts(PhoneTrace.fromMap(native), _history()), isNull);
       final unstarted = _native()..['task_id'] = null;
-      expect(phoneModelRequests(PhoneTrace.fromMap(unstarted), _history()), isNull);
+      expect(phoneEngineAttempts(PhoneTrace.fromMap(unstarted), _history()), isNull);
       final split = _native()
         ..['call_count'] = 1
         ..['calls'] = [_call('call-1', 'tap', 100, 180, 40)];
-      expect(phoneModelRequests(PhoneTrace.fromMap(split), _history()), isNull);
+      expect(phoneEngineAttempts(PhoneTrace.fromMap(split), _history()), isNull);
     });
 
     test('absent reported fields remain unknown while explicit zeros count', () {
@@ -237,10 +241,11 @@ void main() {
           },
         },
       );
-      final summary = PhoneTraceSummary(trace, modelRequests: phoneModelRequests(trace, history)).toJson();
+      final summary = PhoneTraceSummary(trace, engineAttempts: phoneEngineAttempts(trace, history)).toJson();
       expect((summary['metrics'] as Map)['input_tokens'], isNull);
       expect((summary['metrics'] as Map)['cached_input_tokens'], isNull);
-      expect((summary['metrics'] as Map)['output_tokens'], 25);
+      expect((summary['metrics'] as Map)['output_tokens'], isNull);
+      expect(phoneEngineAttempts(trace, history)!.first.outputTokens, 0);
       history[2] = _replace(
         history[2],
         data: {
@@ -248,10 +253,10 @@ void main() {
           'usage': {'inputTokens': 0, 'outputTokens': 0},
         },
       );
-      expect(phoneModelRequests(trace, history)!.first.outputTokens, isNull);
+      expect(phoneEngineAttempts(trace, history)!.first.outputTokens, isNull);
     });
 
-    test('failed attempts count as requests and keep partial usage out of totals', () {
+    test('failed engine attempts retain partial usage without becoming request totals', () {
       final trace = PhoneTrace.fromMap(_native());
       final history = _history();
       history[5] = _replace(
@@ -269,29 +274,68 @@ void main() {
           ],
         },
       );
-      final requests = phoneModelRequests(trace, history)!;
-      expect(requests.length, 4);
-      expect(requests[1].partial, isTrue);
-      expect(requests[1].inputTokens, 15);
-      final summary = PhoneTraceSummary(trace, modelRequests: requests).toJson();
-      expect((summary['metrics'] as Map)['model_calls'], 4);
+      final attempts = phoneEngineAttempts(trace, history)!;
+      expect(attempts.length, 4);
+      expect(attempts[1].partial, isTrue);
+      expect(attempts[1].inputTokens, 15);
+      final summary = PhoneTraceSummary(trace, engineAttempts: attempts).toJson();
+      expect((summary['metrics'] as Map)['model_calls'], isNull);
       expect((summary['metrics'] as Map)['input_tokens'], isNull);
       expect((summary['metrics'] as Map)['output_tokens'], isNull);
+    });
+
+    test('a terminal credentials failure cannot count as a physical request', () {
+      final trace = PhoneTrace.fromMap(_native());
+      final history = _history();
+      history[12] = _replace(
+        history[12],
+        type: 'assistant/attempt',
+        data: {
+          'turn': 1,
+          'step': 3,
+          'stream': [
+            {
+              'type': 'chunk',
+              'time': 100120,
+              'chunk': {
+                'type': 'finish',
+                'reason': {
+                  'kind': 'error',
+                  'failure': {'code': 'MISSING_CREDENTIAL'},
+                },
+              },
+            },
+          ],
+        },
+      );
+      history[14] = _replace(
+        history[14],
+        data: {
+          'turn': 1,
+          'reason': {'kind': 'error'},
+        },
+      );
+      final attempts = phoneEngineAttempts(trace, history)!;
+      expect(attempts.length, 3);
+      expect(attempts.last.partial, isTrue);
+      expect(attempts.last.outputTokens, isNull);
+      final summary = PhoneTraceSummary(trace, engineAttempts: attempts).toJson();
+      expect((summary['metrics'] as Map).values, everyElement(isNull));
     });
 
     test('host clock reversal never becomes a fabricated request duration', () {
       final trace = PhoneTrace.fromMap(_native());
       final history = _history();
       history[2] = _replace(history[2], time: 1);
-      final requests = phoneModelRequests(trace, history)!;
-      expect(requests.first.engineIntervalMs, isNull);
-      expect(PhoneTraceSummary(trace, modelRequests: requests).toJson()['engine_model_ms'], isNull);
+      final attempts = phoneEngineAttempts(trace, history)!;
+      expect(attempts.first.engineIntervalMs, isNull);
+      expect(PhoneTraceSummary(trace, engineAttempts: attempts).toJson()['engine_model_ms'], isNull);
     });
 
-    test('a crash with an open final request makes the request count unknown', () {
+    test('a crash with an open final attempt leaves the observation list unknown', () {
       final history = _history();
       history[12] = _replace(history[12], type: 'system/message', data: {});
-      expect(phoneModelRequests(PhoneTrace.fromMap(_native()), history), isNull);
+      expect(phoneEngineAttempts(PhoneTrace.fromMap(_native()), history), isNull);
     });
   });
 
