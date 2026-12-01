@@ -1,30 +1,99 @@
 {
-  "outcome": "done",
-  "steps": [
+  "plan": {
+    "steps": [
+      {
+        "do": "open",
+        "app": "com.example.shop"
+      },
+      {
+        "do": "tap",
+        "on": {
+          "screen": "s1",
+          "id": 4
+        }
+      },
+      {
+        "do": "tap",
+        "on": {
+          "screen": "s2",
+          "id": 8
+        }
+      },
+      {
+        "do": "type",
+        "text": "private-query-417",
+        "submit": true
+      }
+    ]
+  },
+  "result": {
+    "outcome": "done",
+    "steps": [
+      {
+        "step": 1,
+        "do": "open"
+      },
+      {
+        "step": 2,
+        "do": "tap",
+        "resolved": {
+          "text": "以后再说",
+          "role": "button"
+        }
+      },
+      {
+        "step": 3,
+        "do": "tap",
+        "resolved": {
+          "text": "搜索",
+          "role": "input"
+        }
+      },
+      {
+        "step": 4,
+        "do": "type",
+        "resolved": {
+          "view_id": "com.example.shop:id/query",
+          "role": "input"
+        },
+        "text_parameter": "搜索"
+      }
+    ]
+  },
+  "observations": [
     {
-      "outcome": "done",
-      "step": {"do": "open", "app": "com.example.shop"},
-      "observed_after": {"app": "com.example.shop"}
+      "step": 1,
+      "observedExpect": {
+        "app": "com.example.shop"
+      }
     },
     {
-      "outcome": "done",
-      "step": {"do": "tap", "on": {"screen": "s1", "id": 4}},
-      "resolved": {"text": "以后再说", "role": "button"},
-      "local_popup": true,
-      "observed_after": {"gone": {"text": "以后再说", "role": "button"}}
+      "step": 2,
+      "observedExpect": {
+        "gone": {
+          "text": "以后再说",
+          "role": "button"
+        }
+      },
+      "localPopup": true
     },
     {
-      "outcome": "done",
-      "step": {"do": "tap", "on": {"screen": "s2", "id": 8}},
-      "resolved": {"text": "搜索", "role": "input"},
-      "observed_after": {"exists": {"view_id": "com.example.shop:id/query", "role": "input"}}
+      "step": 3,
+      "observedExpect": {
+        "exists": {
+          "view_id": "com.example.shop:id/query",
+          "role": "input"
+        }
+      }
     },
     {
-      "outcome": "done",
-      "step": {"do": "type", "text": "private-query-417", "submit": true},
-      "resolved": {"view_id": "com.example.shop:id/query", "role": "input"},
-      "input_label": "搜索",
-      "observed_after": {"exists": {"text": "综合", "role": "tab"}}
+      "step": 4,
+      "observedExpect": {
+        "exists": {
+          "text": "综合",
+          "role": "tab"
+        }
+      }
     }
   ]
 }
