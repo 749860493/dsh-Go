@@ -228,7 +228,7 @@ class L2sMigrationTest {
         link("root/gone", "root/other")
         val intermediate = Files.readSymbolicLink(File(root, "root/gone").toPath())
         Files.delete(Files.readSymbolicLink(intermediate))
-        Files.writeString(store.resolve(".l2s.unused0001.0002"), "orphan")
+        Files.write(store.resolve(".l2s.unused0001.0002"), "orphan".toByteArray())
         file("root/live", "keep")
         link("root/live", "root/live2")
 
@@ -256,7 +256,7 @@ class L2sMigrationTest {
 
         migrate()
 
-        assertEquals("recoverable", Files.readString(stored))
+        assertEquals("recoverable", String(Files.readAllBytes(stored), Charsets.UTF_8))
         assertEquals(before, storeEntries())
         assertEquals(DirectLaunch.INCOMPATIBLE, DirectLaunch.compatibilityReason(root))
     }
