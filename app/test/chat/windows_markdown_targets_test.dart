@@ -96,6 +96,27 @@ void main() {
     expect(MarkdownBody.prepareSource(prose), prose);
   });
 
+  test('identical paths in an example and a real image retain their own source positions', () {
+    const image = r'![screen](E:\work\.tmp\a.png)';
+    const prepared = '![screen](E:/work/.tmp/a.png)';
+    expect(MarkdownBody.prepareSource('`$image` $image'), '`$image` $prepared');
+    for (final opaque in [
+      r'\['
+          '\n'
+          r'![math](D:\work\]test.png)',
+      r'\('
+          '\n'
+          r'![math](D:\work\)test.png)',
+    ]) {
+      expect(MarkdownBody.prepareSource(opaque), opaque);
+    }
+    const partial = r'`![partial](<D:\tmp` ';
+    expect(MarkdownBody.prepareSource('$partial$image'), '$partial$prepared');
+    for (final literal in [r'no opener ](E:\work\.tmp\a.png)', r'![x](E:\work\.tmp\a.png', r'[x](E:\file?.txt)']) {
+      expect(MarkdownBody.prepareSource(literal), literal);
+    }
+  });
+
   test('streaming holds an unfinished image and uses its full path once closed', () {
     const unfinished = r'![shot](E:\work\.tmp\a.png';
     expect(_inlines(unfinished, streaming: true).whereType<MdImage>(), isEmpty);

@@ -1,5 +1,7 @@
+import 'windows_markdown_paths.dart';
+
 /// Reuses preparation before a shared neutral boundary in an appended reply.
-/// The callback is the unchanged bare-view, maths and table preparation chain.
+/// Its callback prepares bare views, Markdown destinations, maths and tables.
 /// Its options must stay fixed for this instance; tail repair runs afterwards
 /// on the complete result, since it can trim whitespace before the tail.
 class StreamingMarkdownPreparation {
@@ -17,9 +19,9 @@ class StreamingMarkdownPreparation {
   bool _prefixSame = true;
 
   String prepare(String raw) {
-    // A Windows destination can follow a blank inside a list fence or raw
-    // HTML block. Its eligibility needs the opening context in the full reply.
-    if (raw.contains(r':\') && _windowsOpaqueContext.hasMatch(raw)) return _prepare(raw);
+    // Definitions and opaque blocks can cross cached boundaries. Confirm all
+    // Windows destinations together in the original document context.
+    if (mayContainWindowsMarkdownTarget(raw)) return _prepare(raw);
     if (!raw.startsWith(_raw)) {
       _raw = _prepared = '';
       _rawCut = _outputCut = _lineStart = 0;
@@ -101,8 +103,6 @@ class StreamingMarkdownPreparation {
       if (_pinned) return;
     }
   }
-
-  static final _windowsOpaqueContext = RegExp(r'<[a-zA-Z!]|\\\(|(?:[-+*]|\d+[.)])[ \t]+[~`]{3}');
 
   // The bare-view, maths and table parsers all accept up to three leading spaces.
   static final _ordinaryFence = RegExp(r'^ {0,3}(`{3,}|~{3,})');
