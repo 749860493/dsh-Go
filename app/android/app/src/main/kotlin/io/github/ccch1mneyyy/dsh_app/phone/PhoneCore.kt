@@ -110,6 +110,8 @@ class PhoneCore(
         val openedPackage: String? = null,
         /** All sources represented in a multi-page body, not only its final screen. */
         val readSources: Set<String> = emptySet(),
+        /** One collection batch and its attached screen were authorized together. */
+        val readPolicy: PhonePolicies? = null,
     )
 
     /** One invocation's plan; MAIN system launches are refreshed after resource admission. */
@@ -603,6 +605,7 @@ class PhoneCore(
             progress?.invoke(state.copy(steps = localSteps(state.steps)))
         }
         val collectedSources = mutableSetOf<String>()
+        var returnedCollectionPolicy: PhonePolicies? = null
         var finalSourceRefusal: SafetyGate.Verdict.Refuse? = null
         var opened = false
         var allOpensConfirmed = true
@@ -684,10 +687,9 @@ class PhoneCore(
 
             private fun localWait(wait: RuntimeWait, attempted: Set<List<String?>>): RuntimeWait = wait.copy(
                 onLocalAction = { frame ->
-                    val policy = env.policies()
-                    interrupted() == null && policy.autoDismissEnabled && attempted.size < 3 &&
-                        readRefusal(frame.snapshot, policy) == null &&
-                        LocalDismissCandidates.find(frame)?.let { localKey(it) !in attempted } == true
+                    val candidate = LocalDismissCandidates.find(frame)
+                    if (candidate == null || localKey(candidate) in attempted || attempted.size >= 3 || interrupted() != null) false
+                    else env.policies().let { policy -> policy.autoDismissEnabled && readRefusal(frame.snapshot, policy) == null }
                 },
             )
 
@@ -751,12 +753,21 @@ class PhoneCore(
                         candidates = (check as? ConditionCheck.Ambiguous)?.candidates.orEmpty())
                     if (result.waitedFor == WaitedFor.TIMEOUT || remainingWait() == 0L) return result.copy(
                         waitedFor = WaitedFor.TIMEOUT, yieldedForLocalAction = false, localActions = actions.toList())
-                    val candidate = if (allowMore && env.policies().autoDismissEnabled && attempted.size < 3 &&
-                        readRefusal(frame.snapshot, env.policies()) == null) LocalDismissCandidates.find(frame) else null
-                    val target = candidate?.takeIf { localKey(it) !in attempted }
+                    val candidate = if (allowMore && attempted.size < 3 && returnedCollectionPolicy?.autoDismissEnabled != false)
+                        LocalDismissCandidates.find(frame) else null
+                    val target = candidate?.takeIf { localKey(it) !in attempted }?.takeIf {
+                        val policy = env.policies()
+                        if (returnedCollectionPolicy != null) returnedCollectionPolicy = policy
+                        (readRefusal(frame.snapshot, policy) ?: safety.checkReadSources(policy, collectedSources))?.let { refusal ->
+                            return result.copy(outcome = PlanOutcome.DENIED, frame = finalFrame(frame.snapshot, policy),
+                                message = refusal.message, output = null, candidates = emptyList(), localActions = actions.toList())
+                        }
+                        policy.autoDismissEnabled
+                    }
                     if (target == null) {
                         if (!result.yieldedForLocalAction) break
                         // A private candidate can disappear before publication. Finish the original wait.
+                        returnedCollectionPolicy = null
                         val resumed = driver.awaitRuntime(nextWait(automatic = false)) ?: return result.copy(
                             outcome = PlanOutcome.STOPPED, message = "当前驱动无法恢复等待，请核对屏幕后继续。", // l10n:keep
                             localActions = actions.toList())
@@ -768,6 +779,7 @@ class PhoneCore(
                     actions += LocalActionResult(target.label)
                     localCheckpoint(actions)
                     val child = nextWait(automatic = true).copy(stopOnSensitive = true)
+                    returnedCollectionPolicy = null
                     val observed = driver.withRuntimeWait(child) {
                         act(PhoneToolCatalog.TAP, Args(mapOf("screen" to frame.snapshot.id, "id" to target.id)), scope, owner,
                             localDismiss = true)
@@ -776,7 +788,8 @@ class PhoneCore(
                     val after = dispatched.frame
                     val closed = if (dispatched.outcome != PlanOutcome.DONE || after == null) null
                         else if (after.formatted.elements.any { localKey(it) == key }) false
-                        else if (after.complete && after.snapshot.packageName == frame.snapshot.packageName) true else null
+                        else if (after.complete && after.formatted.hidden == 0 &&
+                            after.snapshot.packageName == frame.snapshot.packageName) true else null
                     actions[actions.lastIndex] = LocalActionResult(target.label, dispatched.outcome, closed)
                     localCheckpoint(actions)
                     log.add("local-dismiss", observed.value.app, localActionSummary(listOf(actions.last())),
@@ -866,7 +879,8 @@ class PhoneCore(
                 val observed = if (driver == null) RuntimeDriverResult(invoke()) else driver.withRuntimeWait(request, ::invoke)
                 val out = observed.value.also { lastOut = it }
                 collectedSources += out.readSources
-                val policy = env.policies()
+                returnedCollectionPolicy = out.readPolicy.takeIf { legacy && action is PlanAction.Collect }
+                val policy = returnedCollectionPolicy ?: env.policies()
                 val actual = finalFrame(out.screen, policy)
                 val readRefused = readRefusal(out.screen, policy) ?: safety.checkReadSources(policy, collectedSources)
                 if (legacy) {
@@ -879,7 +893,7 @@ class PhoneCore(
                         waitEventCount = observed.waitEventCount, treeNodeVisits = observed.treeNodeVisits,
                         yieldedForLocalAction = observed.yieldedForLocalAction)
                     val completed = completeLocalWait(driver, initial, request, attempted, refused)
-                    if (completed.localActions.isNotEmpty()) lastOut = checkNotNull(lastOut).copy(
+                    if (completed.localActions.isNotEmpty() || completed.outcome != initial.outcome) lastOut = checkNotNull(lastOut).copy(
                         text = listOf(if (completed.outcome == PlanOutcome.DONE) out.text else completed.message.orEmpty(),
                             localActionSummary(completed.localActions)).filter { it.isNotEmpty() }.joinToString("\n"),
                         error = completed.outcome != PlanOutcome.DONE, screen = latestShown,
@@ -907,7 +921,7 @@ class PhoneCore(
             }
         }
         val result = PhoneInterpreter(host, ::updateProgress).run(plan, ::remaining, legacy).let { raw ->
-            val policy = env.policies()
+            val policy = returnedCollectionPolicy ?: env.policies()
             finalFrame(null, policy)
             finalSourceRefusal = safety.checkReadSources(policy, collectedSources)
             val traced = raw.copy(steps = localSteps(raw.steps))
@@ -1561,18 +1575,18 @@ class PhoneCore(
         safety.checkReadSources(readPolicy, sources)?.let { readRefusal.compareAndSet(null, it) }
         readRefusal.get()?.let {
             return Out(it.message, error = true, app = pkg, summary = summary, decision = "refused:${it.rule}",
-                screen = if (runtime) collectedScreen?.let(::publish) else null)
+                screen = if (runtime) collectedScreen?.let(::publish) else null, readPolicy = readPolicy)
         }
         if (collectedScreen?.secure == true) {
             val shown = if (runtime) publish(collectedScreen) else safety.filterScreen(collectedScreen, readPolicy)
             return Out(shown.text, error = true, app = pkg, summary = summary,
-                decision = if (runtime) "refused:secure" else "refused:read", screen = shown.takeIf { runtime })
+                decision = if (runtime) "refused:secure" else "refused:read", screen = shown.takeIf { runtime }, readPolicy = readPolicy)
         }
         r.rejection?.let { rejection ->
             return Out(r.stopReason, error = true,
                 screen = collectedScreen?.let(::publish),
                 app = pkg, summary = summary,
-                decision = if (rejection == CollectRejection.UNAVAILABLE) "unavailable" else "refused:collect")
+                decision = if (rejection == CollectRejection.UNAVAILABLE) "unavailable" else "refused:collect", readPolicy = readPolicy)
         }
         val finalScreen = collectedScreen?.let(::publish)
         val text = buildString {
@@ -1591,7 +1605,7 @@ class PhoneCore(
             }
         }.trimEnd()
         return Out(text, screen = finalScreen, app = finalScreen?.appLabel ?: pkg, summary = summary, decision = "ok",
-            readSources = sources.filterNotNull().toSet())
+            readSources = sources.filterNotNull().toSet(), readPolicy = readPolicy)
     }
 
     /** Selection insertion is distinct from type's whole-field replacement and never submits. */

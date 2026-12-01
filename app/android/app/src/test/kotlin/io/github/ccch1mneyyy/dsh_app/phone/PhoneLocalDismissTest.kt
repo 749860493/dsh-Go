@@ -53,6 +53,7 @@ class PhoneLocalDismissTest {
         val actions = mutableListOf<PhoneAction>()
         val tapped = mutableListOf<String>()
         var policies = PhonePolicies()
+        var policyRead: (() -> PhonePolicies)? = null
         var answer: (ConfirmRequest) -> Decision = { Decision.ALLOW_ONCE }
         var afterTap: (String) -> Unit = { label -> driver.nodes = if (label == "Skip") page() else popup() }
         var afterCollect: () -> Unit = { driver.nodes = popup() }
@@ -71,6 +72,7 @@ class PhoneLocalDismissTest {
             val waiting = RuntimeDriverWait()
             val waitLimits = mutableListOf<Long>()
             var defaultWaitMs = 1000L
+            var onRuntimeFrame: (() -> Unit)? = null
             override fun availability() = Availability(true)
             override fun foregroundPackage() = "sample.app"
             private fun capture(id: String = "s${++counter}"): RuntimeFrame {
@@ -88,6 +90,7 @@ class PhoneLocalDismissTest {
             override fun runtimeBaseline() = capture("s0")
             override fun observe(detail: Boolean, image: Boolean) = publish()
             override fun runtimeFrame(screenId: String) = latest?.takeIf { it.snapshot.id == screenId }
+                ?.also { onRuntimeFrame?.invoke() }
             override fun <T> withRuntimeWait(wait: RuntimeWait, block: () -> T) = waiting.within(wait) {
                 waiting.current()!!.apply { recordEvents(0); recordNodes(0) }
                 block()
@@ -171,7 +174,7 @@ class PhoneLocalDismissTest {
 
         val core = PhoneCore(object : PhoneEnv {
             override fun enabled() = true
-            override fun policies() = policies
+            override fun policies() = policyRead?.invoke() ?: policies
             override fun isLocked() = false
             override fun nowMs() = clock.nowMs()
             override fun driver(screen: PhoneScreen) = driver
@@ -431,6 +434,60 @@ class PhoneLocalDismissTest {
             assertTrue(f.last!!.text.contains("Skip"))
             assertFalse(f.last!!.text.contains("row one"))
             assertEquals("Skip", step.localActions.single().label)
+        }
+    }
+
+    @Test fun aCompleteButClippedAfterPageCannotProveTheLocalTargetClosed() {
+        Fixture().use { f ->
+            f.afterTap = { label ->
+                f.driver.nodes = if (label == "Continue") popup() else
+                    listOf(button("Ready", 10)) +
+                    List(100) { index -> button("Detail $index " + "x".repeat(55), 100 + index * 4) } +
+                    button("Skip", 600, viewId = "sample.app:id/skip")
+            }
+            val result = f.run(tap())
+            val after = checkNotNull(f.driver.latest)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(listOf("Continue", "Skip"), f.tapped)
+            assertTrue(after.complete)
+            assertTrue(after.formatted.hidden > 0)
+            assertTrue(f.driver.nodes.any { it.text == "Skip" })
+            assertFalse(after.formatted.elements.any { it.label == "Skip" })
+            assertNull(result.steps.single().localActions.single().closed)
+            assertFalse(f.last!!.text.contains("本机关了"))
+        }
+    }
+
+    @Test fun aCollectionWithMetadataAndNoPromptKeepsOneFinalPolicySnapshot() = collectionPolicySnapshot(automatic = true)
+
+    @Test fun aDisabledCollectionWithAVisiblePromptKeepsOneFinalPolicySnapshot() = collectionPolicySnapshot(automatic = false)
+
+    private fun collectionPolicySnapshot(automatic: Boolean) {
+        Fixture().use { f ->
+            f.policies = f.policies.copy(autoDismissEnabled = automatic)
+            f.driver.nodes = listPage()
+            f.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+            val frame = checkNotNull(f.driver.latest)
+            val id = frame.formatted.elements.single { it.kind == ElementKind.LIST }.id
+            var finalReads = 0
+            f.afterCollect = {
+                f.driver.nodes = if (automatic) page() else popup()
+                f.driver.onRuntimeFrame = {
+                    f.driver.onRuntimeFrame = null
+                    f.policyRead = {
+                        finalReads++
+                        if (finalReads == 1) PhonePolicies(autoDismissEnabled = automatic)
+                        else PhonePolicies(denyPackages = listOf("sample.app"), autoDismissEnabled = automatic)
+                    }
+                }
+            }
+            val out = f.call(PhoneToolCatalog.COLLECT, mapOf("screen" to frame.snapshot.id, "list" to id))
+            assertFalse(out.text, out.isError)
+            assertTrue(out.text.contains("row one"))
+            assertTrue(out.text.contains(if (automatic) "Ready" else "Skip"))
+            assertEquals(1, finalReads)
+            assertTrue(f.tapped.isEmpty())
+            assertTrue(out.nativePlanResult!!.steps.single().localActions.isEmpty())
         }
     }
 
