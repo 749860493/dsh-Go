@@ -67,7 +67,7 @@ data class PromptContent(
         // 允许一次 / 本轮允许 / 取消. A visual scope keeps its own grant and never inherits 本轮.
         PromptKind.NATIVE_CONFIRM -> buildList {
             if (native?.visualScope != null) add(PromptChoice.ALLOW_VISUAL)
-            add(PromptChoice.ALLOW_ONCE)
+            if (native?.appPackages.isNullOrEmpty()) add(PromptChoice.ALLOW_ONCE)
             if (native?.visualScope == null && native?.allowRound != false) add(PromptChoice.ALLOW_APP)
             add(PromptChoice.REJECT)
         }

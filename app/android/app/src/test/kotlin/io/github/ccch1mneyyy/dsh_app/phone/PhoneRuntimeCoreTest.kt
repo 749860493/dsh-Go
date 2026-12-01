@@ -30,7 +30,9 @@ class PhoneRuntimeCoreTest {
         var enabled = true
         var policies = PhonePolicies()
         var policyReadCountdown: Int? = null
-        var answer: (ConfirmRequest) -> Decision = { Decision.ALLOW_ONCE }
+        var answer: (ConfirmRequest) -> Decision = {
+            if (it.appPackages.isNotEmpty()) Decision.ALLOW_APP_FOR_TASK else Decision.ALLOW_ONCE
+        }
         var afterAction: (PhoneAction) -> Unit = {}
         var afterRuntimeFrame: () -> Unit = {}
         var afterLaunch: () -> Unit = {}
@@ -197,9 +199,9 @@ class PhoneRuntimeCoreTest {
             f.installedApps = listOf("first.app", "second.app", "third.app").mapIndexed { index, pkg ->
                 AppEntry("App $index", PhoneAppIdentity(pkg, 10100 + index))
             }
+            val dispatchedBeforePrompt = mutableListOf<Pair<Int, Int>>()
             f.answer = {
-                assertEquals(0, f.launchCount)
-                assertEquals(0, f.actions.size)
+                dispatchedBeforePrompt += f.launchCount to f.actions.size
                 Decision.ALLOW_APP_FOR_TASK
             }
             val result = f.run(*f.installedApps.flatMap { app ->
@@ -207,6 +209,7 @@ class PhoneRuntimeCoreTest {
             }.toTypedArray())
             assertEquals("done", result["outcome"])
             assertEquals(1, f.prompts.size)
+            assertEquals(listOf(0 to 0), dispatchedBeforePrompt)
             assertEquals(3, f.actions.size)
             assertEquals(3, f.launchCount)
             assertTrue(f.installedApps.all { f.tasks.isApproved(it.packageName) })
@@ -215,12 +218,135 @@ class PhoneRuntimeCoreTest {
 
     @Test fun knownPlanAppsAreConfirmedBeforeAnInitialRead() {
         Fixture().use { f ->
+            val readsBeforePrompt = mutableListOf<Pair<Int, Int>>()
             f.answer = {
-                assertEquals(0, f.main.reads)
-                assertEquals(0, f.launchCount)
+                readsBeforePrompt += f.main.reads to f.launchCount
                 Decision.ALLOW_APP_FOR_TASK
             }
             val result = f.run(mapOf("do" to "read"), mapOf("do" to "open", "app" to "sample.app"), tap("继续"))
+            assertEquals("done", result["outcome"])
+            assertEquals(1, f.prompts.size)
+            assertEquals(listOf(0 to 0), readsBeforePrompt)
+            assertEquals(1, f.actions.size)
+        }
+    }
+
+    @Test fun appApprovalIsReusedByLaterRunsButSensitiveActionsStillAsk() {
+        Fixture().use { f ->
+            val open = mapOf("do" to "open", "app" to "sample.app")
+            assertEquals("done", f.run(open, tap("继续"))["outcome"])
+            assertEquals("done", f.run(open, tap("继续"))["outcome"])
+            assertEquals(1, f.prompts.size)
+            f.main.nodes = listOf(button("发送"))
+            assertEquals("done", f.run(tap("发送"), tap("发送"))["outcome"])
+            assertEquals(3, f.prompts.size)
+            assertTrue(f.prompts.drop(1).all { it.appPackages.isEmpty() && "发送" in it.sentence })
+        }
+    }
+
+    @Test fun declinedOrStoppedAppApprovalNeverStartsThePlan() {
+        for (decision in listOf(Decision.DENY, Decision.STOP, Decision.UNAVAILABLE)) Fixture().use { f ->
+            f.answer = { decision }
+            val result = f.run(mapOf("do" to "read"), mapOf("do" to "open", "app" to "sample.app"), tap("继续"))
+            assertEquals(if (decision == Decision.STOP) "stopped" else "denied", result["outcome"])
+            assertEquals(1, result["stopped_at"])
+            assertTrue(steps(result).isEmpty())
+            assertEquals(0, f.launchCount)
+            assertEquals(0, f.main.reads)
+            assertTrue(f.actions.isEmpty())
+            assertFalse(f.tasks.isApproved("sample.app"))
+        }
+    }
+
+    @Test fun pausingOrLockingDuringAppApprovalPreventsTheFirstStep() {
+        for (lock in listOf(false, true)) Fixture().use { f ->
+            f.answer = {
+                if (lock) f.locked = true else f.tasks.setPaused(true)
+                Decision.ALLOW_APP_FOR_TASK
+            }
+            val result = f.run(mapOf("do" to "open", "app" to "sample.app"), tap("继续"))
+            assertEquals("stopped", result["outcome"])
+            assertEquals(0, f.launchCount)
+            assertEquals(0, f.main.reads)
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
+    @Test fun aLateBatchAnswerCannotDispatchIntoTheReplacementTask() {
+        Fixture().use { f ->
+            f.answer = { f.tasks.endTask(); f.tasks.begin(); Decision.ALLOW_APP_FOR_TASK }
+            val result = f.run(mapOf("do" to "open", "app" to "sample.app"), tap("继续"))
+            assertEquals("stopped", result["outcome"])
+            assertEquals(0, f.launchCount)
+            assertTrue(f.actions.isEmpty())
+            assertFalse(f.tasks.isApproved("sample.app"))
+        }
+    }
+
+    @Test fun appApprovalHumanWaitDoesNotConsumeThePlanBudget() {
+        Fixture().use { f ->
+            f.answer = { f.time.addAndGet(PhoneCore.budgetMs(PhoneToolCatalog.RUN) + 1); Decision.ALLOW_APP_FOR_TASK }
+            val result = f.run(mapOf("do" to "open", "app" to "sample.app"), tap("继续"))
+            assertEquals("done", result["outcome"])
+            assertEquals(1, f.prompts.size)
+            assertEquals(1, f.actions.size)
+            assertEquals(1, f.launchCount)
+        }
+    }
+
+    @Test fun policyChangesDuringAppApprovalAreCheckedBeforeActualDispatch() {
+        for (deny in listOf(false, true)) Fixture().use { f ->
+            f.answer = { request ->
+                if (request.appPackages.isNotEmpty()) {
+                    f.policies = if (deny) f.policies.copy(denyPackages = listOf("sample.app"))
+                        else f.policies.copy(confirmEveryWritePackages = listOf("sample.app"))
+                    Decision.ALLOW_APP_FOR_TASK
+                } else Decision.ALLOW_ONCE
+            }
+            val result = f.run(mapOf("do" to "open", "app" to "sample.app"), tap("继续"))
+            assertEquals(if (deny) "denied" else "done", result["outcome"])
+            assertEquals(if (deny) 1 else 2, f.prompts.size)
+            assertEquals(if (deny) 0 else 1, f.launchCount)
+            assertEquals(if (deny) 0 else 1, f.actions.size)
+            if (!deny) assertFalse(f.tasks.isApproved("sample.app"))
+        }
+    }
+
+    @Test fun appApprovalCannotAuthorizeAnUnlistedActualTarget() {
+        Fixture().use { f ->
+            f.afterLaunch = { f.main.packageName = "other.app" }
+            f.run(mapOf("do" to "open", "app" to "sample.app"), tap("继续"))
+            assertEquals(2, f.prompts.size)
+            assertEquals(setOf("sample.app"), f.prompts.first().appPackages)
+            assertEquals("other.app", f.prompts.last().packageName)
+            assertTrue(f.prompts.last().appPackages.isEmpty())
+            assertFalse(f.tasks.isApproved("other.app"))
+            assertEquals(1, f.actions.size)
+        }
+    }
+
+    @Test fun unknownLaunchTargetKeepsItsOriginalQuestions() {
+        Fixture().use { f ->
+            f.unknownLaunch = true
+            f.run(mapOf("do" to "open", "app" to "sample.app"), tap("继续"))
+            assertEquals(2, f.prompts.size)
+            assertTrue(f.prompts.all { it.appPackages.isEmpty() })
+            assertFalse(f.tasks.isApproved("sample.app"))
+            assertEquals(1, f.actions.size)
+        }
+    }
+
+    @Test fun numberedPlanTargetsUseTheirActualReferencePackageBeforeReadingAgain() {
+        Fixture().use { f ->
+            f.core.call(PhoneToolCatalog.SCREEN, emptyMap())
+            val frame = f.main.latest!!
+            val target = frame.formatted.elements.first { it.label == "继续" }
+            f.answer = {
+                assertEquals(1, f.main.reads)
+                assertEquals(setOf("sample.app"), it.appPackages)
+                Decision.ALLOW_APP_FOR_TASK
+            }
+            val result = f.run(mapOf("do" to "tap", "on" to mapOf("screen" to frame.snapshot.id, "id" to target.id)))
             assertEquals("done", result["outcome"])
             assertEquals(1, f.prompts.size)
             assertEquals(1, f.actions.size)

@@ -630,6 +630,34 @@ class PhoneCore(
             remaining() <= 0 -> RuntimeStop(PlanOutcome.TIMEOUT, "计划时间预算已用完；请核对当前屏幕，不要自动重试。") // l10n:keep
             else -> null
         }
+        if (call.name == PhoneToolCatalog.RUN) {
+            val apps = linkedMapOf<String, String?>()
+            for (prepared in call.runtimeOpens.values) {
+                val target = (prepared as? Either.Right)?.value?.launch?.target as? SystemTarget.Known ?: continue
+                apps[target.app.packageName] = target.app.label
+            }
+            for (step in plan.steps) {
+                val selector = when (val action = step.action) {
+                    is PlanAction.Tap -> action.on
+                    is PlanAction.Type -> action.on
+                    else -> null
+                } as? PlanSelector.Id ?: continue
+                val frame = references[selector.screen] ?: continue
+                val pkg = frame.formatted.element(selector.id)?.packageName ?: continue
+                apps.putIfAbsent(pkg, frame.snapshot.appLabel.takeIf { pkg == frame.snapshot.packageName })
+            }
+            if (apps.isNotEmpty()) {
+                interrupted()?.let { stop ->
+                    return Out("", error = true, decision = stop.outcome.wire,
+                        planResult = PhonePlanResult(stop.outcome, stoppedAt = 1, message = stop.message))
+                }
+                val approval = safety.resolve(safety.checkPlanApps(apps), scope, owner)
+                if (approval is SafetyGate.Result.No) {
+                    val out = Out(approval.message, error = true, summary = PhoneToolCatalog.RUN, decision = approval.decision)
+                    return out.copy(planResult = PhonePlanResult(runtimeOutcome(out), stoppedAt = 1, message = approval.message))
+                }
+            }
+        }
         fun finalFrame(snapshot: ScreenSnapshot?, policy: PhonePolicies): RuntimeFrame? {
             val source = snapshot ?: latestShown ?: return null
             val shown = safety.filterScreen(source, policy)
