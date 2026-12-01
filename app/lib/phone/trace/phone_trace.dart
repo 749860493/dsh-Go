@@ -64,6 +64,7 @@ class PhoneTrace {
     if (calls.length > entry.callCount || !entry.callsTruncated && calls.length != entry.callCount) _invalid();
     for (final call in calls) {
       if (call.startMs < entry.startMs || entry.endMs != null && call.endMs > entry.endMs!) _invalid();
+      if (!entry.waitsTruncated && call.userWaitMs == null) _invalid();
     }
     final waits = <({int start, int end})>[];
     for (final row in _rows(map, 'user_waits')) {
@@ -110,9 +111,11 @@ class PhoneTraceCall {
 
   factory PhoneTraceCall.fromMap(Map<Object?, Object?> map) {
     final start = _integer(map, 'start_ms'), end = _integer(map, 'end_ms');
-    final wait = _integer(map, 'user_wait_ms');
+    final wait = _optionalInteger(map, 'user_wait_ms');
     final outcome = map['outcome'];
-    if (end < start || wait > end - start || !const {'success', 'error', 'denied', 'stopped'}.contains(outcome)) {
+    if (end < start ||
+        wait != null && wait > end - start ||
+        !const {'success', 'error', 'denied', 'stopped'}.contains(outcome)) {
       _invalid();
     }
     return PhoneTraceCall(
@@ -133,7 +136,7 @@ class PhoneTraceCall {
   final String tool;
   final int startMs;
   final int endMs;
-  final int userWaitMs;
+  final int? userWaitMs;
   final String outcome;
   final int responseChars;
   final bool hasImage;

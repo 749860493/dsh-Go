@@ -150,6 +150,7 @@ void main() {
 
     test('truncated human waits make every elapsed partition unknown', () {
       final native = _native()..['waits_truncated'] = true;
+      ((native['calls'] as List).first as Map)['user_wait_ms'] = null;
       final summary = PhoneTraceSummary(PhoneTrace.fromMap(native)).toJson();
       expect(summary['elapsed_ms'], 400);
       for (final key in ['phone_ms', 'user_wait_ms', 'model_engine_ms']) {
@@ -164,6 +165,7 @@ void main() {
         (m) => m['start_ms'] = true,
         (m) => m['end_ms'] = 1,
         (m) => m['call_count'] = 1,
+        (m) => ((m['calls'] as List).first as Map)['user_wait_ms'] = null,
         (m) => m['user_waits'] = [
           {'start_ms': 0, 'end_ms': 10},
         ],
