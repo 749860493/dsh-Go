@@ -1,9 +1,10 @@
 package io.github.ccch1mneyyy.dsh_app.phone.benchmark
 
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWaitClock
 import java.util.PriorityQueue
 
 /** A single deterministic device timeline. Only the worker (or the idle model) advances it. */
-internal class BenchmarkClock {
+internal class BenchmarkClock : RuntimeWaitClock {
     private data class Event(val at: Long, val order: Long, val accessibility: Boolean,
         val type: String, val noise: Boolean, val apply: () -> Unit)
     data class Delivered(val atMs: Long, val type: String, val duringWait: Boolean, val fixtureNoise: Boolean)
@@ -51,6 +52,16 @@ internal class BenchmarkClock {
     }
 
     fun deliveredEvents(): List<Delivered> = delivered.toList()
+
+    override fun nowMs() = now
+    override fun stamp() = RuntimeWaitClock.Stamp(eventCount, lastEventAt)
+
+    override fun awaitChange(since: Long, deadlineMs: Long, cancelled: () -> Boolean) {
+        while (!cancelled() && eventCount == since && now < deadlineMs) {
+            val next = minOf(events.peek()?.at ?: deadlineMs, deadlineMs)
+            waitFor(next - now)
+        }
+    }
 
     /**
      * Discrete-event form of the baseline EventClock.settle contract. This does not execute
