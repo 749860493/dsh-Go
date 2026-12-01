@@ -223,6 +223,44 @@ class L2sMigrationTest {
         assertDamagedChainKeepsBacking(removeIntermediate = true)
     }
 
+    @Test fun aMissingBackingDoesNotKeepUnrelatedOrphansOrBlockDirectLaunch() {
+        file("root/gone", "lost")
+        link("root/gone", "root/other")
+        val intermediate = Files.readSymbolicLink(File(root, "root/gone").toPath())
+        Files.delete(Files.readSymbolicLink(intermediate))
+        Files.writeString(store.resolve(".l2s.unused0001.0002"), "orphan")
+        file("root/live", "keep")
+        link("root/live", "root/live2")
+
+        migrate()
+
+        assertNull(DirectLaunch.compatibilityReason(root))
+        assertEquals(emptyList<String>(), storeEntries())
+        assertEquals("keep", text("root/live"))
+        assertEquals("keep", text("root/live2"))
+        assertTrue(symlink("root/gone") && symlink("root/other"))
+        assertEquals(L2sMigration.Result.Done(0, 0), migrate())
+    }
+
+    @Test fun aMissingBackingKeepsItsNestedBackingForRecovery() {
+        file("root/a", "recoverable")
+        link("root/a", "root/b")
+        val first = Files.readSymbolicLink(File(root, "root/a").toPath())
+        val backing = Files.readSymbolicLink(first)
+        link("root/.l2s/${backing.fileName}", "root/nested")
+        val nested = Files.readSymbolicLink(backing)
+        val stored = Files.readSymbolicLink(nested)
+        Files.delete(backing)
+        Files.delete(File(root, "root/nested").toPath())
+        val before = storeEntries()
+
+        migrate()
+
+        assertEquals("recoverable", Files.readString(stored))
+        assertEquals(before, storeEntries())
+        assertEquals(DirectLaunch.INCOMPATIBLE, DirectLaunch.compatibilityReason(root))
+    }
+
     private fun assertDamagedChainKeepsBacking(removeIntermediate: Boolean) {
         file("root/staged", "recoverable")
         link("root/staged", "root/published")
