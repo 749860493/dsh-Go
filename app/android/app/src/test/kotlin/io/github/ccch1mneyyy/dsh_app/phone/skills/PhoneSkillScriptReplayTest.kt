@@ -83,6 +83,25 @@ class PhoneSkillScriptReplayTest {
         }
     }
 
+    @Test fun metadataLookupDoesNotReloadOrRetargetThePreparedScript() {
+        val s = store()
+        val saved = install(s)
+        val requested = mutableListOf<Set<String>>()
+        val prepared = PhoneSkillScriptReplay(s).prepare(saved.document.name, values) { packages ->
+            requested += packages
+            s.accept(s.putDraft(saved.document, from, saved.targetSnapshot(),
+                script = script().toMap() + ("revision" to 2)).id)
+            listOf(updated)
+        } as PhoneSkillScriptReplay.Preparation.Ready
+        assertEquals(listOf(setOf("example.shop")), requested)
+        assertEquals(saved.readFingerprint, prepared.readStamp.fingerprint)
+        assertNotEquals(prepared.readStamp.fingerprint, s.get(saved.document.name).readFingerprint)
+        val reply = prepared.settle(PhonePlanResult(PlanOutcome.NOT_FOUND, stoppedAt = 2))
+        assertTrue(reply.needsRelearn)
+        assertTrue(reply.accountingUncertain)
+        assertEquals(0L, s.get(saved.document.name).status.uses)
+    }
+
     @Test fun completePlanIsBoundDispatchedOnceAndPromotedOnDisk() {
         val s = store()
         val script = script()

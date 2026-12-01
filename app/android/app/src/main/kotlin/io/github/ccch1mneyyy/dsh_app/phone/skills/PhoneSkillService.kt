@@ -8,6 +8,7 @@ internal class PhoneSkillService(
     private val english: () -> Boolean,
     private val template: () -> String,
     private val event: (Map<String, Any?>) -> Unit,
+    private val currentApps: (Set<String>) -> List<PhoneSkillScript.App> = { emptyList() },
 ) {
     fun ui(method: String, args: Map<*, *>, store: PhoneSkillStore): Map<String, Any?> = when (method) {
         "skills.list" -> store.list().toMap(learn())
@@ -79,7 +80,9 @@ internal class PhoneSkillService(
                     }).distinctBy { it.document.name }
                 val request = PhoneSkillDrafter.prepare(template(), english(), completed.trace, targets) ?: return emptyMap()
                 val script = if (completed.planCoverageComplete) {
-                    (PhoneSkillScriptCompiler.compilePrepared(completed.trace, completed.plans) as?
+                    val packages = (completed.trace.steps.mapNotNull { it.packageName } +
+                        completed.plans.flatMap { it.result.steps.mapNotNull { step -> step.packageAfter } }).toSet()
+                    (PhoneSkillScriptCompiler.compilePrepared(completed.trace, completed.plans, currentApps(packages)) as?
                         PhoneSkillScriptCompiler.Result.Ready)?.script?.toMap()
                 } else null
                 mapOf("ticket" to runs.ticket(PhoneSkillRuns.Offer(completed.from, request, script), epoch), "prompt" to request.prompt)

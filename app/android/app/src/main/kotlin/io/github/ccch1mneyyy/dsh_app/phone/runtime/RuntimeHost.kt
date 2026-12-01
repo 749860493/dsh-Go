@@ -54,6 +54,9 @@ data class RuntimeDispatch(
     val candidates: List<PlanCandidate> = emptyList(),
     val waitEventCount: Long? = null,
     val treeNodeVisits: Long? = null,
+    /** Target facts from the action receipt, independent of a requested selector or postcondition. */
+    val targetSensitive: Boolean? = null,
+    val inputLabel: String? = null,
 )
 
 /** Platform failures return an explicit dispatch; interruption may throw and stops the plan. */
