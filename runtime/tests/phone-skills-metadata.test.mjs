@@ -15,33 +15,36 @@ const state = catalog => ({ enabled: true, catalog,
   selected: new Set(selectSkills(catalog, 'search').map(skill => skill.name)) });
 const rows = text => text.split('\n').filter(line => line.startsWith('{')).map(line => JSON.parse(line));
 
-test('the model index includes the saved script marker and parameter descriptions', () => {
+test('the model index names parameters and sends scripted skills to run', () => {
   const text = indexText(state([scripted()]));
   const [row] = rows(text);
   assert.equal(row.hasScript, true);
-  assert.deepEqual(row.scriptParameters, [{ name: 'query', label: 'Search text' }]);
+  assert.deepEqual(row.parameterNames, ['query']);
   assert.equal(row.needsRelearn, undefined);
-  assert.match(row.description, /\[脚本\]/);
-  assert.match(text, /当 skill 工具声明参数执行能力时/);
-  assert.match(text, /未声明时，继续按完整技能正文使用现有手机工具/);
+  assert.match(row.description, /\[可直接回放\]/);
+  assert.match(text, /用 run 的 skill 形式直接回放/);
+  assert.match(text, /params 按所列参数名传值/);
+  assert(!text.includes('Search text'));
 });
 
 test('full content adds only script metadata and keeps the complete original procedure', () => {
   const text = skillContent(scripted({ script: { steps: [{ text: 'NOT_MODEL_METADATA' }] } }));
-  assert.match(text, /^## 脚本元数据\n/);
-  assert.match(text, /"name":"query","label":"Search text"/);
+  assert.match(text, /^## 可直接回放\n/);
+  assert.match(text, /参数名：\["query"\]/);
+  assert.match(text, /用 run 的 skill 形式直接回放/);
+  assert(!text.includes('Search text'));
   assert(text.endsWith('\n\n' + body));
   assert(!text.includes('NOT_MODEL_METADATA'));
 });
 
-test('legacy entries keep their original body and have no parameter-execution guidance', () => {
+test('legacy entries keep their original body and have no scripted run guidance', () => {
   const skill = item(), text = indexText(state([skill])), [row] = rows(text);
   assert.equal(skillContent(skill), body);
   assert.equal(row.hasScript, undefined);
-  assert.equal(row.scriptParameters, undefined);
+  assert.equal(row.parameterNames, undefined);
   assert.equal(row.needsRelearn, undefined);
-  assert(!row.description.includes('[脚本]'));
-  assert(!text.includes('参数执行'));
+  assert(!row.description.includes('[可直接回放]'));
+  assert(!text.includes('params'));
 });
 
 test('a relearn marker is visible without changing selection or the original procedure', () => {
