@@ -236,7 +236,7 @@ void main() {
         ),
       );
       final next = jsonDecode(run.requests[1]) as Map;
-      expect(next['collected_data'], '第二批数据');
+      expect(next['collected_data'], ['[7] 仅采集到的数据', '第二批数据']);
       expect(next['steps'].join(' '), isNot(contains('数据')));
       expect(next['screens'].join(' '), isNot(contains('数据')));
       expect(run.requests.last, isNot(contains('数据')));

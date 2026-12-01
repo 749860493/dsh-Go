@@ -52,7 +52,7 @@ class PhoneOperatorContext {
   final String? hint;
   final List<String> steps = [];
   final List<String> collected = [];
-  String? _latestData;
+  final List<String> _pendingData = [];
   final List<PhoneOperatorScreen> _screens;
 
   PhoneOperatorScreen get current => _screens.last;
@@ -60,23 +60,23 @@ class PhoneOperatorContext {
   void record(String summary, PhoneOperatorScreen screen, {String? data}) {
     if (data != null && data.isNotEmpty) {
       collected.add(data);
-      _latestData = data;
+      _pendingData.add(data);
     }
     steps.add(summary.replaceAll(RegExp(r'[\r\n]+'), ' '));
     if (_screens.length == 2) _screens.removeAt(0);
     _screens.add(screen);
   }
 
-  /// Send the latest collection from the preceding round once, outside the screen history.
+  /// Send every collection from the preceding round once, outside the screen history.
   String takeModelInput() {
-    final data = _latestData;
-    _latestData = null;
+    final data = List<String>.of(_pendingData);
+    _pendingData.clear();
     return jsonEncode({
       'goal': goal,
       if (hint != null && hint!.isNotEmpty) 'hint': hint,
       'steps': steps,
       'screens': [for (final screen in _screens) screen.text],
-      if (data != null) 'collected_data': data,
+      if (data.isNotEmpty) 'collected_data': data,
     });
   }
 }
