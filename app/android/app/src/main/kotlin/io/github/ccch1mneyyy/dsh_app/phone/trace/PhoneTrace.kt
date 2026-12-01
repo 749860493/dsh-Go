@@ -172,7 +172,7 @@ class PhoneTrace(
             observePause(record.waits, state.paused, now)
             if (!state.active) {
                 record.stopped = record.stopped || state.stopped
-                record.ended = now
+                record.ended = maxOf(record.ended ?: now, now)
             }
             finish(tasks, record)
         }
