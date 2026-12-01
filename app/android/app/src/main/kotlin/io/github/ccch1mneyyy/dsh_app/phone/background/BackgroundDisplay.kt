@@ -414,6 +414,7 @@ class BackgroundDisplay internal constructor(
             isSecretField = e.isSecretField,
             isEditable = e.isEditable,
             viewId = e.viewId,
+            inputLabel = e.inputLabel,
         )
     }
 
@@ -945,6 +946,7 @@ class BackgroundDisplay internal constructor(
         val role = response.getStringArray(Proto.A_ROLE) ?: return emptyList()
         val label = response.getStringArray(Proto.A_LABEL) ?: return emptyList()
         val viewIds = response.getStringArray(Proto.A_VIEW_ID)
+        val inputLabels = response.getStringArray(Proto.A_INPUT_LABEL)
         val states = response.getStringArray(Proto.A_STATES) ?: arrayOfNulls(n)
         val flags = response.getIntArray(Proto.A_FLAGS) ?: IntArray(n)
         val region = response.getIntArray(Proto.A_REGION) ?: IntArray(n)
@@ -970,6 +972,7 @@ class BackgroundDisplay internal constructor(
                     viewId = viewIds?.getOrNull(i),
                     isScrollable = f and Proto.FLAG_SCROLLABLE != 0,
                     bounds = bounds?.let { ElementBounds(it[i * 4], it[i * 4 + 1], it[i * 4 + 2], it[i * 4 + 3]) },
+                    inputLabel = inputLabels?.getOrNull(i),
                 ),
             )
         }

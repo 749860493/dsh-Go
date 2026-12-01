@@ -56,6 +56,9 @@ data class RuntimeDispatch(
     val candidates: List<PlanCandidate> = emptyList(),
     val waitEventCount: Long? = null,
     val treeNodeVisits: Long? = null,
+    /** Target facts from the action receipt, independent of a requested selector or postcondition. */
+    val targetSensitive: Boolean? = null,
+    val inputLabel: String? = null,
     val yieldedForLocalAction: Boolean = false,
     internal val localActions: List<LocalActionResult> = emptyList(),
 )

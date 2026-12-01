@@ -59,6 +59,7 @@ internal class PhoneInterpreter(
                         waitMs, dispatch?.waitedFor ?: WaitedFor.NONE, skipped, dispatch?.output,
                         waitEventCount = if (dispatch == null) resolveEvents else addCounts(resolveEvents, dispatch.waitEventCount),
                         treeNodeVisits = if (dispatch == null) resolveNodes else addCounts(resolveNodes, dispatch.treeNodeVisits),
+                        targetSensitive = dispatch?.targetSensitive, inputLabel = dispatch?.inputLabel,
                         localActions = dispatch?.localActions.orEmpty())
                     checkpoint()
                 }

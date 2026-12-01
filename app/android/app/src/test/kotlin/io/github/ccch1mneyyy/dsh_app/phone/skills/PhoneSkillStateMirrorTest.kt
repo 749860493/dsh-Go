@@ -33,7 +33,7 @@ class PhoneSkillStateMirrorTest {
         return File(mirror, "keep.txt").apply { writeText("unowned fixture bytes") }
     }
     private fun ioFailure(action: () -> Unit) {
-        try { action(); fail("Expected mirror I/O failure") } catch (_: IOException) { }
+        try { action(); fail("Expected I/O failure") } catch (_: IOException) { }
     }
 
     @Test fun derivedMirrorFailureDoesNotKeepAuthoritativeSuspensionAndOtherSkillsUnreadable() {
@@ -84,6 +84,75 @@ class PhoneSkillStateMirrorTest {
         assertFalse(pending().exists())
     }
 
+    @Test fun restoreMirrorFailuresDoNotChangeTheVersionChosenByARetry() {
+        val original = install()
+        val updated = store().save(document.name, display = "Updated")
+        val record = File(native, "records/${document.name}.json")
+        val confirmed = record.readText()
+        val unowned = collide()
+        repeat(2) {
+            ioFailure { store().restore(document.name) }
+            assertEquals(updated, store().get(document.name))
+            assertEquals(updated.body, guest("SKILL.md").readText())
+            assertEquals(confirmed, record.readText())
+            assertEquals("unowned fixture bytes", unowned.readText())
+        }
+        val preserved = File(tmp.root, "preserved-restore-mirror")
+        Files.move(unowned.parentFile.toPath(), preserved.toPath())
+        val restored = store().restore(document.name)
+        assertEquals(original.document, restored.document)
+        assertEquals(1, restored.history.size)
+        repeat(2) { assertEquals(restored, store().get(document.name)) }
+        assertEquals("unowned fixture bytes", File(preserved, "keep.txt").readText())
+    }
+
+    @Test fun archivedRestoreCanLeaveTheMirrorAbsentUntilTheNextStatusChange() {
+        val script = mapOf("version" to 1L, "revision" to 1L,
+            "steps" to listOf(mapOf("do" to "read")), "parameters" to emptyList<Any>(), "apps" to emptyList<Any>())
+        store().let { it.accept(it.putDraft(document, from, script = script).id) }
+        val suspended = store().setEnabled(document.name, false)
+        store().delete(document.name)
+        assertFalse(guest("").exists())
+        val restored = store().restore(document.name)
+        assertEquals(document, restored.document)
+        assertEquals(script, restored.script)
+        assertEquals(suspended.status, restored.status)
+        assertEquals(restored.body, guest("SKILL.md").readText())
+        assertEquals(Json.write(script), guest("script.json").readText())
+        assertFalse(guest(".state.json").exists())
+        assertEquals(restored, store().list().skills.single())
+        val enabled = store().setEnabled(document.name, true)
+        assertEquals("trial", enabled.status.state)
+        val projected = Json.parseStrict(guest(".state.json").readText()) as Map<*, *>
+        assertEquals("trial", projected["state"])
+    }
+
+    @Test fun interruptedRestoreRecoversItsPublicationWithoutRewritingTheMirror() {
+        val original = install()
+        val updated = store().save(document.name, display = "Updated")
+        val version = File(root, "root/.dsh/skills/.archive/${document.name}/${updated.history.single()}.md")
+        Files.delete(version.toPath())
+        Files.createDirectory(version.toPath())
+        File(version, "keep.txt").writeText("archive obstacle bytes")
+        ioFailure { store().restore(document.name) }
+        assertTrue(pending().isFile)
+        assertEquals(updated.body, guest("SKILL.md").readText())
+        val unowned = collide()
+        val preserved = File(tmp.root, "preserved-archive-obstacle")
+        Files.move(version.toPath(), preserved.toPath())
+        val restored = store().list().skills.single()
+        assertEquals(original.document, restored.document)
+        assertEquals(1, restored.history.size)
+        repeat(2) {
+            assertEquals(restored, store().get(document.name))
+            assertEquals(restored, store().list().skills.single())
+        }
+        assertFalse(pending().exists())
+        assertEquals(restored.body, guest("SKILL.md").readText())
+        assertEquals("unowned fixture bytes", unowned.readText())
+        assertEquals("archive obstacle bytes", File(preserved, "keep.txt").readText())
+    }
+
     @Test fun confirmedAcceptReceiptRetiresTheDraftAfterItsMirrorError() {
         val original = install()
         val draft = store().putDraft(document.copy(display = "Accepted update"), from, original.targetSnapshot())
@@ -111,16 +180,150 @@ class PhoneSkillStateMirrorTest {
         assertEquals("unowned fixture bytes", unowned.readText())
     }
 
-    @Test fun anOlderPendingStatusCommitsBeforeReportingItsRemainingMirrorFailure() {
+    @Test fun deletedNameCanBeReusedDirectlyAfterTheMirrorObstacleIsMoved() {
+        install()
+        val unowned = collide()
+        ioFailure { store().delete(document.name) }
+        val preserved = File(tmp.root, "preserved-mirror")
+        Files.move(unowned.parentFile.toPath(), preserved.toPath())
+        val listing = store().list()
+        assertTrue(listing.skills.isEmpty())
+        assertEquals(listOf(document.name), listing.archived)
+        val draft = store().putDraft(document.copy(display = "Reused name"), from)
+        store().accept(draft.id)
+        assertEquals("Reused name", store().get(document.name).document.display)
+        assertEquals("unowned fixture bytes", File(preserved, "keep.txt").readText())
+    }
+
+    @Test fun pendingDeletionCanBeReusedAfterItsArchiveObstacleIsRemoved() {
+        install()
+        store().record(document.name, "ok", needsRelearn = true)
+        store().setEnabled(document.name, false)
+        val archive = File(root, "root/.dsh/skills/.archive")
+        val outside = tmp.newFolder("outside")
+        Files.createSymbolicLink(archive.toPath(), outside.toPath())
+        assertEquals("invalid", assertThrows(PhoneSkillProblem::class.java) {
+            store().delete(document.name)
+        }.code)
+        assertTrue(pending().isFile)
+        Files.delete(archive.toPath())
+        val listing = store().list()
+        assertTrue(listing.skills.isEmpty())
+        assertEquals(listOf(document.name), listing.archived)
+        assertTrue(outside.list()!!.isEmpty())
+        val draft = store().putDraft(document.copy(display = "Reused after recovery"), from)
+        store().accept(draft.id)
+        assertEquals("Reused after recovery", store().get(document.name).document.display)
+    }
+
+    @Test fun archivedNamesStayOccupiedWhileUnknownFilesRemain() {
+        install()
+        val unowned = collide()
+        ioFailure { store().delete(document.name) }
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertEquals("unowned fixture bytes", unowned.readText())
+        Files.move(unowned.parentFile.toPath(), File(tmp.root, "preserved-mirror").toPath())
+        val mirror = guest(".state.json").apply { writeText("external state bytes") }
+        for (file in listOf("notes.txt", "SKILL.md")) {
+            val external = guest(file).apply { writeText("external $file bytes") }
+            assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+                store().putDraft(document, from)
+            }.code)
+            assertEquals("external $file bytes", external.readText())
+            assertEquals("external state bytes", mirror.readText())
+            Files.delete(external.toPath())
+        }
+    }
+
+    @Test fun archivedMirrorDirectoriesAndLinksAreNotReclaimed() {
+        install()
+        store().delete(document.name)
+        assertTrue(guest("").mkdirs())
+        val mirror = guest(".state.json")
+        assertTrue(mirror.mkdir())
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertTrue(mirror.isDirectory)
+        Files.delete(mirror.toPath())
+        val outside = tmp.newFile("external-state").apply { writeText("external target bytes") }
+        Files.createSymbolicLink(mirror.toPath(), outside.toPath())
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertTrue(Files.isSymbolicLink(mirror.toPath()))
+        assertEquals("external target bytes", outside.readText())
+    }
+
+    @Test fun aRecreatedUnknownLoneMirrorIsPreservedWithoutAcceptingADraft() {
+        install()
+        store().delete(document.name)
+        assertFalse(guest("").exists())
+        assertTrue(guest("").mkdirs())
+        val external = "{\"state\":\"external\",\"uses\":41}"
+        val mirror = guest(".state.json").apply { writeText(external) }
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertEquals(external, mirror.readText())
+        assertTrue(store().list().drafts.isEmpty())
+    }
+
+    @Test fun aLoneMirrorWithOlderDifferentBytesIsPreserved() {
+        install()
+        val current = Json.parseStrict(guest(".state.json").readText()) as Map<*, *>
+        val legacy = Json.write(current.filterKeys { it != "needsRelearn" })
+        assertNotEquals(guest(".state.json").readText(), legacy)
+        store().delete(document.name)
+        assertTrue(guest("").mkdirs())
+        val mirror = guest(".state.json").apply { writeText(legacy) }
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertEquals(legacy, mirror.readText())
+        assertTrue(store().list().drafts.isEmpty())
+    }
+
+    @Test fun unmanagedEmptyDirectoriesAndDirectoryLinksAreNotReclaimed() {
+        store()
+        val dir = guest("")
+        assertTrue(dir.mkdirs())
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertTrue(dir.isDirectory)
+        val unownedMirror = guest(".state.json").apply { writeText("unmanaged state bytes") }
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertEquals("unmanaged state bytes", unownedMirror.readText())
+        Files.delete(unownedMirror.toPath())
+        Files.delete(dir.toPath())
+        install()
+        store().delete(document.name)
+        val outside = tmp.newFolder("outside")
+        Files.createSymbolicLink(dir.toPath(), outside.toPath())
+        assertEquals("invalid", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertTrue(Files.isSymbolicLink(dir.toPath()))
+        assertTrue(outside.isDirectory)
+        assertTrue(outside.list()!!.isEmpty())
+    }
+
+    @Test fun anOlderPendingStatusRecoversWithoutWritingTheDerivedMirror() {
         val original = install()
         val suspended = original.status.enable(false)
         val current = Json.parseStrict(File(native, "records/${document.name}.json").readText()) as Map<*, *>
         pending().writeText(Json.write(current + mapOf("body" to document.render(suspended.state, original.source, from),
             "status" to suspended.toMap(), "previous" to original.fingerprint, "statusOnly" to true)))
-        collide()
-        ioFailure { store().list() }
+        val unowned = collide()
+        assertEquals("suspended", store().list().skills.single().status.state)
         assertFalse(pending().exists())
         assertEquals("suspended", store().list().skills.single().status.state)
         assertEquals("manual", store().get(document.name).status.suspensionReason)
+        assertEquals("unowned fixture bytes", unowned.readText())
     }
 }

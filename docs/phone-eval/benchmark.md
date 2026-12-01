@@ -2,7 +2,7 @@
 
 [English](benchmark.en.md) · [评测流程](README.md)
 
-这组 JVM 基准把确定的设备屏幕、无障碍事件和模型指令脚本交给生产 `PhoneCore`，记录可重复的计数。25 个场景覆盖搜索、填表、开关、翻页、弹窗、慢换页、持续事件、同名按钮、键盘、确认拒绝、交还用户、列表收集、后台路由和文字回退边界。这是改前模拟基线，没有真机提速或成功率结论。
+这组 JVM 基准把确定的设备屏幕、无障碍事件和模型指令脚本交给生产 `PhoneCore`，记录可重复的计数。25 个场景覆盖搜索、填表、开关、翻页、弹窗、慢换页、持续事件、同名按钮、键盘、确认拒绝、交还用户、列表收集、后台路由和文字回退边界。默认运行旧等待策略；接入真实等待器的前后计数见[25 场景等待对比](wait-benchmark.md)。没有真机提速或成功率结论。
 
 ## 运行与基线
 
@@ -25,7 +25,7 @@ gradle :app:testArm64DebugUnitTest \
 |---|---|
 | `model_calls` | 脚本模型实际生成并发出的请求数；每个请求生成一个工具调用，不含最终自然语言总结。未调用真实 provider，不能与运行时物理 HTTP 请求计数混用 |
 | `screen_reads` | 模拟设备的树捕获次数，含 `target` 复核、动作前重新定位、动作后读取、稀疏树重试；不等于返回给模型的屏幕数 |
-| `wait_ms` | 假时钟推进的设备等待，含动作后静默等待、稀疏树重试及 `PhoneCore` 启动后的 `env.sleep` |
+| `wait_ms` | 假时钟 `waitFor` 推进的纯设备等待，含动作后静默等待、稀疏树重试及 `PhoneCore` 系统启动后经 `awaitRuntime` 的等待；捕获时间另计 |
 | `output_chars` | 真实 `ToolOutput.text.length` 之和（UTF-16 代码单元），含模拟驱动的固定动作回执；不含工具目录、历史重发和模型生成文本 |
 | `user_wait_ms` | 真实审批路径调用模拟 `UserGate` 时推进的时间；独立于 `wait_ms` |
 | `elapsed_ms` | 假时钟从开始到结束的差，含模型、捕获、动作、等待和用户时间；不是机器挂钟耗时 |
@@ -35,7 +35,7 @@ gradle :app:testArm64DebugUnitTest \
 | `handoffs` | 生产 `PhoneCore` 实际调用模拟交还入口的次数；不证明设备接管 UI 已出现 |
 | `ocr_calls` | 对合成识别结果调用纯 `LocalOcrBoundary` / `LocalOcrVisual` 的次数；不执行识别引擎 |
 | `events` | 到场景结束为止实际交付的合成无障碍事件数；未到时的排队事件不计 |
-| `wait_events` | 上述事件中，在设备 `waitFor` 区间交付的数量；派发、模型和用户时间内的事件不计入本列 |
+| `wait_events` | 上述事件中，在设备 `waitFor` 区间交付的数量；捕获、派发、模型和用户时间内的事件不计入本列 |
 | `noise_events` | 上述事件中，夹具显式标为无关噪声的数量；不是运行时自动判因结果 |
 
 主表魔数为 `# phone-device-benchmark-v2`，原八列保持顺序，新七列追加在末尾。事件附表魔数为 `# phone-device-benchmark-events-v1`，列为 `scenario`、`bucket_start_ms`、`event_type`、`events`、`wait_events`、`noise_events`。桶宽 1000 虚拟毫秒，从各场景起点计算，按场景、桶、类型排序；类型为 `content_changed`、`window_changed`、`text_changed`。附表只输出非零交付桶，没有场景覆盖清单；单独拿附表比较时，缺行不能推成零。主表才记录包括无事件场景在内的完整场景集合。
@@ -82,4 +82,4 @@ gradle :app:testArm64DebugUnitTest \
 
 基底 `EventClock` 直接绑定 Android 的 `SystemClock`、`Looper` 与 `Object.wait`，普通动作使用其首事件 1500 ms、静默间隔 300 ms、总上限 3000 ms 的离散事件语义。事件与截止时刻相同时，模拟器先交付该时刻事件；真实 Android 调度不保证这个顺序。模拟器没有执行 Android `EventClock`、Binder、真实输入回读、识别引擎、截图、实际后台屏或平台线程调度，不能由此推出真机速度或错误率。
 
-等待策略是模拟驱动的可替换参数。未来比较运行时等待优化时，应把新的纯 Kotlin 等待判据接入同一假时钟，保留场景事件和后置断言；只重跑这份基底等待适配器不会自动测到 Android 驱动的变化。模型批量/快档执行也需接上实际执行入口，不能直接把脚本的请求数改小。
+等待策略是模拟驱动的可替换参数。[运行时对比](wait-benchmark.md)已将生产 `RuntimeWaiter` 接入同一假时钟，保留场景事件和后置断言；默认基底策略与原资源不变。模型批量/快档执行仍需接上实际执行入口，不能直接把脚本的请求数改小。
