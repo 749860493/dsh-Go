@@ -283,7 +283,7 @@ internal object PhoneSkillScriptCompiler {
             return (choices.singleOrNull() ?: choices.filter { it.call == call && step in it.steps }.singleOrNull()
                 ?: reject(Reason.AMBIGUOUS_PARAMETER)).name
         }
-        fun text(value: Any?, step: Int): Any? {
+        fun text(value: Any?, step: Int, dropPrivate: Boolean = false): Any? {
             if (value is Map<*, *>) {
                 val old = byName[value["parameter"]] ?: reject(Reason.INVALID_INPUT)
                 return parameter(select(inputs.filter { it.exact == old.exact }, step))
@@ -292,16 +292,37 @@ internal object PhoneSkillScriptCompiler {
             val exact = scan.exact(literal)
             val matches = inputs.filter { it.exact == exact }
             if (matches.isNotEmpty()) return parameter(select(matches, step))
-            if (scan.containsPrivate(literal)) reject(Reason.PRIVATE_LITERAL)
+            if (scan.containsPrivate(literal)) {
+                if (dropPrivate) return null
+                reject(Reason.PRIVATE_LITERAL)
+            }
             return literal
         }
-        fun selector(raw: Any?, step: Int): Map<String, Any?> = objectMap(raw).mapValues { (key, value) -> when (key) {
-            "text", "desc", "view_id" -> text(value, step)
-            "role" -> if (value in ROLES) value else text(value, step)
-            "in" -> selector(value, step)
-            "index" -> value
-            else -> reject(Reason.INVALID_INPUT)
-        } }
+        fun selector(raw: Any?, step: Int): Map<String, Any?> {
+            fun project(raw: Any?): Pair<Map<String, Any?>, Boolean> {
+                val fields = linkedMapOf<String, Any?>()
+                var reduced = false
+                for ((key, value) in objectMap(raw)) when (key) {
+                    "text", "desc", "view_id" -> {
+                        val cleaned = text(value, step, dropPrivate = true)
+                        if (cleaned == null) reduced = true else fields[key] = cleaned
+                    }
+                    "role" -> fields[key] = if (value in ROLES) value else text(value, step)
+                    "in" -> {
+                        val (parent, parentReduced) = project(value)
+                        fields[key] = parent
+                        reduced = reduced || parentReduced
+                    }
+                    "index" -> fields[key] = value
+                    else -> reject(Reason.INVALID_INPUT)
+                }
+                if (listOf("text", "desc", "view_id", "role").none(fields::containsKey)) reject(Reason.EMPTY_SELECTOR)
+                // An ordinal belongs to the full predicate and its enclosing scopes.
+                if (reduced) fields.remove("index")
+                return fields to reduced
+            }
+            return project(raw).first
+        }
         fun condition(raw: Any?, step: Int): Map<String, Any?> = objectMap(raw).mapValues { (key, value) -> when (key) {
             "exists", "gone" -> selector(value, step)
             "text_equals" -> objectMap(value).let { mapOf("on" to selector(it["on"], step), "text" to text(it["text"], step)) }
