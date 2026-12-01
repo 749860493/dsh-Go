@@ -489,6 +489,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     if (!allowed() || !focusCurrent(candidate) || SystemClock.uptimeMillis() >= actionDeadline)
                         return uncertain()
                     val pasteCap = capture()
+                    val dispatchObservation = observation(pasteCap)
                     val events = clock.count
                     try {
                         val node = freshFocusNode(pasteCap, candidate) ?: return uncertain()
@@ -509,7 +510,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         "剪贴板已覆盖并尝试一次粘贴；有限回读局部一致，不证明输入因果或业务成功。旧剪贴板未备份或恢复。" // l10n:keep agent focus result
                     else "剪贴板已覆盖并尝试一次粘贴，有限回读未确认一致；不要重发或换输入方式。旧剪贴板未备份或恢复。" // l10n:keep agent focus result
                     return after(events, candidate.snapshot, candidate.generation, message,
-                        previousImage = null, ok = result.kind == FocusReadback.Kind.LOCAL_CONSISTENT)
+                        previousImage = null, ok = result.kind == FocusReadback.Kind.LOCAL_CONSISTENT,
+                        beforeDispatch = dispatchObservation)
                 }
             } catch (e: InterruptedException) {
                 Thread.currentThread().interrupt()
@@ -647,13 +649,15 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 refuseWrite(Resolved(snap, el, cap, node, hit))?.let { return it }
                 if (!observed.moreCanClick || !node.isEnabled || !allowed() || cancelled(generation) || !typedCurrent(cap))
                     return ActionResult(false, "原路线目标或权限改变，没有操作。") // l10n:keep
+                val dispatchObservation = observation(cap)
                 val events = clock.count
                 attempted = true
                 val accepted = node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                 // One actual NODE request only. False may be an in-flight timeout; no fallback/retry.
                 after(events, snap, generation,
                     if (accepted) "已尝试选择更多；以下核对仅针对公开选中状态。" else "节点请求未确认，可能已有作用，不要重试。", // l10n:keep
-                    ok = accepted, navigation = navigation, navigationPost = { post = it })
+                    ok = accepted, navigation = navigation, navigationPost = { post = it },
+                    beforeDispatch = dispatchObservation)
             } finally { cap.recycle() }
         }
     }
@@ -744,12 +748,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             val gen = abortGen
             val before = clock.count
-            val previous = latest
             try { service.startActivity(intent) } catch (e: Exception) {
                 // l10n:keep agent screen result
                 return ActionResult(false, "打开「$name」失败：${e.message ?: e.javaClass.simpleName}")
             }
-            val frontCapture = waitCapture(before, previous?.observation, gen, 800, 400,
+            val frontCapture = waitCapture(before, null, gen, 800, 400,
                 timeoutMs = 6_000, expect = { it.packageName == packageName })
             val front = frontCapture.packageName
             val snap = if (!availability().ok) {
@@ -758,7 +761,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             } else {
                 val cap = if (front == packageName) {
                     frontCapture.recycle()
-                    waitCapture(clock.count, previous?.observation, gen, 800, 400, unfinishedMs = 1_600)
+                    waitCapture(clock.count, null, gen, 800, 400, unfinishedMs = 1_600)
                 } else frontCapture
                 try { toSnapshot(publish(cap, false)) } finally { cap.recycle() }
             }
@@ -890,13 +893,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     }
                     // l10n:keep agent screen result
                     if (!out.accepted) { stop = "系统没有接受滚动，无法确认是否到底"; break }
-                    val loading = if (misses > 0) 800L else 0L
-                    pending = waitCapture(before, observation(cap), gen, 1_200 + loading, 350 + loading,
-                        timeoutMs = 3_000 + loading, progress = { next ->
-                            val nextItems = ScreenFormat.followList(ScreenFormat.index(next.windows),
-                                el.fingerprint, lastBounds)?.itemTexts
-                            !nextItems.isNullOrEmpty() && nextItems != list.itemTexts
-                        })
+                    val wait = CollectionWaitPolicy(misses > 0)
+                    pending = waitCapture(before, observation(cap), gen, wait.firstMs, wait.quietMs,
+                        timeoutMs = wait.timeoutMs, allowEarlyStable = wait.allowEarlyStable)
                 } finally { cap.recycle() }
             } } finally { pending?.recycle() }
             return CollectResult(items.list(), read, stop,
@@ -964,6 +963,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             refuseHalted { allowed() && actionSourcesAllowed(sources) }?.let { return it }
             var navigation = if (!a.long) MarkorNavigation.before(service, r.cap, r.found.ref)
                 ?.takeIf { typedCurrent(r.cap) } else null
+            val dispatchObservation = observation(r.cap)
             val before = clock.count
             val out = actuator.click(r.node, r.el.bounds, r.cap.screen, a.long) {
                 val admitted = !cancelled(gen) && allowed() && actionSourcesAllowed(sources)
@@ -973,10 +973,10 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val what = short(r.el.label.ifEmpty { r.el.role })
             // l10n:keep agent screen result
             if (!out.accepted) return after(before, r.snap, gen,
-                "系统未确认这次${if (a.long) "长按" else "点击"}「$what」完成，可能已有部分效果；请先核对新屏幕，不要直接重试。", ok = false)
+                "系统未确认这次${if (a.long) "长按" else "点击"}「$what」完成，可能已有部分效果；请先核对新屏幕，不要直接重试。", ok = false, beforeDispatch = dispatchObservation)
             // l10n:keep agent screen result
             return after(before, r.snap, gen, "已提交${if (a.long) "长按" else "点击"}「$what」。",
-                navigation = navigation.takeIf { out.via == Actuator.Via.NODE })
+                navigation = navigation.takeIf { out.via == Actuator.Via.NODE }, beforeDispatch = dispatchObservation)
         } finally { r.cap.recycle() }
     }
 
@@ -994,11 +994,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             // l10n:keep agent screen result
             if (a.text.length > 2_000) return ActionResult(false, "一次最多输入 2000 字。")
             refuseHalted(allowed)?.let { return it }
+            val dispatchObservation = observation(r.cap)
             val before = clock.count
             if (!actuator.setText(r.node, a.text) { !cancelled(gen) && allowed() }) {
                 // l10n:keep agent screen result
                 return after(before, r.snap, gen,
-                    "输入未获系统确认，输入、焦点或点击可能已产生部分效果；请先核对新屏幕，不要重复输入。", ok = false)
+                    "输入未获系统确认，输入、焦点或点击可能已产生部分效果；请先核对新屏幕，不要重复输入。", ok = false, beforeDispatch = dispatchObservation)
             }
             // Text that will be submitted must keep its spacing; display formatting is still fine.
             val got = readBack(r.node, a.text, gen, ignoreSpaces = !a.submit)
@@ -1007,7 +1008,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val match = readBackMatch(got, a.text, ignoreSpaces = !a.submit)
             if (match == ReadBackMatch.DIFFERENT || match == ReadBackMatch.UNKNOWN) {
                 return after(before, r.snap, gen, readBackMismatch(got, info(r.snap.id, r.el),
-                    currentSecret = got != null && isSecretField(r.node)), ok = false)
+                    currentSecret = got != null && isSecretField(r.node)), ok = false, beforeDispatch = dispatchObservation)
             }
             // An empty read-back is "cannot see", not a contradiction: the submit still goes ahead.
             var message = typedNote(name, match)
@@ -1020,7 +1021,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         if (isSecretField(r.node) && !lifted.secretFields) {
                             // l10n:keep agent screen result
                             return after(before, r.snap, gen,
-                                "已输入，但输入框现在属于密码或验证码等敏感字段，未发起键盘提交。请交给用户核对；不要重复输入。", ok = false)
+                                "已输入，但输入框现在属于密码或验证码等敏感字段，未发起键盘提交。请交给用户核对；不要重复输入。", ok = false, beforeDispatch = dispatchObservation)
                         }
                         if (cancelled(gen) || !allowed()) false else r.node.performAction(id)
                     }
@@ -1029,9 +1030,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 if (submitted) message += "已提交键盘上的发送 / 搜索操作。"
                 // l10n:keep agent screen result
                 else return after(before, r.snap, gen,
-                    "$message 但键盘提交未获系统确认；不要重复输入或提交，请先核对新屏幕。", ok = false)
+                    "$message 但键盘提交未获系统确认；不要重复输入或提交，请先核对新屏幕。", ok = false, beforeDispatch = dispatchObservation)
             }
-            return after(before, r.snap, gen, message)
+            return after(before, r.snap, gen, message, beforeDispatch = dispatchObservation)
         } finally { r.cap.recycle() }
     }
 
@@ -1079,9 +1080,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 }
                 // l10n:keep agent screen result
                 if (!out.accepted) return after(before, snap, gen,
-                    "系统未确认滑动完成，可能已有部分效果；请先核对新屏幕，不要直接重试。", scrolled = true, ok = false)
+                    "系统未确认滑动完成，可能已有部分效果；请先核对新屏幕，不要直接重试。", scrolled = true, ok = false, beforeDispatch = current)
                 // l10n:keep agent screen result
-                return after(before, snap, gen, "已提交${dirWord}滑动屏幕。", scrolled = true)
+                return after(before, snap, gen, "已提交${dirWord}滑动屏幕。", scrolled = true, beforeDispatch = current)
             } finally { cap.recycle() }
         }
         val res = resolve(a.screenId, targetId)
@@ -1092,15 +1093,16 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             // Without a matching node action, scroll uses a screen gesture within these bounds.
             val sources = r.cap.windows.mapNotNull { it.packageName }.toSet()
             refuseHalted { allowed() && actionSourcesAllowed(sources) }?.let { return it }
+            val dispatchObservation = observation(r.cap)
             val before = clock.count
             val out = actuator.scroll(r.node, r.el.scroll, r.el.horizontal, r.el.bounds, r.cap.screen, a.direction) {
                 !cancelled(gen) && allowed() && actionSourcesAllowed(sources)
             }
             // l10n:keep agent screen result
             if (!out.accepted) return after(before, r.snap, gen,
-                "系统未确认${dirWord}滚动完成，无法确认是否到底；可能已有部分效果，不要直接重试。", scrolled = true, ok = false)
+                "系统未确认${dirWord}滚动完成，无法确认是否到底；可能已有部分效果，不要直接重试。", scrolled = true, ok = false, beforeDispatch = dispatchObservation)
             // l10n:keep agent screen result
-            return after(before, r.snap, gen, "已提交${dirWord}滚动${if (r.el.kind == ElementKind.LIST) "列表 [${r.el.id}]" else ""}。", scrolled = true)
+            return after(before, r.snap, gen, "已提交${dirWord}滚动${if (r.el.kind == ElementKind.LIST) "列表 [${r.el.id}]" else ""}。", scrolled = true, beforeDispatch = dispatchObservation)
         } finally { r.cap.recycle() }
     }
 
@@ -1150,6 +1152,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 ?: return ActionResult(false, "滑动终点不在截图内。") // l10n:keep
         } else null
         val beforeImage: ImageObservation
+        val dispatchObservation: ScreenObservation
         val originalScope = visual.scope(snap.id)
         // Taken before verifying: a window shown after it refuses the start even when the scope is unknown.
         val transitions = visual.transitions()
@@ -1183,6 +1186,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     toSnapshot(refreshed).copy(secure = refreshed.hidden || shot?.secure == true))
             }
             beforeImage = currentImage
+            dispatchObservation = current
         } finally { cap.recycle() }
         if (cancelled(gen)) throw InterruptedException()
         // A dispatched gesture consumes the coordinates even if its callback or verification fails.
@@ -1203,20 +1207,22 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         if (!accepted) {
             val message = "系统未确认手势完成；可能已产生部分效果，请先读屏，不要直接重试。" // l10n:keep
             if (cancelled(gen)) return ActionResult(false, message)
-            return after(before, snap, gen, message, previousImage = beforeImage, ok = false)
+            return after(before, snap, gen, message, previousImage = beforeImage, ok = false, beforeDispatch = dispatchObservation)
         }
         // l10n:keep agent screen result
         val verb = when (a.gesture) { PhoneAction.CoordinateGesture.TAP -> "点击"; PhoneAction.CoordinateGesture.LONG -> "长按"; PhoneAction.CoordinateGesture.SWIPE -> "滑动" }
-        return after(before, snap, gen, "已提交${verb}截图上的 (${a.x}, ${a.y})。", previousImage = beforeImage)
+        return after(before, snap, gen, "已提交${verb}截图上的 (${a.x}, ${a.y})。", previousImage = beforeImage, beforeDispatch = dispatchObservation)
     }
 
     /** Waits for the UI to settle, reads the new screen (`+` marks) and says whether anything changed. */
     private fun after(before: Long, previous: Snapshot?, gen: Long, message: String, scrolled: Boolean = false, previousImage: ImageObservation? = actionBeforeImage, ok: Boolean = true,
-                      navigation: MarkorNavigation.Before? = null, navigationPost: ((SkillReplayPost) -> Unit)? = null): ActionResult {
+                      navigation: MarkorNavigation.Before? = null, navigationPost: ((SkillReplayPost) -> Unit)? = null,
+                      beforeDispatch: ScreenObservation? = null): ActionResult {
         if (cancelled(gen)) throw InterruptedException()
+        val observations = ActionObservations(previous?.observation, beforeDispatch)
         val cap = try {
-            waitCapture(before, previous?.observation, gen, 1_500, 300,
-                previousPoorTree = previous?.screen?.poorTree == true, typed = navigation != null,
+            waitCapture(before, observations.waitBaseline, gen, 1_500, 300,
+                previousPoorTree = observations.previousPoorTree, typed = navigation != null,
                 unfinishedMs = if (previousImage == null) 1_600 else 0)
         } catch (e: InterruptedException) { throw e } catch (e: Exception) {
             Log.w(TAG, "observation after an accepted action failed", e)
@@ -1225,7 +1231,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         }
         try {
             val snap = publish(cap, false)
-            val old = previous?.observation
+            val old = observations.published
             val observation = snap.observation
             val comparable = old != null && observation.comparableTo(old)
             val changed = old != null && observation.changedFrom(old)
@@ -1331,7 +1337,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         typed: Boolean = false,
         unfinishedMs: Long = 0,
         expect: ((Capture) -> Boolean)? = null,
-        progress: ((Capture) -> Boolean)? = null,
+        allowEarlyStable: Boolean = true,
     ): Capture {
         var cap: Capture? = null
         var progressed = false
@@ -1344,7 +1350,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     cap?.recycle()
                     cap = next
                     observation(next).also { current ->
-                        progressed = progress?.invoke(next) ?: (previous != null && !current.sameState(previous))
+                        progressed = allowEarlyStable && previous != null && !current.sameState(previous)
                     }
                 },
                 ready = { !cap!!.partial && !cap!!.truncated && !looksUnfinished(cap!!, previousPoorTree) },
