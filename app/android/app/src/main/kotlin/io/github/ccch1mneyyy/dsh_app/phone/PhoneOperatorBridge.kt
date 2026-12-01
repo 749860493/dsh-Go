@@ -3,7 +3,7 @@ package io.github.ccch1mneyyy.dsh_app.phone
 import java.util.UUID
 
 /** The engine's original MCP call drives the loop, without occupying a device execution lane between steps. */
-internal class PhoneOperatorBridge(private val clock: () -> Long) {
+internal class PhoneOperatorBridge(private val clock: () -> Long, private val traceProcessId: String? = null) {
     interface Client {
         /** A null completion means the channel could not deliver a valid Dart tool result. */
         fun start(arguments: Map<String, Any?>, complete: (ToolOutput?) -> Unit)
@@ -196,7 +196,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                     if (remaining() == 0L) return handoff(timeout())
                     val request = mutableMapOf<String, Any?>("invocation" to id, "sessionId" to caller.sessionId,
                         "taskId" to owner.taskId, "goal" to goal, "initialOutput" to output(initial), "deadlineRemainingMs" to remaining(),
-                        "supportsRun" to ("run" in PhoneToolCatalog.names))
+                        "supportsRun" to ("run" in PhoneToolCatalog.names), "traceProcessId" to traceProcessId)
                     if (hint != null) request["hint"] = hint
                     started = true
                     // Client posts to main; this orders start before a racing cancel, without waiting for Dart.

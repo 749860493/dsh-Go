@@ -51,6 +51,8 @@ class PhoneOperatorBridge {
         goal = args['goal'],
         hint = args['hint'],
         milliseconds = args['deadlineRemainingMs'];
+    // Captured with the native owner. Old hosts can still run, but their receipts cannot be joined to a trace.
+    final traceProcessId = args['traceProcessId'] is String ? args['traceProcessId'] as String : null;
     if (session is! String ||
         taskId is! int ||
         taskId <= 0 ||
@@ -134,7 +136,7 @@ class PhoneOperatorBridge {
           requestId: '$id/${++requestOrdinal}',
           nativeTaskId: taskId,
           now: requestLog.now,
-          onReceipt: requestLog.record,
+          onReceipt: (receipt) => requestLog.record(receipt, traceProcessId: traceProcessId),
         ),
         execute: (step, current, dispatch) async {
           final unlink = dispatch.onCancel(() => cancel(true));
