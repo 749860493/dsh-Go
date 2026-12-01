@@ -85,6 +85,7 @@ class PhoneOperatorBridge {
       if (notifyNative) channel.invokeMethod<bool>('operatorAbort', {'invocation': id}).ignore();
     }
 
+    final connection = PhoneOperatorModelConnection(clientFactory);
     _tasks[id] = cancel;
     final timer = Timer(budget, () => cancel(true));
     try {
@@ -139,7 +140,7 @@ class PhoneOperatorBridge {
               : rules,
           context: input,
           cancellation: round,
-          clientFactory: clientFactory,
+          connection: connection,
           requestId: '$id/${++requestOrdinal}',
           nativeTaskId: taskId,
           now: requestLog.now,
@@ -163,6 +164,7 @@ class PhoneOperatorBridge {
       return {'text': '快档启动失败，请用单步工具。\n目标：$goal\n步骤及结果：尚无已确认动作。\n最后确认的读屏资料：\n$observation', 'isError': true};
     } finally {
       timer.cancel();
+      connection.close();
       _tasks.remove(id);
     }
   }

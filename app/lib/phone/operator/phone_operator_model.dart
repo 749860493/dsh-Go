@@ -88,6 +88,30 @@ final class PhoneOperatorModelError implements Exception {
   String toString() => 'PhoneOperatorModelError($code${status == null ? '' : ', $status'})';
 }
 
+/// One operator invocation runs requests in sequence against one configured model.
+final class PhoneOperatorModelConnection {
+  PhoneOperatorModelConnection([this._createClient]);
+  final http.Client Function()? _createClient;
+  http.Client? _client;
+
+  http.Client _acquire() => _client ??= (_createClient ?? http.Client.new)();
+
+  void _discard(http.Client client) {
+    if (!identical(_client, client)) return;
+    _client = null;
+    try {
+      client.close();
+    } catch (_) {
+      // A transport cleanup error must not replace the request result or its receipt.
+    }
+  }
+
+  void close() {
+    final client = _client;
+    if (client != null) _discard(client);
+  }
+}
+
 final _requestClock = Stopwatch()..start();
 
 /// Emits only text deltas. A clean end means the provider explicitly completed
@@ -99,6 +123,7 @@ Stream<String> streamPhoneOperatorModel({
   required String context,
   required PhoneOperatorCancellation cancellation,
   http.Client Function()? clientFactory,
+  PhoneOperatorModelConnection? connection,
   Duration idleTimeout = const Duration(seconds: 45),
   String? requestId,
   int? nativeTaskId,
@@ -122,7 +147,8 @@ Stream<String> streamPhoneOperatorModel({
       ...model.headers,
     })
     ..body = jsonEncode(model.body(rules, context));
-  final client = (clientFactory ?? http.Client.new)();
+  final transport = connection ?? PhoneOperatorModelConnection(clientFactory);
+  final client = transport._acquire();
   final readTime = now ?? () => _requestClock.elapsed;
   final wire = _PhoneOperatorWire(model.protocol, requiresFinishReason: model.requiresFinishReason);
   Duration? startedAt;
@@ -130,7 +156,7 @@ Stream<String> streamPhoneOperatorModel({
   final removeCancel = cancellation.onCancel(() {
     // A terminal provider event can precede asynchronous response-body cleanup.
     if (startedAt != null && !wire.complete) abortedAt = readTime();
-    client.close();
+    transport._discard(client);
   });
   // Cancelling a subscription at a yielded delta can exit directly through finally.
   var outcome = PhoneOperatorRequestOutcome.cancelled;
@@ -163,7 +189,7 @@ Stream<String> streamPhoneOperatorModel({
     throw const PhoneOperatorModelError('network_error');
   } finally {
     removeCancel();
-    client.close();
+    if (connection == null || outcome != PhoneOperatorRequestOutcome.success) transport._discard(client);
     if (startedAt != null && onReceipt != null) {
       final receipt = PhoneOperatorRequestReceipt(
         requestId: requestId!,

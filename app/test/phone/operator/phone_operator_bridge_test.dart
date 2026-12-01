@@ -61,6 +61,17 @@ http.Response response(String records, {Map<String, Object?>? usage}) {
   return http.Response.bytes(utf8.encode('data: $event\n\ndata: [DONE]\n\n'), 200);
 }
 
+class _ClosingClient extends MockClient {
+  _ClosingClient(super.handler, this.onClose);
+  final void Function() onClose;
+
+  @override
+  void close() {
+    onClose();
+    throw StateError('fixture close failure');
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -80,6 +91,34 @@ void main() {
     bridge.dispose();
     log.dispose();
     messenger.setMockMethodCallHandler(channel, null);
+  });
+
+  test('completed rounds reuse one client only within their operator invocation', () async {
+    var clients = 0, closes = 0, posts = 0, reads = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'operatorStep') return {'text': page('s${++reads + 1}', 'Page $reads'), 'isError': false};
+      return true;
+    });
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () {
+        clients++;
+        return _ClosingClient((request) async {
+          posts++;
+          return response(posts % 4 == 0 ? '{"handoff":"finished"}\n' : '{"do":"read"}\n');
+        }, () => closes++);
+      },
+    )..attach();
+    for (final id in ['first', 'second']) {
+      final result = await push('operatorStart', start(id)) as Map;
+      expect(result['text'], contains('finished'));
+    }
+    expect(posts, 8);
+    expect(reads, 6);
+    expect(clients, 2);
+    expect(closes, 2);
+    expect(log.take(73), hasLength(8));
   });
 
   test('only the current native ordinary tap can release the next buffered action without an expectation', () async {
