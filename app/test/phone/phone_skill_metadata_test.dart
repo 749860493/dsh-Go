@@ -85,6 +85,7 @@ void main() {
     final plan = skill.script!;
     expect(plan.version, 1);
     expect(plan.revision, 2);
+    expect(plan.screen, 'main');
     expect(plan.parameters.single.name, 'query');
     expect(plan.parameters.single.label, 'Search text');
     expect(plan.steps.single, (script['steps'] as List).single);
@@ -108,6 +109,15 @@ void main() {
     expect(pending.hasScript, isTrue);
     expect(pending.scriptParameters.single.name, 'query');
     expect(pending.script!.revision, 2);
+    expect(pending.script!.screen, 'main');
     expect(pending.script!.steps.single['text'], {'parameter': 'query'});
+  });
+
+  test('saved detail and drafts preserve the background screen', () {
+    final backgroundScript = {...script, 'screen': 'background'};
+    final skill = PhoneSkill.fromMap({...saved(), 'script': backgroundScript});
+    final pending = PhoneSkillDraft.fromMap({...draft(), 'script': backgroundScript});
+    expect(skill.script!.screen, 'background');
+    expect(pending.script!.screen, 'background');
   });
 }

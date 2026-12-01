@@ -83,10 +83,12 @@ class PhoneSkillScript {
   PhoneSkillScript.fromMap(SkillWireMap map)
     : version = _field(map, 'version'),
       revision = _field(map, 'revision'),
+      screen = map['screen'] as String? ?? 'main',
       parameters = _items(map, 'parameters', (v) => PhoneSkillScriptParameter.fromMap(v as SkillWireMap)),
       steps = _items(map, 'steps', (v) => Map<Object?, Object?>.unmodifiable(v as SkillWireMap)),
       apps = _items(map, 'apps', (v) => PhoneSkillScriptApp.fromMap(v as SkillWireMap));
   final int version, revision;
+  final String screen;
   final List<PhoneSkillScriptParameter> parameters;
   final List<SkillWireMap> steps;
   final List<PhoneSkillScriptApp> apps;
