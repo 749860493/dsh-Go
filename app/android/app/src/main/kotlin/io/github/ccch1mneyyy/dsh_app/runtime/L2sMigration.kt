@@ -128,6 +128,28 @@ class L2sMigration(
             }
         })
 
+        if (within == null && danglingNames.isNotEmpty()) {
+            // A surviving name may still reach a renamed or nested backing.
+            // Leave its group in place so the evidence survives a restart.
+            Files.newDirectoryStream(store).use { entries ->
+                for (entry in entries) {
+                    val stem = backingStem(entry)
+                    val symlink = Files.isSymbolicLink(entry)
+                    val mayRecover = when {
+                        stem != null && stem in danglingNames -> true
+                        symlink -> plainBacking(entry) == null
+                        else -> stem == null || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
+                    }
+                    if (!mayRecover) continue
+                    keepOrphans = true
+                    // A recovery link can point through another group's intermediate.
+                    // If its layout is unknown, no group can safely be ruled out.
+                    val stored = if (symlink) chain(entry)?.last() ?: return Result.Done(0, 0) else entry
+                    groups.remove(stored)
+                }
+            }
+        }
+
         // Reset keeps only the selected files; actual copy failures remain retryable.
         // The full-launch spare-space requirement must not block a small kept item.
         if (within == null) {
@@ -193,16 +215,6 @@ class L2sMigration(
         // as above. Directories are not PRoot's; they stay, and so does compatible launch.
         if (keepOrphans) return Result.Done(links, 0)
         val entries = Files.newDirectoryStream(store).use { it.toList() }
-        // PRoot can rename a backing to another count before updating its
-        // intermediate. Keep it, and any layout we cannot identify, for recovery.
-        if (danglingNames.isNotEmpty() && entries.any { entry ->
-            val stem = backingStem(entry)
-            when {
-                stem != null && stem in danglingNames -> true
-                Files.isSymbolicLink(entry) -> plainBacking(entry) == null
-                else -> stem == null || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
-            }
-        }) return Result.Done(links, 0)
         val left = entries.filterNot { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }
             .sortedByDescending { Files.isSymbolicLink(it) }
         for (names in danglingNames.values) for (name in names) Files.delete(name)
