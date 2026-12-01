@@ -46,6 +46,13 @@ interface PhoneEnv {
     /** Pure native skill lookup/substitution; returned plans use the ordinary runtime. */
     fun resolvePlanSkill(name: String, params: Map<String, Any?>, owner: PhoneTasks.Owner): Either<String, PhonePlan> =
         Either.Left("当前技能没有可执行脚本，或技能计划接口尚未提供。") // l10n:keep
+    /** Same lookup, with a call-local memory callback even if preparation finishes after interruption. */
+    fun resolvePlanSkill(name: String, params: Map<String, Any?>, owner: PhoneTasks.Owner,
+                         onPrepared: (PhonePlan) -> Unit): Either<String, PhonePlan> =
+        resolvePlanSkill(name, params, owner).also { if (it is Either.Right) onPrepared(it.value) }
+    /** Synchronous projection only: the original plan is transient and must not be retained. */
+    fun recordPlanRun(owner: PhoneTasks.Owner, plan: PhonePlan, result: PhonePlanResult,
+                      traceStart: Int?, traceEnd: Int?) {}
 }
 
 /**
@@ -128,6 +135,7 @@ class PhoneCore(
         private val backgroundPlanOpen: Boolean = false,
         internal val runtimePlan: PhonePlan? = null,
         internal val runtimeOpens: Map<PlanAction.Open, Either<RuntimeDispatch, PreparedCall>> = emptyMap(),
+        internal val planCompletion: PlanCallCompletion? = null,
     ) {
         // Only Sessions reads/writes acquisition under its registry lock; never a Core-wide grant.
         internal var borrowedMainForBackgroundOpen = false
@@ -139,6 +147,9 @@ class PhoneCore(
         // A MAIN observation has no trustworthy window UID. BG open only queries the
         // selected package on MAIN before moving it; its actual target is checked by T1a.
         val unknownApp: Boolean get() = PhoneScreen.MAIN in screens && !borrowsMainForBackgroundOpen
+        internal fun closePlan(outcome: PlanOutcome = PlanOutcome.STOPPED) {
+            planCompletion?.closeOnce(PhonePlanResult(outcome, stoppedAt = 1))
+        }
     }
 
     /** Only a first claimed native Selection reaches this path; public args never construct it. */
@@ -258,13 +269,43 @@ class PhoneCore(
     }
 
     /** Sessions owns begin/callStarted; initial PM preparation runs before resource admission. */
-    internal fun prepareCall(name: String, args: Map<String, Any?>, owner: PhoneTasks.Owner): Either<ToolOutput, PreparedCall> {
-        val result = try { prepare(name, Args(args.toMap()), owner) }
+    internal fun prepareCall(name: String, args: Map<String, Any?>, owner: PhoneTasks.Owner,
+                             remainingMs: () -> Long = { MAX_TOTAL_MS }): Either<ToolOutput, PreparedCall> {
+        val completion = planCompletion(name)
+        val result = try { ownedPlanPreparation(name, owner) { prepare(name, Args(args.toMap()), owner, completion = completion) } }
         catch (_: InterruptedException) { Thread.currentThread().interrupt(); Either.Left(stoppedOut(name)) }
         catch (e: Exception) { Either.Left(failedOut(name, e)) }
         return when (result) {
-            is Either.Left -> { tasks.touch(owner); Either.Left(output(name, owner, result.value)) }
+            is Either.Left -> {
+                val terminal = if (completion != null && remainingMs() <= 0) {
+                    val message = "本次手机调用总期限已到，计划尚未开始执行。" // l10n:keep agent deadline result
+                    Out("", error = true, summary = name, decision = "timeout",
+                        planResult = PhonePlanResult(PlanOutcome.TIMEOUT, stoppedAt = 1, message = message))
+                } else result.value
+                completion?.closeOnce(terminal.planResult ?: PhonePlanResult(runtimeOutcome(terminal), stoppedAt = 1))
+                tasks.touch(owner)
+                Either.Left(output(name, owner, terminal))
+            }
             is Either.Right -> result
+        }
+    }
+
+    /** Skill IO waits before a screen worker exists. Stop the exact waiting call, without
+     * retaining a pool thread or interrupting its successor after preparation detaches. */
+    private fun <T> ownedPlanPreparation(name: String, owner: PhoneTasks.Owner, block: () -> T): T {
+        if (name != PhoneToolCatalog.RUN) return block()
+        val lock = Any()
+        var runner: Thread? = Thread.currentThread()
+        val changed: (PhoneTasks.Snapshot) -> Unit = {
+            if (!tasks.isCurrent(owner)) synchronized(lock) { runner?.interrupt() }
+        }
+        tasks.addListener(changed)
+        try {
+            if (!tasks.isCurrent(owner)) throw InterruptedException()
+            return block()
+        } finally {
+            synchronized(lock) { runner = null }
+            tasks.removeListener(changed)
         }
     }
 
@@ -297,7 +338,11 @@ class PhoneCore(
 
     private fun runCall(name: String, args: Args, callOwner: AtomicReference<PhoneTasks.Owner?>, prepared: PreparedCall? = null,
                         executionWorker: SerialWorker = worker, remainingMs: () -> Long = { MAX_TOTAL_MS }): ToolOutput {
-        if (prepared?.replay == null) rejection(name)?.let { return it }
+        val completion = prepared?.planCompletion ?: planCompletion(name)
+        if (prepared?.replay == null) rejection(name)?.let {
+            completion?.closeOnce(PhonePlanResult(PlanOutcome.STOPPED, stoppedAt = 1))
+            return it
+        }
         val progress = AtomicReference<RuntimeProgress?>(
             if (name == PhoneToolCatalog.RUN) RuntimeProgress(1, null, emptyList()) else null)
         val systemReceipt = AtomicReference<Out?>(null)
@@ -305,7 +350,8 @@ class PhoneCore(
         val outcome = if (remaining <= 0) SerialWorker.Outcome.TimedOut(queued = true) else
             executionWorker.run(budgetMs(name), remaining, owner = tasks) { scope ->
                 if (remainingMs() <= 0) throw InterruptedException()
-                execute(name, args, scope, callOwner, prepared, progress::set, systemReceipt::set)
+                execute(name, args, scope, callOwner, prepared, progress = progress::set,
+                    systemReceipt = systemReceipt::set, completion = completion)
             }
         val owner = callOwner.get()
         if (owner != null && name in TRACE_ACTIONS && outcome !is SerialWorker.Outcome.Done) {
@@ -341,8 +387,14 @@ class PhoneCore(
             out.copy(text = if (name == PhoneToolCatalog.RUN) "" else
                 listOf(out.text, local).filter { it.isNotEmpty() }.joinToString("\n"), planResult = result)
         }
-        return output(name, owner, interrupted ?: out)
+        val terminal = interrupted ?: out
+        return try { output(name, owner, terminal) } finally {
+            completion?.closeOnce(terminal.planResult ?: PhonePlanResult(runtimeOutcome(terminal), stoppedAt = 1))
+        }
     }
+
+    private fun planCompletion(name: String): PlanCallCompletion? = if (name != PhoneToolCatalog.RUN) null else
+        PlanCallCompletion({ owner -> skillTrace.snapshot(owner)?.steps?.size }, env::recordPlanRun)
 
     private fun failedOut(name: String, error: Throwable) = Out(
         // l10n:keep agent tool result
@@ -418,7 +470,8 @@ class PhoneCore(
 
     private fun execute(name: String, a: Args, scope: SerialWorker.Scope, callOwner: AtomicReference<PhoneTasks.Owner?>,
                         prepared: PreparedCall?, progress: ((RuntimeProgress) -> Unit)? = null,
-                        systemReceipt: ((Out) -> Unit)? = null): Out {
+                        systemReceipt: ((Out) -> Unit)? = null,
+                        completion: PlanCallCompletion? = null): Out {
         val admitted = callOwner.get()
         val owner = admitted ?: when (val b = tasks.begin()) {
             is PhoneTasks.Begin.Refused -> return Out(b.message + "。", error = true, summary = name, decision = "stopped")
@@ -453,7 +506,7 @@ class PhoneCore(
             val refreshMain = name == PhoneToolCatalog.INTENT ||
                 (name == PhoneToolCatalog.OPEN && a.bool("background") != true)
             val call = if (prepared != null && !refreshMain) prepared else when (
-                val result = prepare(name, a, owner, prepared?.requestedApp)
+                val result = prepare(name, a, owner, prepared?.requestedApp, completion)
             ) {
                 is Either.Left -> return result.value
                 is Either.Right -> result.value
@@ -492,7 +545,8 @@ class PhoneCore(
 
     private fun literalParameter(name: String) = if (name == PhoneToolCatalog.TYPE) "target_text" else "text"
 
-    private fun parseRuntimePlan(name: String, a: Args, owner: PhoneTasks.Owner? = null): PhonePlan {
+    private fun parseRuntimePlan(name: String, a: Args, owner: PhoneTasks.Owner? = null,
+                                 completion: PlanCallCompletion? = null): PhonePlan {
         if (name == PhoneToolCatalog.RUN) {
             if (!a.provided("skill")) return PhonePlanParser.parse(a.map)
             if (!a.onlyKeys("skill", "params")) throw PlanParseException("run", "skill/params与普通计划字段不能同时使用") // l10n:keep
@@ -502,7 +556,9 @@ class PhoneCore(
                 ?: throw PlanParseException("params", "需要对象") else emptyMap<String, Any?>() // l10n:keep
             if (raw.keys.any { it !is String }) throw PlanParseException("params", "参数名需要字符串") // l10n:keep
             val active = owner ?: tasks.activeOwner() ?: throw PlanParseException("skill", "当前任务未开始") // l10n:keep
-            return when (val resolved = env.resolvePlanSkill(skill, raw.entries.associate { it.key as String to it.value }, active)) {
+            return when (val resolved = env.resolvePlanSkill(skill, raw.entries.associate { it.key as String to it.value }, active) {
+                completion?.bind(active, it)
+            }) {
                 is Either.Left -> throw PlanParseException("skill", resolved.value)
                 is Either.Right -> resolved.value
             }
@@ -584,6 +640,7 @@ class PhoneCore(
 
     private fun runPlan(call: PreparedCall, scope: SerialWorker.Scope, owner: PhoneTasks.Owner, legacy: Boolean = false,
                         progress: ((RuntimeProgress) -> Unit)? = null, systemReceipt: ((Out) -> Unit)? = null): Out {
+        if (call.planCompletion?.begin() == false) return stoppedOut(PhoneToolCatalog.RUN)
         val plan = checkNotNull(call.runtimePlan)
         val started = env.nowMs()
         val waitedBefore = scope.waited.get()
@@ -1010,12 +1067,13 @@ class PhoneCore(
         }
 
     private fun prepare(name: String, a: Args, owner: PhoneTasks.Owner,
-                        selectedApp: AppEntry? = null): Either<Out, PreparedCall> {
+                        selectedApp: AppEntry? = null, completion: PlanCallCompletion? = null): Either<Out, PreparedCall> {
         if (!current(owner)) return Either.Left(stoppedOut(name))
         if (name == PhoneToolCatalog.RUN || name in LITERAL_TOOLS && a.provided(literalParameter(name))) {
-            val plan = try { parseRuntimePlan(name, a, owner) } catch (e: PlanParseException) {
+            val plan = try { parseRuntimePlan(name, a, owner, completion) } catch (e: PlanParseException) {
                 return Either.Left(Out(e.message ?: "计划参数不正确。", error = true, decision = "refused:arguments")) // l10n:keep
             }
+            if (!a.provided("skill")) completion?.bind(owner, plan)
             val opens = plan.steps.map { it.action }.filterIsInstance<PlanAction.Open>().associateWith { action ->
                 when (val prepared = prepare(PhoneToolCatalog.OPEN, openArgs(action, plan.screen), owner)) {
                     is Either.Left -> Either.Left(RuntimeDispatch(outcome = runtimeOutcome(prepared.value), message = prepared.value.text))
@@ -1025,7 +1083,7 @@ class PhoneCore(
             val apps = opens.values.mapNotNull { (it as? Either.Right)?.value?.knownApp }.toSet()
             return Either.Right(PreparedCall(name, a, owner, planScreens(plan), plannedApps = apps,
                 backgroundPlanOpen = plan.screen == PhoneScreen.BACKGROUND && opens.isNotEmpty(),
-                runtimePlan = plan, runtimeOpens = opens))
+                runtimePlan = plan, runtimeOpens = opens, planCompletion = completion))
         }
         val screens = when (val route = requiredScreens(name, a)) {
             is Either.Left -> return Either.Left(Out(route.value, error = true))
