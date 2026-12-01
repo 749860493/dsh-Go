@@ -225,8 +225,8 @@ def load_runtime_counters(path):
     require(data.get("completed") is True, "runtime_task_not_complete")
     task_id, trace_id = data.get("task_id"), data.get("trace_id")
     require(task_id is None or integer(task_id), "invalid_runtime_identity")
-    require(isinstance(trace_id, str) and re.fullmatch(r"[a-f0-9-]{36}-(0|[1-9][0-9]{0,15})", trace_id)
-            and opaque_id(trace_id[:36]) and (task_id is None or trace_id[37:] == str(task_id)),
+    require(isinstance(trace_id, str) and re.fullmatch(r"[a-f0-9-]{36}-[1-9][0-9]{0,18}", trace_id)
+            and opaque_id(trace_id[:36]),
             "invalid_runtime_identity")
     metrics = data.get("metrics")
     require(isinstance(metrics, dict) and set(metrics) == set(METRICS), "invalid_runtime_metrics")

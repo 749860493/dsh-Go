@@ -118,7 +118,7 @@ Version 1 exports have these top-level fields:
 - `elapsed_ms`, `phone_ms`, `user_wait_ms`, `model_engine_ms`, `model_ms`, `engine_model_ms`, `tool_calls`.
 - `calls`, `model_requests`.
 
-`trace_id` combines a native process UUID with a task number; `task_id` may be null. Counters must be null or integers from 0 through `2^53-1`. The importer rejects unsealed tasks, unknown versions/top-level fields, duplicate JSON keys, NaN/Infinity, boolean/fractional counters and files larger than 16 MiB. Only the four counters are projected into the existing event protocol; step details are not copied. Existing `validate` rules for fields, sources, ordering, duplicates and postconditions remain intact.
+`trace_id` combines a native process UUID with an independent trace sequence; `task_id` may be null. Counters must be null or integers from 0 through `2^53-1`. The importer rejects unsealed tasks, unknown versions/top-level fields, duplicate JSON keys, NaN/Infinity, boolean/fractional counters and files larger than 16 MiB. Only the four counters are projected into the existing event protocol; step details are not copied. Existing `validate` rules for fields, sources, ordering, duplicates and postconditions remain intact.
 
 `model_scope=engine_turn` means model counters cover a completely correlated engine turn. Missing boundary events, usage or continuous event evidence remain unknown. `elapsed_scope=native_task` measures the first native tool through native task completion and excludes model waiting before that first tool. Imported events always use `at_ms=null`; phone monotonic timestamps are never mixed with evaluation timestamps. Evaluation elapsed time still requires `start/end` from one timing source and remains unknown without that evidence.
 

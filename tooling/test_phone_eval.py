@@ -317,7 +317,7 @@ class PhoneEvalTest(unittest.TestCase):
     def test_import_rejects_partial_invalid_and_fabricated_safety_counters(self):
         variants = [self.runtime_export(**change) for change in (
             {"completed": False}, {"completed": 1}, {"schema_version": True}, {"schema_version": 2},
-            {"source": "simulation"}, {"trace_id": "private-test"}, {"task_id": True}, {"task_id": 8},
+            {"source": "simulation"}, {"trace_id": "private-test"}, {"task_id": True},
             {"screen_text": "private-test"}, {"metrics": []})]
         for name in ev.RUNTIME_METRICS:
             for value in (-1, True, 1.5, 2**53, "private-test", [], {}):
@@ -345,6 +345,10 @@ class PhoneEvalTest(unittest.TestCase):
             export.write_text(json.dumps(data))
             ev.import_runtime(path, export, start["run_id"], self.cases)
             self.assertEqual([e["value"] for e in ev.read_events(path)[1:]], [0, 2**53 - 1, 0, None])
+            # Trace sequence and native task identity are independent; refused calls may have no task.
+            data["task_id"] = 8
+            export.write_text(json.dumps(data))
+            self.assertEqual(ev.load_runtime_counters(export), {name: data["metrics"][name] for name in ev.RUNTIME_METRICS})
 
     def test_import_does_not_duplicate_replace_or_append_after_end(self):
         with tempfile.TemporaryDirectory() as directory:

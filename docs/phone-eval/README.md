@@ -122,7 +122,7 @@ python3 tooling/phone_eval.py validate /本机工作目录/runs.jsonl
 - `elapsed_ms`、`phone_ms`、`user_wait_ms`、`model_engine_ms`、`model_ms`、`engine_model_ms`、`tool_calls`。
 - `calls`、`model_requests`。
 
-`trace_id` 由原生进程随机 UUID 和任务编号构成；`task_id` 可为 null。计数必须为 null 或 0 到 `2^53-1` 的整数。导入拒绝未封存任务、未知版本/顶层字段、重复 JSON 键、NaN/Infinity、布尔/小数计数和大于16MiB的文件。只将四项计数投影为原协议事件；逐步明细不透传，原 `validate` 的字段、来源、顺序、重复和后置核验规则保持不变。
+`trace_id` 由原生进程随机 UUID 和独立的流水序号构成；`task_id` 可为 null。计数必须为 null 或 0 到 `2^53-1` 的整数。导入拒绝未封存任务、未知版本/顶层字段、重复 JSON 键、NaN/Infinity、布尔/小数计数和大于16MiB的文件。只将四项计数投影为原协议事件；逐步明细不透传，原 `validate` 的字段、来源、顺序、重复和后置核验规则保持不变。
 
 `model_scope=engine_turn` 表示模型计数覆盖已完整关联的引擎回合；缺起止事件、用量或连续事件证据时保留未知。`elapsed_scope=native_task` 的时间从首个原生工具到原生任务结束，不包含首个工具之前的模型等待。导入事件的 `at_ms` 一律 null，不把手机单调时钟与评测记录的时钟拼接。评测总耗时仍需同一计时来源的 `start/end`；没有证据时保持未知。
 
