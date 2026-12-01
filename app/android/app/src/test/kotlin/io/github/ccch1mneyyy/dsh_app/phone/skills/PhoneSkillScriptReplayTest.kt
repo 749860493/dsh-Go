@@ -271,6 +271,35 @@ class PhoneSkillScriptReplayTest {
         }
     }
 
+    @Test fun finalReadRefusalHasNoInventedFailedInstructionAndScoresOnce() {
+        val s = store()
+        val saved = install(s)
+        val ready = PhoneSkillScriptReplay(s).prepare(saved.document.name, values) as PhoneSkillScriptReplay.Preparation.Ready
+        val result = PhonePlanResult(PlanOutcome.DENIED, steps = listOf("open", "tap", "type").mapIndexed { index, action ->
+            PlanStepResult(index + 1, action)
+        })
+        val reply = ready.settle(result)
+        assertEquals(script().steps, reply.completed)
+        assertNull(reply.failed)
+        assertTrue(reply.remaining.isEmpty())
+        assertSame(reply, ready.settle(result))
+        assertEquals(1L, status(saved.document.name).uses)
+        assertEquals(listOf("void"), status(saved.document.name).recent)
+    }
+
+    @Test fun retiredOriginClosesTheExactReadyWithoutTouchingStorage() {
+        val s = store()
+        val saved = install(s)
+        val ready = PhoneSkillScriptReplay(s).prepare(saved.document.name, values) as PhoneSkillScriptReplay.Preparation.Ready
+        assertEquals(PhoneSkillReadStamp(saved.document.name, saved.readFingerprint), ready.readStamp)
+        val before = record(saved.document.name).readText()
+        ready.closeWithoutAccounting()
+        ready.closeWithoutAccounting()
+        assertThrows(IllegalStateException::class.java) { ready.settle(PhonePlanResult(PlanOutcome.DONE)) }
+        assertEquals(before, record(saved.document.name).readText())
+        assertEquals(0L, status(saved.document.name).uses)
+    }
+
     @Test fun changedVersionOrSignatureDoesNotBlockAndDeviationPersistsRelearning() {
         val s = store()
         for (current in listOf(updated, reinstalled)) {
