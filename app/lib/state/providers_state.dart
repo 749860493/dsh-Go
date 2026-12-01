@@ -541,8 +541,7 @@ final providerListViewProvider = Provider.autoDispose<ReadListView<CachedProvide
 /// while the local engine is active are also kept on the phone for
 /// self-heal; keys for a remote host stay on that host only.
 class ProviderActions {
-  ProviderActions(this._ref, {PhoneOperatorCredentialStore bindingStore = const PhoneOperatorCredentialStore()})
-    : _bindingStore = bindingStore;
+  ProviderActions(this._ref, {this._bindingStore = const PhoneOperatorCredentialStore()});
 
   final PhoneOperatorCredentialStore _bindingStore;
 

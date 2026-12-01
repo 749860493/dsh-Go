@@ -6,77 +6,71 @@ import 'package:dsh_client/dsh_client.dart';
 
 import 'phone_operator_model.dart';
 
-/// Resolves only the calling local engine's selected route. A key held solely
-/// by a host or subscription is unavailable to the direct phone request.
-PhoneOperatorModel? resolvePhoneOperatorModel({
-  required ModelSelection selection,
-  required ModelCatalog catalog,
-  required String officialKey,
-  bool officialRouteVerified = false,
-  ProviderSettings? providers,
-  Map<String, String> providerKeys = const {},
-  PhoneOperatorCredentialBinding? keyBinding,
-  Map<String, Object?> providerCompat = const {},
-}) {
-  if (!catalog.models.any((model) => model.provider == selection.provider && model.id == selection.model)) return null;
-  if (selection.provider == 'deepseek-official') {
-    if (!officialRouteVerified || officialKey.trim().isEmpty) return null;
-    return PhoneOperatorModel(
-      endpoint: Uri.parse('https://api.deepseek.com/anthropic/v1/messages'),
-      protocol: PhoneOperatorProtocol.messages,
-      model: selection.model,
-      apiKey: officialKey.trim(),
-      supportsImages: selection.model == 'deepseek-flash',
-    );
-  }
-  final profile = providers?.byRoute(selection.provider);
-  if (profile == null || !profile.handDeclared || (profile.apiKeyEnv?.trim().isEmpty ?? true)) return null;
-  final declared = profile.models.where((model) => model.id == selection.model).firstOrNull;
-  if (declared == null) return null;
-  final endpoint = phoneOperatorEndpoint(profile.protocol!, profile.baseUrl!);
-  if (endpoint == null) return null;
-  final key = providerKeys[profile.route];
-  if (key == null || key.trim().isEmpty || keyBinding?.matches(profile, key) != true) return null;
-  final protocol = switch (profile.protocol!) {
-    ProviderApi.anthropicMessages => PhoneOperatorProtocol.messages,
-    ProviderApi.openaiCompletions => PhoneOperatorProtocol.completions,
-    ProviderApi.openaiResponses => PhoneOperatorProtocol.responses,
-  };
-  final modelCompat = declared.extra['compat'];
-  final compat = {
-    ..._knownCompatibility(endpoint),
-    ...providerCompat,
-    if (modelCompat is Map<String, Object?>) ...modelCompat,
-  };
-  final off = _thinkingOff(profile.protocol!, declared, compat);
-  if (off == null) return null;
-  final maxTokensField = compat['maxTokensField'];
-  final limit = math.min(800, declared.maxTokens ?? profile.defaultMaxTokens ?? 800);
-  if (limit <= 0) return null;
-  final openRouterRouting = compat['openRouterRouting'];
-  final gateway = compat['vercelGatewayRouting'];
-  final completionsOptions = <String, Object?>{
-    if (openRouterRouting is Map<String, Object?>) 'provider': openRouterRouting,
-    if (gateway is Map && (gateway['only'] != null || gateway['order'] != null))
-      'providerOptions': {
-        'gateway': {'only': ?gateway['only'], 'order': ?gateway['order']},
-      },
-  };
+PhoneOperatorModel? officialPhoneOperatorModel(ModelInfo model, String key, {required bool verified}) {
+  if (!verified || key.trim().isEmpty || model.provider != 'deepseek-official') return null;
   return PhoneOperatorModel(
-    endpoint: endpoint,
-    protocol: protocol,
-    model: selection.model,
-    apiKey: key,
-    headers: profile.headers,
-    thinkingOff: off,
-    maxTokensField: maxTokensField == 'max_tokens' ? 'max_tokens' : 'max_completion_tokens',
-    maxOutputTokens: limit,
-    supportsStore: compat['supportsStore'] != false,
-    supportsUsageInStreaming: compat['supportsUsageInStreaming'] != false,
-    requiresFinishReason: compat['supportsFinishReason'] != false,
-    completionsOptions: completionsOptions,
-    supportsImages: declared.acceptsImages(routeDefault: profile.defaultInput ?? const ['text']),
+    endpoint: Uri.parse('https://api.deepseek.com/anthropic/v1/messages'),
+    protocol: ProviderApi.anthropicMessages,
+    model: model.id,
+    apiKey: key.trim(),
+    supportsImages: model.id == 'deepseek-flash',
   );
+}
+
+bool keyedPhoneOperatorRoute(ProviderProfile profile) =>
+    profile.handDeclared && (profile.apiKeyEnv?.trim().isNotEmpty ?? false);
+
+/// Verify this local credential once per route. Each lookup takes an entry from the actual host catalog.
+typedef PhoneOperatorModelLookup = PhoneOperatorModel? Function(ModelInfo model);
+
+PhoneOperatorModelLookup? bindPhoneOperatorRoute(
+  ProviderProfile profile,
+  String? key,
+  PhoneOperatorCredentialBinding? binding,
+  Map<String, Object?> providerCompat,
+) {
+  if (key == null || key.trim().isEmpty || !keyedPhoneOperatorRoute(profile)) return null;
+  final endpoint = binding?.endpointFor(profile, key);
+  if (endpoint == null) return null;
+  final protocol = profile.protocol!;
+  final compat = {..._knownCompatibility(endpoint), ...providerCompat};
+  // First declared model wins, as in the engine settings lookup.
+  final declaredById = {for (final item in profile.models.reversed) item.id: item};
+  return (model) {
+    final declared = declaredById[model.id];
+    if (model.provider != profile.route || declared == null) return null;
+    final modelCompat = declared.extra['compat'];
+    final options = modelCompat is Map<String, Object?> ? {...compat, ...modelCompat} : compat;
+    final off = _thinkingOff(protocol, declared, options);
+    if (off == null) return null;
+    final maxTokensField = options['maxTokensField'];
+    final limit = math.min(800, declared.maxTokens ?? profile.defaultMaxTokens ?? 800);
+    if (limit <= 0) return null;
+    final openRouterRouting = options['openRouterRouting'];
+    final gateway = options['vercelGatewayRouting'];
+    final completionsOptions = <String, Object?>{
+      if (openRouterRouting is Map<String, Object?>) 'provider': openRouterRouting,
+      if (gateway is Map && (gateway['only'] != null || gateway['order'] != null))
+        'providerOptions': {
+          'gateway': {'only': ?gateway['only'], 'order': ?gateway['order']},
+        },
+    };
+    return PhoneOperatorModel(
+      endpoint: endpoint,
+      protocol: protocol,
+      model: model.id,
+      apiKey: key,
+      headers: profile.headers,
+      thinkingOff: off,
+      maxTokensField: maxTokensField == 'max_tokens' ? 'max_tokens' : 'max_completion_tokens',
+      maxOutputTokens: limit,
+      supportsStore: options['supportsStore'] != false,
+      supportsUsageInStreaming: options['supportsUsageInStreaming'] != false,
+      requiresFinishReason: options['supportsFinishReason'] != false,
+      completionsOptions: completionsOptions,
+      supportsImages: declared.acceptsImages(routeDefault: profile.defaultInput ?? const ['text']),
+    );
+  };
 }
 
 // Match known endpoint defaults of the locked pi-ai adapter; explicit route
@@ -227,13 +221,16 @@ final class PhoneOperatorCredentialBinding {
     );
   }
 
-  bool matches(ProviderProfile profile, String key) =>
-      profile.protocol != null &&
-      endpoint == phoneOperatorEndpoint(profile.protocol!, profile.baseUrl ?? '')?.toString() &&
-      api == profile.api &&
-      keyRef == profile.apiKeyEnv &&
-      headersDigest == _headersDigest(profile.headers) &&
-      digest == sha256.convert(utf8.encode(key)).toString();
+  Uri? endpointFor(ProviderProfile profile, String key) {
+    final protocol = profile.protocol;
+    if (protocol == null || api != profile.api || keyRef != profile.apiKeyEnv) return null;
+    final destination = phoneOperatorEndpoint(protocol, profile.baseUrl ?? '');
+    return destination?.toString() == endpoint &&
+            headersDigest == _headersDigest(profile.headers) &&
+            digest == sha256.convert(utf8.encode(key)).toString()
+        ? destination
+        : null;
+  }
 
   static String _headersDigest(Map<String, String> headers) {
     final normalized = {for (final entry in headers.entries) entry.key.toLowerCase(): entry.value};

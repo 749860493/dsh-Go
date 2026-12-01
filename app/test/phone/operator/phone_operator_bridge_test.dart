@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dsh_client/dsh_client.dart' show ProviderApi;
 import 'package:dsh_app/phone/operator/phone_operator_bridge.dart';
 import 'package:dsh_app/phone/operator/phone_operator_model.dart';
 import 'package:dsh_app/phone/operator/phone_operator_receipts.dart';
@@ -13,7 +14,7 @@ import 'package:http/testing.dart';
 const channel = PhoneOperatorBridge.channel;
 final model = PhoneOperatorModel(
   endpoint: Uri.parse('https://example.invalid/v1/chat/completions'),
-  protocol: PhoneOperatorProtocol.completions,
+  protocol: ProviderApi.openaiCompletions,
   model: 'mobile',
   apiKey: '',
 );

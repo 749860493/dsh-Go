@@ -43,16 +43,16 @@ class PhoneOperatorLegacy {
     bool redactReceipt = false,
     String? interjection,
   }) async {
-    final frame = _Frame.parse(output.text);
-    if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, frame?.screen ?? last);
+    final frame = _Frame.parse(output.text, fromRead: fromRead);
+    if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, frame ?? last);
     // SafetyGate can replace an entire screen with a short native refusal, including after a successful action.
     if (output.text.startsWith('用户插话：「')) {
       // Every queued interjection is drained into this receipt. A message can
       // itself contain a closing quote, so take the whole native prefix.
-      final screenStart = frame == null ? -1 : output.text.lastIndexOf(frame.screen.text);
+      final screenStart = frame == null ? -1 : output.text.lastIndexOf(frame.text);
       final end = output.text.lastIndexOf('」\n\n', screenStart < 0 ? output.text.length : screenStart);
       final message = interjection ?? (end < 0 ? '用户在任务中插话，请核对后继续' : output.text.substring(0, end + 1)); // l10n:keep
-      return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, frame?.screen ?? last, detail: message);
+      return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, frame ?? last, detail: message);
     }
     final secure = RegExp(r'(?:^|\n)屏幕 [sb]\d+[^\n]*\n安全窗口（禁止截屏 / 读取）。要操作请 handoff。(?:$|\n)').hasMatch(output.text);
     final protected =
@@ -61,7 +61,7 @@ class PhoneOperatorLegacy {
     if (secure || protected) {
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.sensitive,
-        frame?.screen ?? PhoneOperatorScreen(''),
+        frame ?? PhoneOperatorScreen(''),
         detail: '原生读屏报告受保护页面，已交还',
       ); // l10n:keep
     }
@@ -71,7 +71,7 @@ class PhoneOperatorLegacy {
         '这是密码 / 验证码一类的输入框，DSH 不替用户点或填。请用 handoff 让用户自己来。',
         '这是密码框，DSH 不代填。请用 handoff 让用户自己输入。',
       }.contains(reason)) {
-        return PhoneOperatorStepResult(PhoneOperatorOutcome.sensitive, frame?.screen ?? last, detail: reason);
+        return PhoneOperatorStepResult(PhoneOperatorOutcome.sensitive, frame ?? last, detail: reason);
       }
       final outcome = output.text.startsWith('这一条手机动作已取消，没有执行')
           ? PhoneOperatorOutcome.denied
@@ -80,14 +80,14 @@ class PhoneOperatorLegacy {
           : PhoneOperatorOutcome.unknown;
       return PhoneOperatorStepResult(
         outcome,
-        frame?.screen ?? last,
+        frame ?? last,
         detail: [
           if (!redactReceipt && output.text.isNotEmpty && !output.text.startsWith('屏幕 ')) output.text.split('\n').first,
           frame == null ? '原生调用未成功；所附为上次读屏，勿重试动作' : '原生调用未成功，勿重试动作',
         ].join(' '),
       ); // l10n:keep
     }
-    if (frame != null) return PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame.screen);
+    if (frame != null) return PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame);
     if (fromRead) {
       return PhoneOperatorStepResult(PhoneOperatorOutcome.unknown, last, detail: '未取得完整的当前屏幕'); // l10n:keep
     }
@@ -118,7 +118,7 @@ class PhoneOperatorLegacy {
     PhoneOperatorScreen current,
     PhoneOperatorCancellation task,
   ) async {
-    final before = _Frame.parse(current.text);
+    final before = current is _Frame ? current : _Frame.parse(current.text);
     if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, current);
     if (before == null) {
       return PhoneOperatorStepResult(PhoneOperatorOutcome.unknown, current, detail: '当前屏幕不完整'); // l10n:keep
@@ -129,8 +129,7 @@ class PhoneOperatorLegacy {
     // MainScreenDriver caps settling at 3000 ms and retries weak captures every 400 ms.
     // Ordinary postconditions use the already-settled native result without an added delay.
     final limit = json['timeout_ms'] as int? ?? (wait ? 3000 : 0);
-    // PhoneCore.MAX_TOTAL_MS caps a single invocation, including time waiting on its owner.
-    final timeout = Duration(milliseconds: limit.clamp(0, 640000));
+    final timeout = Duration(milliseconds: limit);
     var started = _now();
     _Element? target;
     var screen = current;
@@ -141,7 +140,7 @@ class PhoneOperatorLegacy {
         if (wait) json['until'] as Map<String, Object?>,
         if (json.containsKey('expect')) json['expect'] as Map<String, Object?>,
       ];
-      var checkDeadline = conditions.isNotEmpty && limit > 0;
+      final checkDeadline = conditions.isNotEmpty && limit > 0;
       final selector = json['on'] as Map<String, Object?>?;
       if (selector != null) {
         target = _target(before, selector);
@@ -176,7 +175,6 @@ class PhoneOperatorLegacy {
         final output = await call(step.action, args);
         // Native confirmation and action settling precede the condition wait.
         started = _now();
-        checkDeadline = checkDeadline && _Frame.parse(output.text) == null;
         String? interjection;
         if (step.action == 'collect' && !output.isError) {
           // PhoneCore may prepend several quoted user messages to the completed collection.
@@ -213,8 +211,8 @@ class PhoneOperatorLegacy {
         screen = observed.screen;
         if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, screen, data: data);
         final remaining = timeout - (_now() - started);
-        if (checkDeadline && remaining < Duration.zero) return timedOut();
-        final frame = _Frame.parse(screen.text)!;
+        final frame = screen as _Frame;
+        if (checkDeadline && frame.fromRead && remaining < Duration.zero) return timedOut();
         if (risk && conditions.isEmpty) {
           return PhoneOperatorStepResult(PhoneOperatorOutcome.unknown, screen, detail: '已派发，结果不明，勿重复操作');
         }
@@ -229,7 +227,6 @@ class PhoneOperatorLegacy {
         await _sleep(remaining < interval ? remaining : interval);
         if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, screen, data: data);
         if (_now() - started > timeout) return timedOut();
-        checkDeadline = true;
         observed = await _read(task, screen, background: frame.id.startsWith('b'));
         if (observed.outcome != PhoneOperatorOutcome.done) {
           return PhoneOperatorStepResult(observed.outcome, observed.screen, detail: observed.detail, data: data);

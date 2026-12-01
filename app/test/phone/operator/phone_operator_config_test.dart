@@ -3,7 +3,7 @@ import 'package:dsh_app/phone/operator/phone_operator_model.dart';
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-const _selection = ModelSelection(provider: 'local-route', model: 'configured-model');
+const _model = ModelInfo(provider: 'local-route', id: 'configured-model', name: 'Configured model');
 const _spec = ProviderModelSpec(
   id: 'configured-model',
   extra: {
@@ -20,17 +20,6 @@ const _profile = ProviderProfile(
   headers: {'X-Tenant': 'account-a'},
 );
 
-ModelCatalog _catalog([ModelSelection selection = _selection]) => ModelCatalog(
-  defaultSelection: selection,
-  routableProviders: [selection.provider],
-  failures: const [],
-  groups: [
-    ProviderGroup(selection.provider, selection.provider, [
-      ModelInfo(provider: selection.provider, id: selection.model, name: selection.model),
-    ]),
-  ],
-);
-
 PhoneOperatorCredentialBinding _binding({
   String endpoint = 'https://gateway.example.invalid/v1',
   String ref = 'LOCAL_MODEL_KEY',
@@ -44,14 +33,13 @@ PhoneOperatorCredentialBinding _binding({
   headers: headers,
 )!;
 
-PhoneOperatorModel? _resolve(PhoneOperatorCredentialBinding? binding) => resolvePhoneOperatorModel(
-  selection: _selection,
-  catalog: _catalog(),
-  officialKey: '',
-  providers: const ProviderSettings(profiles: [_profile], revision: 1),
-  providerKeys: const {'local-route': 'local-secret'},
-  keyBinding: binding,
-);
+PhoneOperatorModel? _resolve(
+  PhoneOperatorCredentialBinding? binding, {
+  ProviderProfile profile = _profile,
+  String? key = 'local-secret',
+  ModelInfo model = _model,
+  Map<String, Object?> compat = const {},
+}) => bindPhoneOperatorRoute(profile, key, binding, compat)?.call(model);
 
 void main() {
   test('the official route requires its actual endpoint and key reference', () {
@@ -68,23 +56,10 @@ void main() {
       isFalse,
     );
     expect(phoneOperatorUsesOfficialEndpoint({'apiKeyEnv': 'OTHER_KEY'}, baseEnvironmentAbsent: true), isFalse);
-    const official = ModelSelection(provider: 'deepseek-official', model: 'deepseek-flash');
-    expect(resolvePhoneOperatorModel(selection: official, catalog: _catalog(official), officialKey: 'local'), isNull);
-    final resolved = resolvePhoneOperatorModel(
-      selection: official,
-      catalog: _catalog(official),
-      officialKey: 'local',
-      officialRouteVerified: true,
-    )!;
-    expect(
-      resolvePhoneOperatorModel(
-        selection: official,
-        catalog: _catalog(official),
-        officialKey: ' ',
-        officialRouteVerified: true,
-      ),
-      isNull,
-    );
+    const official = ModelInfo(provider: 'deepseek-official', id: 'deepseek-flash', name: 'Flash');
+    expect(officialPhoneOperatorModel(official, 'local', verified: false), isNull);
+    final resolved = officialPhoneOperatorModel(official, 'local', verified: true)!;
+    expect(officialPhoneOperatorModel(official, ' ', verified: true), isNull);
     expect(resolved.endpoint.toString(), 'https://api.deepseek.com/anthropic/v1/messages');
     expect(resolved.body('rules', 'screen')['thinking'], {'type': 'disabled'});
   });
@@ -114,6 +89,10 @@ void main() {
     expect(_resolve(null), isNull);
     expect(_resolve(_binding(endpoint: 'https://other.example.invalid/v1')), isNull);
     expect(_resolve(_binding(ref: 'OTHER_KEY')), isNull);
+    expect(
+      _resolve(PhoneOperatorCredentialBinding.fromJson({..._binding().toJson(), 'api': 'openai-responses'})),
+      isNull,
+    );
     expect(_resolve(_binding(key: 'old-key')), isNull);
     expect(_resolve(_binding(headers: {'X-Tenant': 'account-b'})), isNull);
     expect(_resolve(_binding(headers: {'x-tenant': 'account-a'})), isNotNull);
@@ -140,13 +119,9 @@ void main() {
         models: [_spec],
       );
       expect(
-        resolvePhoneOperatorModel(
-          selection: _selection,
-          catalog: _catalog(),
-          officialKey: 'unrelated-official-key',
-          providers: ProviderSettings(profiles: [profile], revision: 1),
-          providerKeys: const {'local-route': 'local-secret'},
-          keyBinding: _binding(ref: keyRef ?? '', headers: {}),
+        _resolve(
+          _binding(ref: keyRef ?? '', headers: {}),
+          profile: profile,
         ),
         isNull,
       );
@@ -160,32 +135,35 @@ void main() {
       {'local-route': ' '},
       {'other-route': 'local-secret'},
     ]) {
-      expect(
-        resolvePhoneOperatorModel(
-          selection: _selection,
-          catalog: _catalog(),
-          officialKey: 'unrelated-official-key',
-          providers: const ProviderSettings(profiles: [_profile], revision: 1),
-          providerKeys: keys,
-          keyBinding: _binding(),
-        ),
-        isNull,
-      );
+      expect(_resolve(_binding(), key: keys[_model.provider]), isNull);
     }
   });
 
   test('missing configured model never falls back to a different provider', () {
     expect(
-      resolvePhoneOperatorModel(
-        selection: const ModelSelection(provider: 'local-route', model: 'removed'),
-        catalog: _catalog(),
-        officialKey: 'local',
-        providers: const ProviderSettings(profiles: [_profile], revision: 1),
-        providerKeys: const {'local-route': 'local-secret'},
-        keyBinding: _binding(),
+      _resolve(
+        _binding(),
+        model: const ModelInfo(provider: 'local-route', id: 'removed', name: 'Removed'),
       ),
       isNull,
     );
+  });
+
+  test('a bound route resolves only its own entries and uses the first matching declaration', () {
+    const profile = ProviderProfile(
+      route: 'local-route',
+      api: 'openai-completions',
+      baseUrl: 'https://gateway.example.invalid/v1',
+      apiKeyEnv: 'LOCAL_MODEL_KEY',
+      headers: {'X-Tenant': 'account-a'},
+      models: [
+        _spec,
+        ProviderModelSpec(id: 'configured-model', maxTokens: 32),
+      ],
+    );
+    final lookup = bindPhoneOperatorRoute(profile, 'local-secret', _binding(), {})!;
+    expect(lookup(const ModelInfo(provider: 'other-route', id: 'configured-model', name: 'Other')), isNull);
+    expect(lookup(_model)?.maxOutputTokens, 800);
   });
 
   test('configured nonstandard thinking formats send their actual disabled fields', () {
@@ -209,30 +187,11 @@ void main() {
       'string-thinking': {'thinking': 'none'},
     };
     for (final entry in expected.entries) {
-      final model = resolvePhoneOperatorModel(
-        selection: _selection,
-        catalog: _catalog(),
-        officialKey: '',
-        providers: const ProviderSettings(profiles: [_profile], revision: 1),
-        providerKeys: const {'local-route': 'local-secret'},
-        keyBinding: _binding(),
-        providerCompat: {'thinkingFormat': entry.key},
-      )!;
+      final model = _resolve(_binding(), compat: {'thinkingFormat': entry.key})!;
       expect(model.thinkingOff, entry.value, reason: entry.key);
       expect(model.body('rules', 'screen'), containsPair(entry.value.keys.single, entry.value.values.single));
     }
-    expect(
-      resolvePhoneOperatorModel(
-        selection: _selection,
-        catalog: _catalog(),
-        officialKey: '',
-        providers: const ProviderSettings(profiles: [_profile], revision: 1),
-        providerKeys: const {'local-route': 'local-secret'},
-        keyBinding: _binding(),
-        providerCompat: {'thinkingFormat': 'chat-template'},
-      ),
-      isNull,
-    );
+    expect(_resolve(_binding(), compat: {'thinkingFormat': 'chat-template'}), isNull);
   });
 
   test('effective model limits and inherited image capability reach the request', () {
@@ -254,14 +213,10 @@ void main() {
         ),
       ],
     );
-    final model = resolvePhoneOperatorModel(
-      selection: _selection,
-      catalog: _catalog(),
-      officialKey: '',
-      providers: const ProviderSettings(profiles: [profile], revision: 1),
-      providerKeys: const {'local-route': 'local-secret'},
-      keyBinding: _binding(endpoint: 'http://localhost:8080/v1', headers: {}),
-      providerCompat: {'maxTokensField': 'max_tokens', 'supportsUsageInStreaming': false},
+    final model = _resolve(
+      _binding(endpoint: 'http://localhost:8080/v1', headers: {}),
+      profile: profile,
+      compat: {'maxTokensField': 'max_tokens', 'supportsUsageInStreaming': false},
     )!;
     expect(model.body('rules', 'screen')['max_tokens'], 512);
     expect(model.body('rules', 'screen'), isNot(contains('max_completion_tokens')));
@@ -278,14 +233,10 @@ void main() {
         apiKeyEnv: 'LOCAL_MODEL_KEY',
         models: [_spec],
       );
-      return resolvePhoneOperatorModel(
-        selection: _selection,
-        catalog: _catalog(),
-        officialKey: '',
-        providers: ProviderSettings(profiles: [profile], revision: 1),
-        providerKeys: const {'local-route': 'local-secret'},
-        keyBinding: _binding(endpoint: base, headers: {}),
-        providerCompat: compat,
+      return _resolve(
+        _binding(endpoint: base, headers: {}),
+        profile: profile,
+        compat: compat,
       )!;
     }
 
@@ -315,14 +266,9 @@ void main() {
   });
 
   test('configured gateway routing is retained with thinking disabled', () {
-    final model = resolvePhoneOperatorModel(
-      selection: _selection,
-      catalog: _catalog(),
-      officialKey: '',
-      providers: const ProviderSettings(profiles: [_profile], revision: 1),
-      providerKeys: const {'local-route': 'local-secret'},
-      keyBinding: _binding(),
-      providerCompat: {
+    final model = _resolve(
+      _binding(),
+      compat: {
         'openRouterRouting': {
           'only': ['chosen-provider'],
         },

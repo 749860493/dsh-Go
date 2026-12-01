@@ -1,12 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dsh_client/dsh_client.dart' show ProviderApi;
 import 'package:http/http.dart' as http;
 
 import 'phone_operator_loop.dart';
 import 'phone_operator_receipts.dart';
-
-enum PhoneOperatorProtocol { messages, completions, responses }
 
 /// A request-local view of a model already configured by the person. Never
 /// persist this object or include its headers in an error or task transcript.
@@ -28,7 +27,7 @@ final class PhoneOperatorModel {
   });
 
   final Uri endpoint;
-  final PhoneOperatorProtocol protocol;
+  final ProviderApi protocol;
   final String model;
   final String apiKey;
   final Map<String, String> headers;
@@ -43,7 +42,7 @@ final class PhoneOperatorModel {
   final bool supportsImages;
 
   Map<String, Object?> body(String rules, String context) => switch (protocol) {
-    PhoneOperatorProtocol.messages => {
+    ProviderApi.anthropicMessages => {
       'model': model,
       'system': rules,
       'messages': [
@@ -53,7 +52,7 @@ final class PhoneOperatorModel {
       'thinking': {'type': 'disabled'},
       'stream': true,
     },
-    PhoneOperatorProtocol.completions => {
+    ProviderApi.openaiCompletions => {
       'model': model,
       'messages': [
         {'role': 'system', 'content': rules},
@@ -66,7 +65,7 @@ final class PhoneOperatorModel {
       ...thinkingOff,
       'stream': true,
     },
-    PhoneOperatorProtocol.responses => {
+    ProviderApi.openaiResponses => {
       'model': model,
       'instructions': rules,
       'input': [
@@ -115,7 +114,7 @@ Stream<String> streamPhoneOperatorModel({
     ..headers.addAll({
       'content-type': 'application/json',
       'accept': 'text/event-stream',
-      if (model.protocol == PhoneOperatorProtocol.messages) ...{
+      if (model.protocol == ProviderApi.anthropicMessages) ...{
         if (model.apiKey.isNotEmpty) 'x-api-key': model.apiKey,
         'anthropic-version': '2023-06-01',
       } else if (model.apiKey.isNotEmpty)
@@ -251,7 +250,7 @@ Stream<List<int>> _boundedEvents(Stream<List<int>> source) async* {
 
 final class _PhoneOperatorWire {
   _PhoneOperatorWire(this.protocol, {required this.requiresFinishReason});
-  final PhoneOperatorProtocol protocol;
+  final ProviderApi protocol;
   final bool requiresFinishReason;
   var complete = false;
   String? _stopReason;
@@ -261,7 +260,7 @@ final class _PhoneOperatorWire {
   void _usage(Object? value) {
     if (value is! Map) return;
     int? count(Object? number) => number is int && number >= 0 ? number : null;
-    final chat = protocol == PhoneOperatorProtocol.completions;
+    final chat = protocol == ProviderApi.openaiCompletions;
     inputTokens = count(value[chat ? 'prompt_tokens' : 'input_tokens']) ?? inputTokens;
     outputTokens = count(value[chat ? 'completion_tokens' : 'output_tokens']) ?? outputTokens;
     // Stream snapshots can contain only some fields; successive snapshots are not deltas to sum.
@@ -269,7 +268,7 @@ final class _PhoneOperatorWire {
     final details = value[detailsKey];
     final detailedCount = details is Map ? count(details['cached_tokens']) : null;
     final (String, int?) cache;
-    if (protocol == PhoneOperatorProtocol.messages) {
+    if (protocol == ProviderApi.anthropicMessages) {
       cache = ('cache_read_input_tokens', count(value['cache_read_input_tokens']));
     } else if (detailedCount != null) {
       cache = ('$detailsKey.cached_tokens', detailedCount);
@@ -286,7 +285,7 @@ final class _PhoneOperatorWire {
 
   String? add(String data) {
     if (data == '[DONE]') {
-      if (protocol != PhoneOperatorProtocol.completions || requiresFinishReason && _stopReason != 'stop') {
+      if (protocol != ProviderApi.openaiCompletions || requiresFinishReason && _stopReason != 'stop') {
         throw const PhoneOperatorModelError('incomplete');
       }
       complete = true;
@@ -298,9 +297,9 @@ final class _PhoneOperatorWire {
       throw const PhoneOperatorModelError('provider_error');
     }
     return switch (protocol) {
-      PhoneOperatorProtocol.messages => _messages(raw),
-      PhoneOperatorProtocol.completions => _completions(raw),
-      PhoneOperatorProtocol.responses => _responses(raw),
+      ProviderApi.anthropicMessages => _messages(raw),
+      ProviderApi.openaiCompletions => _completions(raw),
+      ProviderApi.openaiResponses => _responses(raw),
     };
   }
 

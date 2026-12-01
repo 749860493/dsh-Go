@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:dsh_client/dsh_client.dart' show ProviderApi;
 import 'package:dsh_app/phone/operator/phone_operator_loop.dart';
 import 'package:dsh_app/phone/operator/phone_operator_model.dart';
 import 'package:dsh_app/phone/operator/phone_operator_receipts.dart';
@@ -23,7 +24,7 @@ class _Client extends http.BaseClient {
   void close() => closed = true;
 }
 
-PhoneOperatorModel _model(PhoneOperatorProtocol protocol, {bool supportsUsageInStreaming = true}) => PhoneOperatorModel(
+PhoneOperatorModel _model(ProviderApi protocol, {bool supportsUsageInStreaming = true}) => PhoneOperatorModel(
   supportsUsageInStreaming: supportsUsageInStreaming,
   endpoint: Uri.parse('https://model.example.invalid/v1/messages'),
   protocol: protocol,
@@ -33,7 +34,7 @@ PhoneOperatorModel _model(PhoneOperatorProtocol protocol, {bool supportsUsageInS
 
 List<int> _event(Object value) => utf8.encode('data: ${value is String ? value : jsonEncode(value)}\n\n');
 
-Stream<String> _stream(_Client client, PhoneOperatorProtocol protocol, [PhoneOperatorCancellation? cancel]) =>
+Stream<String> _stream(_Client client, ProviderApi protocol, [PhoneOperatorCancellation? cancel]) =>
     streamPhoneOperatorModel(
       model: _model(protocol),
       rules: 'rules',
@@ -48,7 +49,7 @@ class _Measured {
 
   Stream<String> send(
     _Client client,
-    PhoneOperatorProtocol protocol, {
+    ProviderApi protocol, {
     String id = 'round-1',
     int task = 91,
     bool supportsUsage = true,
@@ -74,7 +75,7 @@ void main() {
   test('text reaches the consumer before the final Messages event exists', () async {
     final chunks = StreamController<List<int>>();
     final client = _Client(Future.value(http.StreamedResponse(chunks.stream, 200)));
-    final iterator = StreamIterator(_stream(client, PhoneOperatorProtocol.messages));
+    final iterator = StreamIterator(_stream(client, ProviderApi.anthropicMessages));
     final first = iterator.moveNext();
     final request = await client.sent.future;
     expect(jsonDecode(request.body), containsPair('thinking', {'type': 'disabled'}));
@@ -114,14 +115,11 @@ void main() {
       {'type': 'message_stop'},
     ];
     final client = _Client(Future.value(http.StreamedResponse(Stream.fromIterable(events.map(_event)), 200)));
-    await expectLater(
-      _stream(client, PhoneOperatorProtocol.messages).toList(),
-      throwsA(isA<PhoneOperatorModelError>()),
-    );
+    await expectLater(_stream(client, ProviderApi.anthropicMessages).toList(), throwsA(isA<PhoneOperatorModelError>()));
   });
 
   test('a quiet EOF never means a successful model response', () async {
-    for (final protocol in PhoneOperatorProtocol.values) {
+    for (final protocol in ProviderApi.values) {
       final client = _Client(Future.value(http.StreamedResponse(const Stream.empty(), 200)));
       await expectLater(_stream(client, protocol).toList(), throwsA(isA<PhoneOperatorModelError>()));
       expect(client.closed, isTrue);
@@ -162,12 +160,12 @@ void main() {
         ),
       ),
     );
-    expect(await _stream(client, PhoneOperatorProtocol.completions).toList(), ['{"do":"read"}\n']);
+    expect(await _stream(client, ProviderApi.openaiCompletions).toList(), ['{"do":"read"}\n']);
     final request = await client.sent.future;
     expect(request.headers['authorization'], 'Bearer fixture-key');
     final missingStop = _Client(Future.value(http.StreamedResponse(Stream.value(_event('[DONE]')), 200)));
     await expectLater(
-      _stream(missingStop, PhoneOperatorProtocol.completions).toList(),
+      _stream(missingStop, ProviderApi.openaiCompletions).toList(),
       throwsA(isA<PhoneOperatorModelError>()),
     );
   });
@@ -187,17 +185,14 @@ void main() {
         ),
       ),
     );
-    expect(await _stream(client, PhoneOperatorProtocol.responses).toList(), ['{"do":"read"}\n']);
+    expect(await _stream(client, ProviderApi.openaiResponses).toList(), ['{"do":"read"}\n']);
     expect(jsonDecode((await client.sent.future).body)['store'], isFalse);
     final refused = _Client(
       Future.value(
         http.StreamedResponse(Stream.value(_event({'type': 'response.refusal.delta', 'delta': 'refused'})), 200),
       ),
     );
-    await expectLater(
-      _stream(refused, PhoneOperatorProtocol.responses).toList(),
-      throwsA(isA<PhoneOperatorModelError>()),
-    );
+    await expectLater(_stream(refused, ProviderApi.openaiResponses).toList(), throwsA(isA<PhoneOperatorModelError>()));
   });
 
   test('a configured provider without finish_reason still needs the explicit DONE event', () async {
@@ -223,7 +218,7 @@ void main() {
       final stream = streamPhoneOperatorModel(
         model: PhoneOperatorModel(
           endpoint: Uri.parse('https://model.example.invalid/v1/chat/completions'),
-          protocol: PhoneOperatorProtocol.completions,
+          protocol: ProviderApi.openaiCompletions,
           model: 'fixture',
           apiKey: 'fixture',
           requiresFinishReason: false,
@@ -258,14 +253,14 @@ void main() {
         ),
       ),
     );
-    expect(await _stream(client, PhoneOperatorProtocol.messages).toList(), ['你好']);
+    expect(await _stream(client, ProviderApi.anthropicMessages).toList(), ['你好']);
   });
 
   test('cancel closes the physical request and does not expose late text', () async {
     final pending = Completer<http.StreamedResponse>();
     final client = _Client(pending.future);
     final cancel = PhoneOperatorCancellation();
-    final result = _stream(client, PhoneOperatorProtocol.messages, cancel).toList();
+    final result = _stream(client, ProviderApi.anthropicMessages, cancel).toList();
     await client.sent.future;
     cancel.cancel();
     expect(client.closed, isTrue);
@@ -276,7 +271,7 @@ void main() {
   test('HTTP errors include the status without retaining an upstream body', () async {
     final client = _Client(Future.value(http.StreamedResponse(Stream.value(utf8.encode('secret body')), 429)));
     try {
-      await _stream(client, PhoneOperatorProtocol.messages).toList();
+      await _stream(client, ProviderApi.anthropicMessages).toList();
       fail('expected error');
     } on PhoneOperatorModelError catch (error) {
       expect(error.status, 429);
@@ -289,7 +284,7 @@ void main() {
     final chunks = StreamController<List<int>>();
     final client = _Client(Future.value(http.StreamedResponse(chunks.stream, 200)));
     final result = expectLater(
-      _stream(client, PhoneOperatorProtocol.messages).drain<void>(),
+      _stream(client, ProviderApi.anthropicMessages).drain<void>(),
       throwsA(isA<PhoneOperatorModelError>().having((value) => value.code, 'code', 'invalid_response')),
     );
     await client.sent.future;
@@ -303,7 +298,7 @@ void main() {
     final chunks = StreamController<List<int>>();
     final client = _Client(Future.value(http.StreamedResponse(chunks.stream, 200)));
     final result = expectLater(
-      _stream(client, PhoneOperatorProtocol.messages).drain<void>(),
+      _stream(client, ProviderApi.anthropicMessages).drain<void>(),
       throwsA(isA<PhoneOperatorModelError>().having((value) => value.code, 'code', 'invalid_response')),
     );
     await client.sent.future;
@@ -316,7 +311,7 @@ void main() {
     final meter = _Measured()..millis = 20;
     final pending = Completer<http.StreamedResponse>();
     final client = _Client(pending.future);
-    final result = meter.send(client, PhoneOperatorProtocol.messages).toList();
+    final result = meter.send(client, ProviderApi.anthropicMessages).toList();
     await client.sent.future;
     meter.millis = 27;
     pending.complete(
@@ -373,7 +368,7 @@ void main() {
           ]),
         ),
       );
-      await meter.send(client, PhoneOperatorProtocol.completions, supportsUsage: supported).drain<void>();
+      await meter.send(client, ProviderApi.openaiCompletions, supportsUsage: supported).drain<void>();
       final body = jsonDecode((await client.sent.future).body) as Map;
       expect(body.containsKey('stream_options'), supported);
       if (supported) expect(body['stream_options'], {'include_usage': true});
@@ -404,7 +399,7 @@ void main() {
           ]),
         ),
       );
-      final result = meter.send(client, PhoneOperatorProtocol.responses).drain<void>();
+      final result = meter.send(client, ProviderApi.openaiResponses).drain<void>();
       if (success) {
         await result;
       } else {
@@ -421,10 +416,10 @@ void main() {
     final meter = _Measured()..millis = 4;
     final first = Completer<http.StreamedResponse>(), second = Completer<http.StreamedResponse>();
     final a = _Client(first.future), b = _Client(second.future);
-    final ar = meter.send(a, PhoneOperatorProtocol.responses, id: 'a', task: 100).drain<void>();
+    final ar = meter.send(a, ProviderApi.openaiResponses, id: 'a', task: 100).drain<void>();
     await a.sent.future;
     meter.millis = 10;
-    final br = meter.send(b, PhoneOperatorProtocol.responses, id: 'b', task: 101).drain<void>();
+    final br = meter.send(b, ProviderApi.openaiResponses, id: 'b', task: 101).drain<void>();
     await b.sent.future;
     meter.millis = 15;
     second.complete(
@@ -472,7 +467,7 @@ void main() {
     final meter = _Measured();
     final unused = _Client(Completer<http.StreamedResponse>().future);
     await meter
-        .send(unused, PhoneOperatorProtocol.messages, cancel: PhoneOperatorCancellation()..cancel())
+        .send(unused, ProviderApi.anthropicMessages, cancel: PhoneOperatorCancellation()..cancel())
         .drain<void>();
     expect(unused.sent.isCompleted, isFalse);
     expect(meter.receipts, isEmpty);
@@ -481,7 +476,7 @@ void main() {
     final events = StreamController<List<int>>();
     final client = _Client(Future.value(http.StreamedResponse(events.stream, 200)));
     final cancel = PhoneOperatorCancellation();
-    final iterator = StreamIterator(meter.send(client, PhoneOperatorProtocol.messages, cancel: cancel));
+    final iterator = StreamIterator(meter.send(client, ProviderApi.anthropicMessages, cancel: cancel));
     final first = iterator.moveNext();
     await client.sent.future;
     events.add(
@@ -523,7 +518,7 @@ void main() {
     final meter = _Measured()..millis = 1;
     final chunks = StreamController<List<int>>();
     final client = _Client(Future.value(http.StreamedResponse(chunks.stream, 200)));
-    final stream = StreamIterator(meter.send(client, PhoneOperatorProtocol.responses));
+    final stream = StreamIterator(meter.send(client, ProviderApi.openaiResponses));
     final first = stream.moveNext();
     await client.sent.future;
     chunks.add(_event({'type': 'response.output_text.delta', 'delta': 'one step'}));
@@ -553,7 +548,7 @@ void main() {
     await meter
         .send(
           client,
-          PhoneOperatorProtocol.responses,
+          ProviderApi.openaiResponses,
           sink: (receipt) {
             meter.receipts.add(receipt);
             return sinkDone.future;
@@ -583,7 +578,7 @@ void main() {
       final result = meter
           .send(
             client,
-            PhoneOperatorProtocol.responses,
+            ProviderApi.openaiResponses,
             sink: (receipt) {
               meter.receipts.add(receipt);
               throw StateError('diagnostic sink unavailable');
@@ -610,7 +605,7 @@ void main() {
     final client = _Client(Future.value(http.StreamedResponse(chunks.stream, 200)));
     final meter = _Measured()..millis = 1;
     final cancel = PhoneOperatorCancellation();
-    final result = meter.send(client, PhoneOperatorProtocol.responses, cancel: cancel).drain<void>();
+    final result = meter.send(client, ProviderApi.openaiResponses, cancel: cancel).drain<void>();
     await client.sent.future;
     chunks.add(
       _event({
@@ -644,7 +639,7 @@ void main() {
         final client = _Client(Future.value(http.StreamedResponse(chunks, 200)));
         final seen = <String>[];
         await expectLater(
-          _stream(client, PhoneOperatorProtocol.responses).forEach(seen.add),
+          _stream(client, ProviderApi.openaiResponses).forEach(seen.add),
           throwsA(isA<PhoneOperatorModelError>().having((error) => error.code, 'code', 'invalid_response')),
         );
         expect(seen, [delta]);
@@ -674,7 +669,7 @@ void main() {
       final stream = streamPhoneOperatorModel(
         model: PhoneOperatorModel(
           endpoint: Uri.parse('https://model.example.invalid'),
-          protocol: PhoneOperatorProtocol.completions,
+          protocol: ProviderApi.openaiCompletions,
           model: 'fixture',
           apiKey: 'fixture',
           requiresFinishReason: false,
@@ -714,7 +709,7 @@ void main() {
         ]);
         final client = _Client(Future.value(http.StreamedResponse(response, 200)));
         final seen = <String>[];
-        final finished = _stream(client, PhoneOperatorProtocol.responses).forEach(seen.add);
+        final finished = _stream(client, ProviderApi.openaiResponses).forEach(seen.add);
         if (length == limit) {
           await finished;
           expect(seen, ['ok']);

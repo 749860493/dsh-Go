@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:dsh_client/dsh_client.dart' show ProviderApi;
 import 'package:dsh_app/phone/operator/phone_operator_loop.dart';
 import 'package:dsh_app/phone/operator/phone_operator_model.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,7 +25,7 @@ void main() {
     streamPhoneOperatorModel(
       model: PhoneOperatorModel(
         endpoint: Uri.parse('https://model.example.invalid/v1/messages'),
-        protocol: PhoneOperatorProtocol.messages,
+        protocol: ProviderApi.anthropicMessages,
         model: 'fixture',
         apiKey: 'fixture',
       ),
