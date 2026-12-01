@@ -143,7 +143,7 @@ internal class PhoneSkillRuns(private val trace: PhoneTaskTrace) {
             val actionable = it.steps.withIndex().filter { (_, step) ->
                 step.action != PhoneTaskTrace.Action.OPEN_APP && step.receipt == PhoneTaskTrace.Receipt.RETURNED_OK
             }
-            val replayOnly = natural.isEmpty() && actionable.isNotEmpty() && actionable.all { (index, _) ->
+            val replayOnly = natural.isEmpty() && run.covered.isNotEmpty() && actionable.all { (index, _) ->
                 covered(index).isNotEmpty()
             }
             val outcome = when {
