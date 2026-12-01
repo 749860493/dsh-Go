@@ -36,6 +36,7 @@ class PhoneRuntimeCoreTest {
         var afterLaunch: () -> Unit = {}
         var launchCount = 0
         var unknownLaunch = false
+        var installedApps = listOf(AppEntry("Sample", PhoneAppIdentity("sample.app", 10123)))
         var skillPlan: (String, Map<String, Any?>) -> Either<String, PhonePlan> = { _, _ -> Either.Left("skill has no script") }
         var lastOutput: ToolOutput? = null
         val main = Driver(PhoneScreen.MAIN)
@@ -165,7 +166,7 @@ class PhoneRuntimeCoreTest {
             override fun notifyFix(kind: String) {}
             override fun zone() = ZoneId.of("UTC")
             override fun system() = object : SystemApi {
-                override fun apps() = listOf(AppEntry("Sample", PhoneAppIdentity("sample.app", 10123)))
+                override fun apps() = installedApps
                 override fun isInstalled(pkg: String) = true
                 override fun prepareLaunch(app: AppEntry): Either<String, SystemLaunch> = Either.Right(
                     TestSystemLaunch(if (unknownLaunch) SystemTarget.Unknown else SystemTarget.Known(app), packageName = app.packageName))
@@ -174,6 +175,7 @@ class PhoneRuntimeCoreTest {
                 override fun launch(plan: SystemLaunch, dispatch: PhoneTasks.SystemDispatch): SysResult {
                     check(dispatch.commitStart())
                     launchCount++
+                    (plan.target as? SystemTarget.Known)?.app?.let { main.packageName = it.packageName }
                     afterLaunch()
                     return SysResult(true, "opened", plan.target)
                 }
@@ -189,6 +191,41 @@ class PhoneRuntimeCoreTest {
 
     private fun tap(text: String, vararg extra: Pair<String, Any?>) = mapOf("do" to "tap", "on" to mapOf("text" to text)) + extra
     private fun steps(result: Map<*, *>) = (result["steps"] as List<*>).map { it as Map<*, *> }
+
+    @Test fun knownPlanAppsAreConfirmedTogetherBeforeTheFirstOpen() {
+        Fixture().use { f ->
+            f.installedApps = listOf("first.app", "second.app", "third.app").mapIndexed { index, pkg ->
+                AppEntry("App $index", PhoneAppIdentity(pkg, 10100 + index))
+            }
+            f.answer = {
+                assertEquals(0, f.launchCount)
+                assertEquals(0, f.actions.size)
+                Decision.ALLOW_APP_FOR_TASK
+            }
+            val result = f.run(*f.installedApps.flatMap { app ->
+                listOf(mapOf("do" to "open", "app" to app.packageName), tap("继续"))
+            }.toTypedArray())
+            assertEquals("done", result["outcome"])
+            assertEquals(1, f.prompts.size)
+            assertEquals(3, f.actions.size)
+            assertEquals(3, f.launchCount)
+            assertTrue(f.installedApps.all { f.tasks.isApproved(it.packageName) })
+        }
+    }
+
+    @Test fun knownPlanAppsAreConfirmedBeforeAnInitialRead() {
+        Fixture().use { f ->
+            f.answer = {
+                assertEquals(0, f.main.reads)
+                assertEquals(0, f.launchCount)
+                Decision.ALLOW_APP_FOR_TASK
+            }
+            val result = f.run(mapOf("do" to "read"), mapOf("do" to "open", "app" to "sample.app"), tap("继续"))
+            assertEquals("done", result["outcome"])
+            assertEquals(1, f.prompts.size)
+            assertEquals(1, f.actions.size)
+        }
+    }
 
     @Test fun realCoreRunsConsecutiveLiteralActionsWithSeparateTimingAndNoExtraPostRead() {
         Fixture().use { f ->
