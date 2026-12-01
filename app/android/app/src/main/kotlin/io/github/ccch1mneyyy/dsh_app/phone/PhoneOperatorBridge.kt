@@ -255,7 +255,8 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                     val request = mutableMapOf<String, Any?>("invocation" to id, "sessionId" to caller.sessionId,
                         "taskId" to owner.taskId, "goal" to goal, "initialOutput" to output(initial),
                         "background" to background, "deadlineRemainingMs" to remaining(),
-                        "supportsRun" to (PhoneToolCatalog.RUN in PhoneToolCatalog.names), "runResultVersion" to 1)
+                        "supportsRun" to (PhoneToolCatalog.RUN in PhoneToolCatalog.names), "runResultVersion" to 1,
+                        "supportsTargetSensitivity" to true)
                     if (hint != null) request["hint"] = hint
                     started = true
                     // Client posts to main; this orders start before a racing cancel, without waiting for Dart.
@@ -359,6 +360,10 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                 if (plan != null) {
                     put("planResult", plan.toJson())
                     put("postScreenConfirmed", plan.confirmedPostScreen() != null)
+                    val tap = plan.steps.singleOrNull()
+                    if (plan.outcome == PlanOutcome.DONE && tap?.action == "tap" && tap.completed && !tap.skipped) {
+                        tap.targetSensitive?.let { put("targetSensitive", it) }
+                    }
                 }
                 if (userInterjected(value.text, plan)) put("userInterjected", true)
             }

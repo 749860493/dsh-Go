@@ -57,7 +57,8 @@ internal class PhoneInterpreter(
                         resolveMs, if (original.action is PlanAction.Wait || original.action is PlanAction.Read) 0 else (elapsed - waitMs).coerceAtLeast(0),
                         waitMs, dispatch?.waitedFor ?: WaitedFor.NONE, skipped, dispatch?.output,
                         waitEventCount = if (dispatch == null) resolveEvents else addCounts(resolveEvents, dispatch.waitEventCount),
-                        treeNodeVisits = if (dispatch == null) resolveNodes else addCounts(resolveNodes, dispatch.treeNodeVisits))
+                        treeNodeVisits = if (dispatch == null) resolveNodes else addCounts(resolveNodes, dispatch.treeNodeVisits),
+                        targetSensitive = dispatch?.targetSensitive, inputLabel = dispatch?.inputLabel)
                     checkpoint()
                 }
                 val step = when (val bound = item.bound) {

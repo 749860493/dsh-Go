@@ -181,10 +181,8 @@ Future<PhoneOperatorStepResult> _runOne(
       );
     }
     if (after == null) return unknown();
-    // A dispatch receipt and 'done' alone do not prove an irreversible business result.
-    // Native may rebind an identical public label to a different, sensitive view id.
-    // Without the actual bound target's risk, the write requires a newly observed postcondition.
-    final risk = step.json['submit'] == true || step.action == 'tap';
+    // Only the actual tap target classified by the native gate can exempt an acknowledged ordinary tap.
+    final risk = step.json['submit'] == true || step.action == 'tap' && (!done || reply.targetSensitive != false);
     if (risk && !(outcome == PhoneOperatorOutcome.notFound && matches && row['resolved'] == null)) {
       final condition = step.json['expect'];
       if (outcome != PhoneOperatorOutcome.done ||

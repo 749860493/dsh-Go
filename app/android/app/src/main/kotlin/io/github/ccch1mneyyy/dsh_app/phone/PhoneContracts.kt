@@ -79,6 +79,8 @@ data class TargetInfo(
      * When a driver leaves it null, only the label counts.
      */
     val viewId: String? = null,
+    /** Native input name from the resolved node, never its entered content. */
+    val inputLabel: String? = null,
 )
 
 sealed interface PhoneAction {

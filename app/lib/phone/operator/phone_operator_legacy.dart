@@ -17,6 +17,7 @@ class PhoneOperatorToolOutput {
     this.planResult,
     this.userInterjected = false,
     this.postScreenConfirmed = false,
+    this.targetSensitive,
   });
   final String text;
   final bool isError;
@@ -24,6 +25,7 @@ class PhoneOperatorToolOutput {
   final String? imageMime;
   final Map<Object?, Object?>? planResult;
   final bool userInterjected, postScreenConfirmed;
+  final bool? targetSensitive;
 }
 
 /// The callback executes one existing native tool under the enclosing task's owner.
