@@ -11,6 +11,13 @@ data class PlanCandidate(val id: Int, val text: String, val role: String, val re
     fun toJson(): Map<String, Any?> = linkedMapOf("id" to id, "text" to text, "role" to role, "region" to region)
 }
 
+/** A local close control attempt; a missing receipt cannot prove dispatch or disappearance. */
+data class LocalActionResult(
+    val label: String,
+    val outcome: PlanOutcome? = null,
+    val closed: Boolean? = null,
+)
+
 data class PlanStepResult(
     /** One-based plan position; skipped optional steps also have an entry. */
     val step: Int,
@@ -32,6 +39,8 @@ data class PlanStepResult(
     internal val treeNodeVisits: Long? = null,
     internal val packageAfter: String? = null,
     internal val satisfiedExpect: PlanCondition? = null,
+    /** Auxiliary actions do not add user-plan steps or change their indices. */
+    internal val localActions: List<LocalActionResult> = emptyList(),
 ) {
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "step" to step, "do" to action, "resolved" to resolved?.toJson(),

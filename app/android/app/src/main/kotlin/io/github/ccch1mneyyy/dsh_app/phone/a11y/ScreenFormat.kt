@@ -82,6 +82,8 @@ class ScreenElement(
     /** Readable, masked INPUT content; null for secrets or unknown content, not an empty-value claim. */
     val value: String? = null,
     val focused: Boolean = false,
+    /** Existing peer sensitivity evidence when the matching word itself is not transmitted. */
+    internal val nativeSensitive: Boolean = false,
 )
 
 class FormattedScreen(
