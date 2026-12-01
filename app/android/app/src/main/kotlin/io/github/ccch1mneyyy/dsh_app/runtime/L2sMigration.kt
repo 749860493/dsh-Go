@@ -30,7 +30,8 @@ import java.security.SecureRandom
  * every symlink that still needs it (at worst it stays as an orphan, removed
  * here next time).
  *
- * [flush] makes the copies durable before any of them replaces a name.
+ * [flush] makes copies durable before publication and retired names durable
+ * before their dangling intermediate can be reused.
  * [guestBinds] are the guest paths PRoot binds over ([bindTargets]): there the
  * guest sees the host, so nothing under them in the rootfs is a PRoot name.
  * [within] copies only that reset item, keeping every store entry for other
@@ -82,7 +83,7 @@ class L2sMigration(
         // An unreadable bind ancestor or a damaged store chain can hide references.
         // In that case keep all leftovers instead of declaring them orphaned.
         var keepOrphans = false
-        val missingBackingStems = HashSet<String>()
+        val danglingNames = HashMap<String, MutableList<Path>>()
         // Every name lies in the rootfs: PRoot moves a file into the store by rename, so a
         // file elsewhere (/sdcard, /storage) never becomes a fake link. Other unreadable
         // directories abort the walk: a name missed there would make its file look orphaned.
@@ -115,7 +116,7 @@ class L2sMigration(
                         }
                         val backing = plainBacking(destination)
                         if (backing != null && Files.notExists(backing, LinkOption.NOFOLLOW_LINKS)) {
-                            missingBackingStems.add(destination.fileName.toString())
+                            danglingNames.getOrPut(destination.fileName.toString()) { ArrayList() }.add(file)
                         } else {
                             keepOrphans = true
                         }
@@ -194,16 +195,20 @@ class L2sMigration(
         val entries = Files.newDirectoryStream(store).use { it.toList() }
         // PRoot can rename a backing to another count before updating its
         // intermediate. Keep it, and any layout we cannot identify, for recovery.
-        if (missingBackingStems.isNotEmpty() && entries.any { entry ->
+        if (danglingNames.isNotEmpty() && entries.any { entry ->
             val stem = backingStem(entry)
             when {
-                stem != null && stem in missingBackingStems -> true
+                stem != null && stem in danglingNames -> true
                 Files.isSymbolicLink(entry) -> plainBacking(entry) == null
                 else -> stem == null || !Files.isRegularFile(entry, LinkOption.NOFOLLOW_LINKS)
             }
         }) return Result.Done(links, 0)
         val left = entries.filterNot { Files.isDirectory(it, LinkOption.NOFOLLOW_LINKS) }
             .sortedByDescending { Files.isSymbolicLink(it) }
+        for (names in danglingNames.values) for (name in names) Files.delete(name)
+        // PRoot can reuse an intermediate as soon as its symlink disappears.
+        // A previous run may already have removed the names but not flushed them.
+        if (left.any { Files.isSymbolicLink(it) }) flush()
         for (entry in left) Files.deleteIfExists(entry)
         return Result.Done(links, left.size)
     }
