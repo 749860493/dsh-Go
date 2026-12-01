@@ -1,0 +1,30 @@
+{
+  "outcome": "done",
+  "steps": [
+    {
+      "outcome": "done",
+      "step": {"do": "open", "app": "com.example.shop"},
+      "observed_after": {"app": "com.example.shop"}
+    },
+    {
+      "outcome": "done",
+      "step": {"do": "tap", "on": {"screen": "s1", "id": 4}},
+      "resolved": {"text": "以后再说", "role": "button"},
+      "local_popup": true,
+      "observed_after": {"gone": {"text": "以后再说", "role": "button"}}
+    },
+    {
+      "outcome": "done",
+      "step": {"do": "tap", "on": {"screen": "s2", "id": 8}},
+      "resolved": {"text": "搜索", "role": "input"},
+      "observed_after": {"exists": {"view_id": "com.example.shop:id/query", "role": "input"}}
+    },
+    {
+      "outcome": "done",
+      "step": {"do": "type", "text": "private-query-417", "submit": true},
+      "resolved": {"view_id": "com.example.shop:id/query", "role": "input"},
+      "input_label": "搜索",
+      "observed_after": {"exists": {"text": "综合", "role": "tab"}}
+    }
+  ]
+}

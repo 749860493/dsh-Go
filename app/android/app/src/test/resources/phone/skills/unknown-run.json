@@ -1,0 +1,11 @@
+{
+  "outcome": "done",
+  "steps": [
+    {
+      "outcome": "unknown",
+      "step": {"do": "tap", "on": {"screen": "s1", "id": 4}},
+      "resolved": {"text": "提交", "role": "button"},
+      "observed_after": {"changed": true}
+    }
+  ]
+}
