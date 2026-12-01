@@ -83,6 +83,7 @@ void main() {
     expect(reasoningNeedsTranslation('$english\n\n$chinese', 'zh-CN'), isTrue);
     expect(reasoningNeedsTranslation('$chinese\n$english', 'zh'), isTrue);
     expect(reasoningNeedsTranslation('$chinese\n\n`ProviderScope.containerOf`', 'zh'), isFalse);
+    expect(reasoningNeedsTranslation('$chinese\n\nx y z', 'zh'), isFalse);
   });
 
   test('math notation in Chinese reasoning is not a foreign script', () {

@@ -4,6 +4,7 @@
 // [ReasoningTranslation] per reasoning block.
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter/foundation.dart';
@@ -60,13 +61,23 @@ bool reasoningNeedsTranslation(String text, String target) {
   // Chinese reasoning don't make it foreign, nor a quoted Chinese word in
   // English. This is only an offer heuristic: Han-only Japanese cannot be
   // distinguished from Chinese by script alone.
-  final cjk = _reasoningHan.allMatches(text).length;
-  final words = _reasoningLatinWords.allMatches(text).length;
-  return target.toLowerCase().startsWith('zh') ? words > cjk : cjk > words;
+  final toChinese = target.toLowerCase().startsWith('zh');
+  var cjk = 0, words = 0;
+  for (final line in LineSplitter.split(text)) {
+    final lineHan = _reasoningHan.allMatches(line).length;
+    final lineWords = _reasoningLatinWords.allMatches(line).length;
+    // A separate English passage still needs translation beside a longer Chinese summary.
+    if (toChinese && lineWords > lineHan && _reasoningLatinPhrase.hasMatch(line)) return true;
+    cjk += lineHan;
+    words += lineWords;
+  }
+  return toChinese ? words > cjk : cjk > words;
 }
 
 final _reasoningHan = RegExp(r'\p{Script=Han}', unicode: true);
 final _reasoningLatinWords = RegExp(r'\p{Script=Latin}+', unicode: true);
+// A single identifier or a row of one-letter variables is not a phrase.
+final _reasoningLatinPhrase = RegExp(r'\p{Script=Latin}{2}[ \t]+\p{Script=Latin}{2}', unicode: true);
 // A lone Greek letter (θ, α) or a letterlike symbol (µ, ℝ) is notation, not a
 // language; Greek words still are.
 final _reasoningOtherLetters = RegExp(
