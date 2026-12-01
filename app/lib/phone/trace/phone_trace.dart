@@ -187,7 +187,7 @@ class PhoneTraceStep {
     _optionalInteger(map, 'resolve_ms'),
     _optionalInteger(map, 'act_ms'),
     _optionalInteger(map, 'wait_ms'),
-    const {'expect', 'expected', 'condition', 'stable', 'settled', 'timeout'}.contains(map['waited_for'])
+    const {'expect', 'expected', 'condition', 'stable', 'settled', 'timeout', 'none'}.contains(map['waited_for'])
         ? map['waited_for'] as String
         : null,
   );

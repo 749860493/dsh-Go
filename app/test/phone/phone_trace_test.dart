@@ -341,6 +341,20 @@ void main() {
     });
   });
 
+  test('native plan waiting outcomes preserve known none instead of unknown', () {
+    final native = _native();
+    final call = (native['calls'] as List).first as Map<String, Object?>;
+    call['tool'] = 'run';
+    call['steps'] = [
+      for (final (index, waitedFor) in ['expect', 'stable', 'timeout', 'none'].indexed)
+        {'index': index, 'resolve_ms': 1, 'act_ms': 2, 'wait_ms': 0, 'waited_for': waitedFor},
+    ];
+    final summary = PhoneTraceSummary(PhoneTrace.fromMap(native)).toJson();
+    final steps = ((summary['calls'] as List).first as Map)['steps'] as List;
+    expect(steps.map((step) => (step as Map)['waited_for']), ['expect', 'stable', 'timeout', 'none']);
+    expect((steps.last as Map)['wait_ms'], 0);
+  });
+
   test('export contains only numeric counters and fixed vocabulary', () {
     final native = _native()
       ..['screen'] = 'SECRET-SCREEN'
