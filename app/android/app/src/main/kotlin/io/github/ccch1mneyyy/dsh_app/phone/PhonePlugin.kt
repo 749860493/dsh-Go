@@ -245,7 +245,8 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
             val args = call.argument<Map<String, Any?>>("arguments")
             if (id == null || name == null || args == null) { result.error("invalid_step", null, null); return@setMethodCallHandler }
             bridge.step(client, id, name, args) { value ->
-                main.post { result.success(PhoneOperatorBridge.output(value)) }
+                val output = PhoneOperatorBridge.output(value, name)
+                main.post { result.success(output) }
             }
         }
     }

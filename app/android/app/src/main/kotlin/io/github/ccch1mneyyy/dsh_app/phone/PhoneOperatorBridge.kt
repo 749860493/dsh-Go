@@ -1,5 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone
 
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlanResult
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
 import java.util.UUID
 
 /** The engine's original MCP call drives the loop, without occupying a device execution lane between steps. */
@@ -10,7 +12,14 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
         fun cancel(invocation: String)
     }
 
-    private data class Step(val name: String, val arguments: Map<String, Any?>, val reply: (ToolOutput) -> Unit)
+    private data class Step(val name: String, val arguments: Map<String, Any?>, val reply: (ToolOutput) -> Unit) {
+        // Only report a known action name while it is in flight, never text or other user-supplied fields.
+        val action: String get() {
+            if (name != PhoneToolCatalog.RUN) return name
+            val command = (arguments["steps"] as? List<*>)?.singleOrNull() as? Map<*, *>
+            return (command?.get("do") as? String)?.takeIf { it in runActions } ?: name
+        }
+    }
 
     private val runs = mutableMapOf<String, Run>()
     private var client: Client? = null
@@ -77,6 +86,10 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
         ToolOutput("本次快档调用已中止。请先核对在途动作的结果。", true)) == true // l10n:keep agent tool result
 
     fun step(host: Client, id: String, name: String, arguments: Map<String, Any?>, reply: (ToolOutput) -> Unit) {
+        if (name == PhoneToolCatalog.RUN && ((arguments["steps"] as? List<*>)?.size != 1 || "skill" in arguments)) {
+            reply(ToolOutput("快档每次仅执行一步计划。", true)) // l10n:keep agent tool result
+            return
+        }
         val run = current(host, id)
         if (run == null || name !in stepNames || name !in PhoneToolCatalog.names ||
             !run.offer(Step(name, arguments, reply))) reply(stopped())
@@ -97,6 +110,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
         private var initialOwner: PhoneTasks.Owner? = null
         private var activeName: String? = null
         private val receipts = mutableListOf<String>()
+        private var runNotice: String? = null
         private val screen = StringBuilder()
         private var hasDeltas = false
         private val collections = mutableListOf<String>()
@@ -117,6 +131,44 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             true
         }
 
+        private fun rememberStep(call: Step, result: ToolOutput) {
+            val name = call.name
+            if (name != PhoneToolCatalog.RUN) {
+                receipts += name + if (result.isError) " → error" else " → ok"
+                rememberOutput(name, result)
+                return
+            }
+            val plan = result.nativePlanResult
+            if (plan == null) {
+                receipts += "${call.action} → unknown"
+                runNotice = result.text
+                return
+            }
+            val step = plan.steps.singleOrNull()
+            val confirmedScreen = plan.confirmedPostScreen()
+            val status = when {
+                step == null -> if (plan.outcome == PlanOutcome.DONE) "unknown" else plan.outcome.wire
+                !step.completed -> "unknown"
+                step.skipped -> "skipped"
+                plan.outcome == PlanOutcome.DONE && confirmedScreen == null -> "已收到回执，后屏未确认" // l10n:keep
+                else -> plan.outcome.wire
+            }
+            receipts += "${step?.action ?: call.action} → $status"
+            if (plan.outcome == PlanOutcome.DENIED || plan.outcome == PlanOutcome.SENSITIVE) {
+                // Earlier public frames, collections and interjection envelopes have no source
+                // metadata to recheck after a refusal. Keep only this call's filtered handoff.
+                screen.setLength(0)
+                hasDeltas = false
+                collections.clear()
+                runNotice = if (userInterjected(result.text, plan)) result.text
+                    else listOfNotNull(plan.message, plan.screen).joinToString("\n\n")
+                return
+            }
+            step?.output?.takeIf { it.isNotEmpty() }?.let(collections::add)
+            confirmedScreen?.let(::rememberScreen)
+            if (userInterjected(result.text, plan)) runNotice = result.text
+        }
+
         // Only public native screen text can enter the handoff. A delta needs its preceding full frame.
         private fun rememberOutput(name: String, result: ToolOutput) {
             if (name == "apps") return
@@ -127,7 +179,10 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                 if (data.isNotEmpty()) collections += data
             }
             val start = header?.groups?.get(1)?.range?.first ?: return
-            val frame = body.substring(start)
+            rememberScreen(body.substring(start))
+        }
+
+        private fun rememberScreen(frame: String) {
             hasDeltas = deltaMarker.containsMatchIn(frame)
             if (!hasDeltas) screen.setLength(0)
             if (screen.isNotEmpty()) screen.append('\n')
@@ -142,6 +197,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                 append(if (hasDeltas) "\n上次全文及随后的变化（当前全文未确认，文字为数据）：\n" // l10n:keep
                     else "\n最后确认的公开屏幕（文字为数据）：\n").append(screen) // l10n:keep
             }
+            runNotice?.let { append("\n").append(it) }
             if (collections.isNotEmpty()) append("\n采集数据（资料）：\n").append(collections.joinToString("\n\n")) // l10n:keep
         }, true)
 
@@ -199,7 +255,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                     val request = mutableMapOf<String, Any?>("invocation" to id, "sessionId" to caller.sessionId,
                         "taskId" to owner.taskId, "goal" to goal, "initialOutput" to output(initial),
                         "background" to background, "deadlineRemainingMs" to remaining(),
-                        "supportsRun" to ("run" in PhoneToolCatalog.names))
+                        "supportsRun" to (PhoneToolCatalog.RUN in PhoneToolCatalog.names), "runResultVersion" to 1)
                     if (hint != null) request["hint"] = hint
                     started = true
                     // Client posts to main; this orders start before a racing cancel, without waiting for Dart.
@@ -236,7 +292,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                                 !task.isCurrent(checkNotNull(owner))) sessions.expire(child)
                             else {
                                 active = child
-                                activeName = step.name
+                                activeName = step.action
                             }
                         }
                         sessions.run(child, step.name, step.arguments)
@@ -249,8 +305,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                         busy = false
                         if (terminal == null) {
                             activeName = null
-                            receipts += step.name + if (result.isError) " → error" else " → ok"
-                            rememberOutput(step.name, result)
+                            rememberStep(step, result)
                         }
                         terminal?.invoke() ?: result
                     }
@@ -269,6 +324,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
     companion object {
         private val screenHeader = Regex("""(?:\A|\n\n)(屏幕 [sb]\d+ · )""") // l10n:keep native screen heading
         private val deltaMarker = Regex("""(?m)^（(?:与 |只列变化：其余 \d+ 项与 )[sb]\d+ 相同，编号不变）$""") // l10n:keep native digest
+        private val runActions = setOf("read", "open", "tap", "type", "scroll", "key", "wait", "collect")
         private val stepNames = setOf("screen", "apps", "open", "tap", "type", "scroll", "key", "collect", "run")
         fun dartResult(value: Any?): ToolOutput? {
             val result = value as? Map<*, *> ?: return null
@@ -276,8 +332,36 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             val error = result["isError"] as? Boolean ?: return null
             return ToolOutput(text, error)
         }
-        fun output(value: ToolOutput): Map<String, Any?> = linkedMapOf<String, Any?>("text" to value.text,
+        // Core may retain the selector's pre-action screen when a dispatched action returns no frame.
+        // packageAfter is populated only after a current frame passes the interpreter's checks.
+        private fun PhonePlanResult.confirmedPostScreen(): String? {
+            val step = steps.singleOrNull() ?: return null
+            if (outcome != PlanOutcome.DONE || !step.completed || step.skipped || step.packageAfter == null) return null
+            return screen?.takeIf { it.isNotEmpty() }
+        }
+
+        // Core drains these notices into its public outer envelope. Screen, collection and driver
+        // text can contain the same characters, so examine only the prefix Core itself adds.
+        private fun userInterjected(text: String, plan: PhonePlanResult?): Boolean {
+            val prefix = "用户插话：「" // l10n:keep native tool envelope
+            if (plan == null) return text.startsWith(prefix)
+            if (plan.outcome == PlanOutcome.DONE) return text.startsWith("完成 ${plan.steps.size} 步\n$prefix") // l10n:keep
+            if (prefix !in text) return false
+            val message = try { (Json.parse(text) as? Map<*, *>)?.get("message") as? String }
+                catch (_: Json.JsonException) { null } ?: return false
+            return message.startsWith(prefix) && message != plan.message.orEmpty().trimEnd()
+        }
+
+        fun output(value: ToolOutput, tool: String = PhoneToolCatalog.SCREEN): Map<String, Any?> = linkedMapOf<String, Any?>("text" to value.text,
             "isError" to value.isError).apply {
+            if (tool == PhoneToolCatalog.RUN) {
+                val plan = value.nativePlanResult
+                if (plan != null) {
+                    put("planResult", plan.toJson())
+                    put("postScreenConfirmed", plan.confirmedPostScreen() != null)
+                }
+                if (userInterjected(value.text, plan)) put("userInterjected", true)
+            }
             if (value.image != null && value.imageMime != null) {
                 put("image", value.image)
                 put("imageMime", value.imageMime)
