@@ -86,6 +86,19 @@ void main() {
     expect(reasoningNeedsTranslation('$chinese\n\nx y z', 'zh'), isFalse);
   });
 
+  test('short English words still form sentences before a Chinese summary', () {
+    const mixed = 'I see a bug. I have a fix. I need a test.\n\n先确认程序启动和配置保存的流程，再检查每个步骤有没有遗漏。';
+    expect(reasoningNeedsTranslation(mixed, 'zh'), isTrue);
+  });
+
+  test('Chinese reasoning with quoted code keeps its original offer policy', () {
+    const chinese = '下面是需要检查的命令和示例代码，先确认它们返回什么结果。';
+    for (final code in ['`git status`', '```dart\nreturn false;\n```', '~~~shell\ngit status\n~~~']) {
+      expect(reasoningNeedsTranslation('$chinese\n\n$code', 'zh'), isFalse, reason: code);
+    }
+    expect(reasoningNeedsTranslation('$chinese\n\nI will check `git status` again.', 'zh'), isTrue);
+  });
+
   test('math notation in Chinese reasoning is not a foreign script', () {
     for (final text in ['设 θ 为入射角，先算 sin θ 的值。', '学习率 α 取 0.001，耗时 300µs。', '在 ℝ 上取连续函数。']) {
       expect(reasoningNeedsTranslation(text, 'zh'), isFalse, reason: text);
