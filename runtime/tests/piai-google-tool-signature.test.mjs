@@ -21,7 +21,7 @@ function response(chunks) {
   });
 }
 
-async function roundTrip(source, destination) {
+async function roundTrip(source, destination, { wireSignature = signature, savedSignature } = {}) {
   const { stream } = await import(pathToFileURL(resolve(prefix, 'node_modules/@earendil-works/pi-ai/dist/api/openai-completions.js')));
   const model = {
     api: 'openai-completions', id: 'test-model', provider: 'custom', baseUrl: source,
@@ -36,7 +36,7 @@ async function roundTrip(source, destination) {
       { delta: { tool_calls: ['one', 'two'].map((id, index) => ({
         id, index, type: 'function', function: { name: 'lookup', arguments: '{}' },
       })) } },
-      { delta: { tool_calls: [{ index: 0, extra_content: { google: { thought_signature: signature } } }] } },
+      { delta: { tool_calls: [{ index: 0, extra_content: { google: { thought_signature: wireSignature } } }] } },
       { delta: { tool_calls: [
         { index: 0, extra_content: { google: { thought_signature: 'later-value' } } },
         { index: 1, extra_content: { google: { thought_signature: '' } } },
@@ -45,13 +45,15 @@ async function roundTrip(source, destination) {
     ]),
   }).result();
   assert.equal(assistant.stopReason, 'toolUse');
-  const results = assistant.content.map(call => ({
+  const history = JSON.parse(JSON.stringify(assistant));
+  if (savedSignature !== undefined) history.content[0].thoughtSignature = savedSignature;
+  const results = history.content.map(call => ({
     role: 'toolResult', toolCallId: call.id, toolName: call.name, isError: false,
     content: [{ type: 'text', text: 'Found.' }], timestamp: 2,
   }));
   let calls;
   const followup = await stream({ ...model, baseUrl: destination }, {
-    messages: [...messages, JSON.parse(JSON.stringify(assistant)), ...results],
+    messages: [...messages, history, ...results],
   }, {
     ...request,
     fetch: async (input, init) => {
@@ -77,3 +79,16 @@ for (const [name, source, destination, signed] of [
     })));
   });
 }
+
+test('a saved legacy encrypted reasoning detail stays out of Google tool signatures', options, async () => {
+  const savedSignature = JSON.stringify({ type: 'reasoning.encrypted', id: 'old-id', data: 'old-data' });
+  const calls = await roundTrip(other, google, { savedSignature });
+  assert.ok(calls.every(call => call.extra_content === undefined));
+});
+
+test('Google tool signatures can carry opaque JSON strings', options, async () => {
+  const wireSignature = '{"value": "opaque"}';
+  const calls = await roundTrip(google, google, { wireSignature });
+  assert.equal(calls[0].extra_content.google.thought_signature, wireSignature);
+  assert.equal(calls[1].extra_content, undefined);
+});

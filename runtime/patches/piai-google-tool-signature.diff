@@ -14,7 +14,7 @@
                      return {
                          id: tc.id,
                          type: "function",
-+                        ...(compat.googleToolSignatures && tc.thoughtSignature
++                        ...(compat.googleToolSignatures && tc.thoughtSignature && !parseLegacyEncryptedReasoningDetail(tc.thoughtSignature)
 +                            ? { extra_content: { google: { thought_signature: tc.thoughtSignature } } }
 +                            : {}),
                          function: {
