@@ -308,6 +308,21 @@ void main() {
   });
 
   group('wall-clock transitions', () {
+    for (final hour in [0, 1]) {
+      test('an unchanged stored occurrence at $hour:30 UTC keeps its committed instant', () {
+        final at = DateTime.utc(2026, 10, 25, hour, 30);
+        final now = at.subtract(const Duration(minutes: 15));
+        final draft = ScheduleDraft.fromTask(
+          _task('at', {'scheduledAt': at.toIso8601String()}),
+          deviceZone: 'Europe/Berlin',
+          now: now,
+        );
+        expect((draft.hour, draft.minute), (2, 30));
+        expect(draft.nextRuns(now, anchor: at), [at]);
+        expect(draft.nextRuns(at, anchor: at), isEmpty);
+      });
+    }
+
     for (final (zone, local, earlier) in [
       ('Europe/Berlin', [2026, 10, 25, 2, 30], '2026-10-25T00:30:00.000Z'),
       ('Europe/London', [2026, 10, 25, 1, 30], '2026-10-25T00:30:00.000Z'),
