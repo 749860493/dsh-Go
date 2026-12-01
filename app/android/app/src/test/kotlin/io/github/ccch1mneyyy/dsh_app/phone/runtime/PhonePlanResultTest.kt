@@ -34,8 +34,28 @@ class PhonePlanResultTest {
         assertEquals(40L, json["wait_ms"])
         assertEquals("expect", json["waited_for"])
         assertEquals(false, json["skipped"])
+        assertFalse(json.containsKey("completed"))
+        assertFalse(json.containsKey("elapsed_ms"))
         assertFalse(json.containsKey("text"))
         assertFalse(json.containsKey("output"))
+    }
+
+    @Test fun interruptedDispatchesKeepNullTimingsAndAnExplicitIncompleteMarker() {
+        val step = PlanStepResult(2, "type", PlanSelector.Literal(role = "input"), "text_2",
+            resolveMs = 4, actMs = null, waitMs = null, completed = false)
+        val json = step.toJson()
+        assertEquals(false, json["completed"])
+        assertTrue(json.containsKey("act_ms"))
+        assertTrue(json.containsKey("wait_ms"))
+        assertNull(json["act_ms"])
+        assertNull(json["wait_ms"])
+        assertEquals(4L, json["resolve_ms"])
+        assertEquals("text_2", json["text_parameter"])
+        assertFalse(json.containsKey("elapsed_ms"))
+        val parsed = Json.parse(Json.write(json)) as Map<*, *>
+        assertEquals(false, parsed["completed"])
+        assertTrue(parsed.containsKey("act_ms"))
+        assertNull(parsed["act_ms"])
     }
 
     @Test fun skippedAndFailedStepsKeepTheirOriginalPositions() {
@@ -59,5 +79,31 @@ class PhonePlanResultTest {
         val json = PlanStepResult(5, "collect", output = "第一页的条目\n第二页的条目").toJson()
         assertEquals("第一页的条目\n第二页的条目", json["output"])
         assertFalse(json.containsKey("text_parameter"))
+    }
+
+    @Test fun nativeMeasurementsAndVerifiedContextNeverEnterPublicJson() {
+        val expected = PlanCondition.Exists(PlanSelector.Literal(text = "internal expected target"))
+        for (completed in listOf(true, false)) {
+            val step = PlanStepResult(1, "tap", completed = completed,
+                waitEventCount = 123, treeNodeVisits = 456, packageAfter = "internal.package",
+                satisfiedExpect = expected)
+            assertEquals(123L, step.waitEventCount)
+            assertEquals(456L, step.treeNodeVisits)
+            assertEquals("internal.package", step.packageAfter)
+            assertEquals(expected, step.satisfiedExpect)
+            val publicOnly = step.copy(waitEventCount = null, treeNodeVisits = null,
+                packageAfter = null, satisfiedExpect = null)
+            assertEquals(publicOnly.toJson(), step.toJson())
+            val result = PhonePlanResult(PlanOutcome.DONE, steps = listOf(step)).toJson()
+            val publicResult = PhonePlanResult(PlanOutcome.DONE, steps = listOf(publicOnly)).toJson()
+            assertEquals(publicResult, result)
+            val json = Json.write(result)
+            for (field in listOf("waitEventCount", "wait_event_count", "treeNodeVisits", "tree_node_visits",
+                "packageAfter", "package_after", "satisfiedExpect", "satisfied_expect")) {
+                assertFalse(field, json.contains(field))
+            }
+            assertFalse(json.contains("internal.package"))
+            assertFalse(json.contains("internal expected target"))
+        }
     }
 }
