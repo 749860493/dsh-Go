@@ -223,8 +223,9 @@ void main() {
       final run = _Run();
       final end = await run.run(
         (n) {
-          if (n == 1)
+          if (n == 1) {
             return Stream.value('{"do":"collect","on":{"role":"list"}}\n{"do":"collect","on":{"role":"list"}}\n');
+          }
           if (n == 2) return Stream.value('{"do":"read"}\n');
           final quote = finish ? '[1] 页面3' : '[7] 仅采集到的数据';
           return Stream.value('{"done":true,"evidence":["$quote"]}\n');
