@@ -313,10 +313,11 @@ void main() {
       ('Europe/London', [2026, 10, 25, 1, 30], '2026-10-25T00:30:00.000Z'),
       ('America/New_York', [2026, 11, 1, 1, 30], '2026-11-01T05:30:00.000Z'),
       ('Australia/Sydney', [2026, 4, 5, 2, 30], '2026-04-04T15:30:00.000Z'),
+      ('Australia/Sydney', [2031, 4, 6, 2, 30], '2031-04-05T15:30:00.000Z'),
       ('Australia/Lord_Howe', [2026, 4, 5, 1, 45], '2026-04-04T14:45:00.000Z'),
       ('Antarctica/Troll', [2026, 10, 25, 2, 30], '2026-10-25T00:30:00.000Z'),
     ]) {
-      test('$zone resolves an overlap to the earlier Host occurrence', () {
+      test('$zone ${local[0]} resolves an overlap to the earlier Host occurrence', () {
         expect(zonedInstant(zone, local[0], local[1], local[2], local[3], local[4]), DateTime.parse(earlier));
       });
     }
