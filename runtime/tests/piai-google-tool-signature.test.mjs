@@ -37,6 +37,10 @@ async function roundTrip(source, destination) {
         id, index, type: 'function', function: { name: 'lookup', arguments: '{}' },
       })) } },
       { delta: { tool_calls: [{ index: 0, extra_content: { google: { thought_signature: signature } } }] } },
+      { delta: { tool_calls: [
+        { index: 0, extra_content: { google: { thought_signature: 'later-value' } } },
+        { index: 1, extra_content: { google: { thought_signature: '' } } },
+      ] } },
       { delta: {}, finish_reason: 'tool_calls' },
     ]),
   }).result();
