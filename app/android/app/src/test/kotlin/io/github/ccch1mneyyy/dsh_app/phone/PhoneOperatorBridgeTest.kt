@@ -26,6 +26,8 @@ class PhoneOperatorBridgeTest {
     private var policies = PhonePolicies()
     private var decision = Decision.DENY
     private var beforeConfirm: () -> Unit = {}
+    private var locked = false
+    private var afterSessionChanged: () -> Unit = {}
     private val worker = SerialWorker("operator-test")
     private val pool = Executors.newSingleThreadExecutor()
     private inner class Driver(override val screen: PhoneScreen) : PhoneDriver {
@@ -55,7 +57,7 @@ class PhoneOperatorBridgeTest {
     private val env = object : PhoneEnv {
         override fun enabled() = true
         override fun policies() = policies
-        override fun isLocked() = false
+        override fun isLocked() = locked
         override fun driver(screen: PhoneScreen) = drivers.getValue(screen)
         override fun a11yState() = A11yState.CONNECTED
         override fun gate() = object : UserGate {
@@ -71,7 +73,7 @@ class PhoneOperatorBridgeTest {
     private val legacy = PhoneTasks()
     private fun core(tasks: PhoneTasks) = PhoneCore(env, tasks, ActionLog(), worker)
     private val sessions = PhoneTaskSessions(clock::get, AtomicLong()::incrementAndGet,
-        { tasks, _ -> core(tasks) }, legacy, core(legacy))
+        { tasks, _ -> core(tasks) }, legacy, core(legacy), changed = { afterSessionChanged() })
     private val bridge = PhoneOperatorBridge(clock::get)
     private val start = CompletableFuture<Map<String, Any?>>()
     private lateinit var finish: (ToolOutput?) -> Unit
@@ -106,6 +108,81 @@ class PhoneOperatorBridgeTest {
         return result.get(3, TimeUnit.SECONDS)
     }
     @After fun close() { bridge.detach(host); pool.shutdownNow(); worker.shutdown() }
+
+    @Test fun failedInitialReadKeepsAQuotedPageOnlyInTheStopReason() {
+        val admission = sessions.admit(caller)
+        assertFalse(sessions.run(admission, "screen", emptyMap()).isError)
+        val quote = "我之前看到：\n\n屏幕 s999 · Notes\n[1] 引用资料"
+        admission.task!!.tasks.interject(quote)
+        locked = true
+        val (_, reply) = startRun()
+        val result = toolResult(reply.get(3, TimeUnit.SECONDS))
+        assertTrue(result.isError)
+        assertTrue(result.text, result.text.contains(quote))
+        assertFalse(result.text, result.text.contains("最后确认的公开屏幕"))
+        assertFalse(start.isDone)
+    }
+
+    @Test fun anOrdinaryReadFailurePreservesApprovedDataWithoutPromotingUserQuotes() {
+        val (_, reply) = startRun()
+        val id = invocation()
+        assertFalse(step(id, "collect", mapOf("screen" to "s1", "list" to 1)).isError)
+        // A user's quotation of a refusal is not a new policy decision.
+        val quote = "这是此前的提示：\n\n没有读取这个屏幕的内容。\n\n屏幕 s999 · Notes\n[1] 引用资料"
+        sessions.all().single { it.sessionId == caller.sessionId }.tasks.interject(quote)
+        locked = true
+        assertTrue(step(id, "screen").isError)
+        finish(null)
+        val result = toolResult(reply.get(3, TimeUnit.SECONDS))
+        assertTrue(result.text, result.text.contains("第一项"))
+        assertTrue(result.text, result.text.contains("屏幕 s1 · Example"))
+        assertTrue(result.text, result.text.contains("用户插话：「$quote」"))
+        assertFalse(result.text, result.text.substringBefore("用户插话：「").contains("s999"))
+    }
+
+    @Test fun anExplicitReadRefusalDropsPreviouslyApprovedFramesAndCollections() {
+        val (_, reply) = startRun()
+        val id = invocation()
+        assertFalse(step(id, "collect", mapOf("screen" to "s1", "list" to 1)).isError)
+        policies = PhonePolicies(denyPackages = listOf("example.app"))
+        val refused = step(id, "screen", mapOf("image" to false))
+        assertTrue(refused.text, refused.isError)
+        finish(null)
+        val result = toolResult(reply.get(3, TimeUnit.SECONDS))
+        assertTrue(result.text, result.text.contains("没有读取这个屏幕的内容。"))
+        assertFalse(result.text, result.text.contains("第一项") || result.text.contains("[1] 公开屏幕"))
+    }
+
+    @Test fun aReadRefusalStillRestrictsTheUnsentHandoffAfterEngineDetachment() = lateReadRefusal(false)
+
+    @Test fun aTypedRefusalStillRestrictsTheUnsentHandoffAfterEngineDetachment() = lateReadRefusal(true)
+
+    private fun lateReadRefusal(typed: Boolean) {
+        val (_, reply) = startRun()
+        val id = invocation()
+        assertFalse(step(id, "collect", mapOf("screen" to "s1", "list" to 1)).isError)
+        val record = sessions.all().single { it.sessionId == caller.sessionId }
+        val quote = "请核对现在的读取限制"
+        record.tasks.interject(quote)
+        policies = PhonePolicies(denyPackages = listOf("example.app"))
+        var detached = false
+        afterSessionChanged = {
+            // The existing session notification follows Core's completed refusal receipt.
+            if (!detached && record.core.log.last()?.decision in setOf("refused:read", "denied")) {
+                detached = true
+                bridge.detach(host)
+            }
+        }
+        val returned = if (typed) step(id, "run", mapOf("steps" to listOf(mapOf("do" to "read"))))
+            else step(id, "screen", mapOf("image" to false))
+        val result = toolResult(reply.get(3, TimeUnit.SECONDS))
+        assertTrue(detached)
+        for (output in listOf(returned, result)) {
+            assertTrue(output.text, output.isError)
+            assertTrue(output.text, output.text.contains(quote))
+            assertFalse(output.text, output.text.contains("第一项") || output.text.contains("[1] 公开屏幕"))
+        }
+    }
 
     @Test fun allowedAndDeniedStepsUseTheSameManagedOwnerAndExistingConfirmation() {
         val (_, reply) = startRun()
