@@ -94,6 +94,8 @@ class PhoneOperatorBridge {
       final model = await Future.any([loadModel(session), stopped.future.then<PhoneOperatorModel?>((_) => null)]);
       if (task.isCancelled) return stoppedHandoff();
       if (model == null) return _unavailable;
+      final targetSensitivity = args['supportsTargetSensitivity'] == true;
+      final expectAction = targetSensitivity ? '敏感或风险不明的 tap、提交操作' : '每次 tap'; // l10n:keep model protocol
       final legacy = PhoneOperatorLegacy(
         supportsRun: args['supportsRun'] == true && args['runResultVersion'] is int && args['runResultVersion'] == 1,
         call: (name, arguments) async {
@@ -104,6 +106,7 @@ class PhoneOperatorBridge {
               'name': name,
               'arguments': arguments,
             }),
+            targetSensitivity: targetSensitivity,
           );
         },
       );
@@ -132,7 +135,7 @@ class PhoneOperatorBridge {
           model: model,
           // l10n:keep model protocol
           rules: legacy.supportsRun
-              ? '$rules 每次 tap 都要带 expect，写明目标新出现、消失或文字变为指定值。单用 changed 或点击前已满足的条件无法确认结果。'
+              ? '$rules $expectAction 都要带 expect，写明目标新出现、消失或文字变为指定值。单用 changed 或点击前已满足的条件无法确认结果。'
               : rules,
           context: input,
           cancellation: round,
@@ -164,7 +167,7 @@ class PhoneOperatorBridge {
     }
   }
 
-  static PhoneOperatorToolOutput _output(Object? raw) {
+  static PhoneOperatorToolOutput _output(Object? raw, {bool targetSensitivity = false}) {
     if (raw is! Map ||
         raw['text'] is! String ||
         raw['isError'] is! bool ||
@@ -177,6 +180,7 @@ class PhoneOperatorBridge {
       planResult: raw['planResult'] is Map ? raw['planResult'] as Map : null,
       userInterjected: raw['userInterjected'] == true,
       postScreenConfirmed: raw['postScreenConfirmed'] == true,
+      targetSensitive: targetSensitivity && raw['targetSensitive'] is bool ? raw['targetSensitive'] as bool : null,
       image: raw['image'] as Uint8List?,
       imageMime: raw['imageMime'] as String?,
     );
