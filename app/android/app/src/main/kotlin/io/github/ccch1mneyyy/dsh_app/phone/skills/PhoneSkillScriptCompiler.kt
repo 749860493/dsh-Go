@@ -297,7 +297,7 @@ internal object PhoneSkillScriptCompiler {
         }
         fun selector(raw: Any?, step: Int): Map<String, Any?> = objectMap(raw).mapValues { (key, value) -> when (key) {
             "text", "desc", "view_id" -> text(value, step)
-            "role" -> if (value in ROLES) value else text(value, step)
+            "role" -> value
             "in" -> selector(value, step)
             "index" -> value
             else -> reject(Reason.INVALID_INPUT)
@@ -314,9 +314,6 @@ internal object PhoneSkillScriptCompiler {
             step.mapValues { (key, value) -> when (key) {
                 "on" -> selector(value, index + 1)
                 "until", "expect" -> condition(value, index + 1)
-                "app" -> value.also {
-                    if (it !is String || PhoneTaskTrace.safePackage(it) == null && scan.containsPrivate(it)) reject(Reason.PRIVATE_LITERAL)
-                }
                 else -> value
             } }
         }
@@ -399,8 +396,6 @@ internal object PhoneSkillScriptCompiler {
     }
     private fun <T> immutable(values: List<T>): List<T> = Collections.unmodifiableList(ArrayList(values))
     private val ACTIONS = setOf("open", "tap", "type", "scroll", "key", "wait", "collect", "read")
-    private val ROLES = setOf("input", "list", "button", "tab", "text", "image", "heading", "switch", "checkbox", "radio",
-        "slider", "combobox", "link", "item", "输入框", "列表", "按钮", "标签", "文本", "图片", "标题", "开关", "勾选框", "单选", "滑块", "下拉框", "链接")
 
     fun compile(trace: PhoneTaskTrace.Snapshot, runs: List<Run>, apps: List<PhoneSkillScript.App> = emptyList()): Result {
         if (!trace.canDraft || trace.confirmationUnresolved) return Result.Rejected(Reason.INELIGIBLE_TRACE)
