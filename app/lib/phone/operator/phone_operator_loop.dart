@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'phone_operator_context.dart';
 import 'phone_operator_plan.dart';
 import 'phone_operator_stream.dart';
+import 'phone_operator_prelaunch.dart';
 
 class PhoneOperatorCancellation {
   bool _cancelled = false;
@@ -113,6 +114,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
   required int maxSteps,
   required Duration timeBudget,
   Duration Function()? now,
+  PhoneOperatorPrelaunch? prelaunch,
 }) async {
   final clock = Stopwatch()..start();
   final readTime = now ?? () => clock.elapsed;
@@ -124,6 +126,8 @@ Future<PhoneOperatorResult> runPhoneOperator({
   final seen = {initialScreen.identity};
   var previousRepeated = false;
   String? previousFailure;
+  PhoneLaunchApp? heldOpen;
+  var consumedOpen = false;
   PhoneOperatorResult handoff(String reason) => PhoneOperatorResult._(false, reason, const [], context);
   // l10n:keep model handoff reasons
   String? interrupted() {
@@ -139,9 +143,27 @@ Future<PhoneOperatorResult> runPhoneOperator({
       StreamIterator<PhoneOperatorCommand>? commands;
       final unlink = task.onCancel(round.cancel);
       try {
-        final stream = request(phoneOperatorRules, context.takeModelInput(), round);
+        final launch = prelaunch;
+        prelaunch = null;
+        if (launch != null && maxSteps < 1) return handoff('步数预算已用完'); // l10n:keep
+        final stream = request(phoneOperatorRules, context.takeModelInput(openingApp: launch?.app.package), round);
+        final plan = parsePhoneOperatorStream(
+          stream,
+          background: context.current.text.startsWith('屏幕 b') ? true : null,
+        );
         commands = StreamIterator(
-          parsePhoneOperatorStream(stream, background: context.current.text.startsWith('屏幕 b') ? true : null),
+          launch == null
+              ? plan
+              : launch.guard(plan, round, (result) {
+                  context.record(
+                    'open ${launch.app.package} → ${result.outcome.name} ${result.detail}'.trimRight(),
+                    result.screen,
+                  );
+                  if (result.outcome == PhoneOperatorOutcome.done) {
+                    heldOpen = launch.app;
+                    previousRepeated = !seen.add(result.screen.identity);
+                  }
+                }),
         );
         plan:
         while (!task.isCancelled && await commands.moveNext()) {
@@ -154,6 +176,14 @@ Future<PhoneOperatorResult> runPhoneOperator({
             case PhoneOperatorHandoff(:final reason):
               return handoff(reason);
             case PhoneOperatorStep step:
+              if (heldOpen case final app?) {
+                if (step.action == 'open' && (step.json['app'] == app.package || step.json['app'] == app.label)) {
+                  if (consumedOpen || step.json.length != 2) return handoff('目标应用已打开，请核对所附后屏及本步预期'); // l10n:keep
+                  consumedOpen = true;
+                  continue;
+                }
+                heldOpen = null;
+              }
               if (context.steps.length >= maxSteps) {
                 return handoff('步数预算已用完'); // l10n:keep
               }

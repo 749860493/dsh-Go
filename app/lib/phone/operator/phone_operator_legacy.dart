@@ -15,13 +15,14 @@ class PhoneOperatorToolOutput {
     this.image,
     this.imageMime,
     this.planResult,
+    this.openedPackage,
     this.userInterjected = false,
     this.postScreenConfirmed = false,
   });
   final String text;
   final bool isError;
   final Uint8List? image;
-  final String? imageMime;
+  final String? imageMime, openedPackage;
   final Map<Object?, Object?>? planResult;
   final bool userInterjected, postScreenConfirmed;
 }
@@ -51,6 +52,37 @@ class PhoneOperatorLegacy {
     final last = PhoneOperatorScreen(output.text);
     if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, last);
     return _observe(output, task, last, fromRead: false, background: background);
+  }
+
+  /// Accept only this OPEN's attested package and complete post-screen.
+  Future<PhoneOperatorStepResult> openForPlan(
+    String package,
+    PhoneOperatorScreen before,
+    PhoneOperatorCancellation task, {
+    required bool background,
+  }) async {
+    if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, before);
+    // l10n:keep-begin native open result
+    try {
+      final output = await call('open', {'app': package, if (background) 'background': true});
+      final result = await _observe(output, task, before, fromRead: true, background: background);
+      if (result.outcome != PhoneOperatorOutcome.done) return result;
+      final frame = result.screen;
+      if (output.openedPackage == package &&
+          frame is _Frame &&
+          !frame.partial &&
+          frame.id.startsWith('b') == background) {
+        return result;
+      }
+      return PhoneOperatorStepResult(
+        PhoneOperatorOutcome.unknown,
+        frame is _Frame && frame.id.startsWith('b') != background ? before : frame,
+        detail: '原生未确认目标应用和完整后屏，勿重试打开',
+      );
+    } catch (_) {
+      return PhoneOperatorStepResult(PhoneOperatorOutcome.unknown, before, detail: '未收到打开结果，勿重试');
+    }
+    // l10n:keep-end
   }
 
   // l10n:keep-begin native tool replies and model-facing results

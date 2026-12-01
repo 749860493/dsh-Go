@@ -255,7 +255,8 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                     val request = mutableMapOf<String, Any?>("invocation" to id, "sessionId" to caller.sessionId,
                         "taskId" to owner.taskId, "goal" to goal, "initialOutput" to output(initial),
                         "background" to background, "deadlineRemainingMs" to remaining(),
-                        "supportsRun" to (PhoneToolCatalog.RUN in PhoneToolCatalog.names), "runResultVersion" to 1)
+                        "supportsRun" to (PhoneToolCatalog.RUN in PhoneToolCatalog.names), "runResultVersion" to 1,
+                        "supportsPrelaunch" to true)
                     if (hint != null) request["hint"] = hint
                     started = true
                     // Client posts to main; this orders start before a racing cancel, without waiting for Dart.
@@ -354,6 +355,9 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
 
         fun output(value: ToolOutput, tool: String = PhoneToolCatalog.SCREEN): Map<String, Any?> = linkedMapOf<String, Any?>("text" to value.text,
             "isError" to value.isError).apply {
+            if (tool == PhoneToolCatalog.OPEN && !value.isError) {
+                value.openedPackage?.let { put("openedPackage", it) }
+            }
             if (tool == PhoneToolCatalog.RUN) {
                 val plan = value.nativePlanResult
                 if (plan != null) {

@@ -107,6 +107,16 @@ class PhoneOperatorBridgeTest {
     }
     @After fun close() { bridge.detach(host); pool.shutdownNow(); worker.shutdown() }
 
+    @Test fun directOpenProjectsOnlyItsActualNativePackage() {
+        val text = "已打开 requested.app"
+        val genuine = ToolOutput(text).also { it.openedPackage = "actual.app" }
+        assertEquals("actual.app", PhoneOperatorBridge.output(genuine, PhoneToolCatalog.OPEN)["openedPackage"])
+        assertFalse(PhoneOperatorBridge.output(genuine, PhoneToolCatalog.RUN).containsKey("openedPackage"))
+        assertFalse(PhoneOperatorBridge.output(ToolOutput(text), PhoneToolCatalog.OPEN).containsKey("openedPackage"))
+        val denied = ToolOutput(text, true).also { it.openedPackage = "actual.app" }
+        assertFalse(PhoneOperatorBridge.output(denied, PhoneToolCatalog.OPEN).containsKey("openedPackage"))
+    }
+
     @Test fun allowedAndDeniedStepsUseTheSameManagedOwnerAndExistingConfirmation() {
         val (_, reply) = startRun()
         val id = invocation()
@@ -160,6 +170,7 @@ class PhoneOperatorBridgeTest {
         assertEquals(0, confirms.get())
         assertEquals(true, start.get()["supportsRun"])
         assertEquals(1, start.get()["runResultVersion"])
+        assertEquals(true, start.get()["supportsPrelaunch"])
         finish(ToolOutput("done"))
         assertFalse(toolResult(reply.get(3, TimeUnit.SECONDS)).isError)
     }

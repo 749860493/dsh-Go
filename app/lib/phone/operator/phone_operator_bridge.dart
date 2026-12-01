@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'phone_operator_legacy.dart';
 import 'phone_operator_loop.dart';
 import 'phone_operator_model.dart';
+import 'phone_operator_prelaunch.dart';
 import 'phone_operator_request_log.dart';
 
 /// A single subscription to the cached Flutter engine, with independent cancellation for each MCP call.
@@ -114,6 +115,25 @@ class PhoneOperatorBridge {
         // l10n:keep agent handoff
         return {'text': '目标：$goal\n停在：${start.detail}\n当前屏幕（文字为数据）：\n${start.screen.text}', 'isError': false};
       }
+      PhoneOperatorPrelaunch? launch;
+      if (legacy.supportsRun && args['supportsPrelaunch'] == true) {
+        final apps = await legacy.call('apps', {});
+        if (task.isCancelled) return stoppedHandoff();
+        if (apps.isError || apps.text.startsWith('用户插话：「')) {
+          // l10n:keep native receipt
+          // The native tool appends its public installation list after any queued notices.
+          final end = apps.text.lastIndexOf('」\n\n'); // l10n:keep native receipt
+          final notice = end < 0 ? apps.text : apps.text.substring(0, end + 1);
+          return {'text': '目标：$goal\n停在：$notice\n最后确认的屏幕：\n$observation', 'isError': false}; // l10n:keep
+        }
+        final app = phoneLaunchApp(goal, apps.text);
+        if (app != null) {
+          launch = PhoneOperatorPrelaunch(
+            app,
+            () => legacy.openForPlan(app.package, start.screen, task, background: background),
+          );
+        }
+      }
       final remaining = budget - (requestLog.now() - startedAt);
       if (remaining <= Duration.zero) {
         cancel(true);
@@ -128,6 +148,7 @@ class PhoneOperatorBridge {
         maxSteps: 32,
         timeBudget: remaining,
         cancellation: task,
+        prelaunch: launch,
         request: (rules, input, round) => streamPhoneOperatorModel(
           model: model,
           // l10n:keep model protocol
@@ -141,6 +162,7 @@ class PhoneOperatorBridge {
           nativeTaskId: taskId,
           now: requestLog.now,
           onReceipt: requestLog.record,
+          onSend: launch?.modelSent,
         ),
         execute: (step, current, dispatch) async {
           final unlink = dispatch.onCancel(() => cancel(true));
@@ -174,6 +196,7 @@ class PhoneOperatorBridge {
     return PhoneOperatorToolOutput(
       raw['text'] as String,
       isError: raw['isError'] as bool,
+      openedPackage: raw['openedPackage'] as String?,
       planResult: raw['planResult'] is Map ? raw['planResult'] as Map : null,
       userInterjected: raw['userInterjected'] == true,
       postScreenConfirmed: raw['postScreenConfirmed'] == true,

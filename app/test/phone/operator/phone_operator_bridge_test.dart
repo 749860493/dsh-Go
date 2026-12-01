@@ -111,6 +111,132 @@ void main() {
     expect(calls.last.arguments, {'ready': false});
   });
 
+  test(
+    'prelaunch waits for the direct open receipt, suppresses its duplicate, then runs the first typed tap',
+    () async {
+      final started = Completer<void>(), opening = Completer<void>(), opened = Completer<Map<String, Object?>>();
+      final names = <String>[];
+      var requests = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method != 'operatorStep') return true;
+        final name = call.arguments['name'] as String;
+        names.add(name);
+        switch (name) {
+          case 'apps':
+            return {'text': '共 1 个应用（名称 · 包名）：\n商店 · com.example.store', 'isError': false};
+          case 'open':
+            expect(call.arguments['arguments'], {'app': 'com.example.store'});
+            opening.complete();
+            return opened.future;
+          case 'run':
+            final command = (call.arguments['arguments']['steps'] as List).single;
+            expect(command['do'], 'tap');
+            return {
+              'text': '已完成',
+              'isError': false,
+              'postScreenConfirmed': true,
+              'planResult': {
+                'outcome': 'done',
+                'candidates': [],
+                'stopped_at': null,
+                'screen': page('s3', '详情'),
+                'steps': [
+                  {
+                    'step': 1,
+                    'do': 'tap',
+                    'skipped': false,
+                    'resolved': {'text': '下一步'},
+                  },
+                ],
+              },
+            };
+          default:
+            throw StateError('unexpected native $name');
+        }
+      });
+      bridge = PhoneOperatorBridge(
+        requestLog: log,
+        loadModel: (_) async => model,
+        clientFactory: () => MockClient((req) async {
+          requests++;
+          final input = jsonDecode((jsonDecode(req.body)['messages'] as List).last['content'] as String) as Map;
+          if (requests == 1) {
+            expect(input['opening_app'], {'package': 'com.example.store', 'screens_before_open': true});
+            started.complete();
+            return response(
+              '{"do":"open","app":"商店"}\n{"do":"tap","on":{"text":"下一步"},"expect":{"exists":{"text":"详情"}}}\n',
+            );
+          }
+          final row = (input['screens'] as List).last
+              .toString()
+              .split('\n')
+              .singleWhere((line) => line.contains('文本 详情'));
+          expect(input['steps'], hasLength(2));
+          return response(
+            '${jsonEncode({
+              'done': true,
+              'evidence': [row.trim()],
+            })}\n',
+          );
+        }),
+      )..attach();
+      final work = push('operatorStart', {
+        ...start('prelaunch'),
+        'goal': '在商店里点下一步，直到出现详情',
+        'supportsRun': true,
+        'runResultVersion': 1,
+        'supportsPrelaunch': true,
+      });
+      await Future.wait([started.future, opening.future]);
+      expect(names, ['apps', 'open']);
+      opened.complete({'text': '打开成功\n\n${page('s2', '下一步')}', 'isError': false, 'openedPackage': 'com.example.store'});
+      expect((await work as Map)['text'], contains('证据：\n  [1] 文本 详情'));
+      expect(names, ['apps', 'open', 'run']);
+      expect(requests, 2);
+      expect(log.take(73), hasLength(2));
+    },
+  );
+
+  test('conditional, informational and ordered requests leave opening to the model', () async {
+    final names = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'operatorStep') return true;
+      names.add(call.arguments['name'] as String);
+      return {'text': '共 2 个应用（名称 · 包名）：\nMaps · org.maps\n微信 · com.tencent.mm', 'isError': false};
+    });
+    var requests = 0;
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () => MockClient((req) async {
+        requests++;
+        final input = jsonDecode((jsonDecode(req.body)['messages'] as List).last['content'] as String) as Map;
+        expect(input.containsKey('opening_app'), false);
+        return response('{"handoff":"正常规划"}\n');
+      }),
+    )..attach();
+    for (final goal in [
+      '请列出已安装的应用，看有没有 Maps。不要打开任何应用。',
+      'Is Maps installed? Do not open any app.',
+      'Tell me how to uninstall Maps; do not launch it.',
+      '如果没有安装微信就打开 Maps，否则留在当前页面',
+      '打开 Maps 前，先看当前页面',
+      '先保存现在的内容，再打开 Maps',
+      'Open Maps, but only tomorrow at 9.',
+      '打开微信，但要到明天才执行。',
+    ]) {
+      final answer = await push('operatorStart', {
+        ...start('conditional'),
+        'goal': goal,
+        'supportsRun': true,
+        'runResultVersion': 1,
+        'supportsPrelaunch': true,
+      }) as Map;
+      expect(answer['text'], contains('正常规划'));
+    }
+    expect(requests, 8);
+    expect(names, List.filled(8, 'apps'));
+  });
   for (final version in <Object?>[null, 1, 1.0, 2]) {
     test('selects native run only for advertised typed contract version ${version.runtimeType}/$version', () async {
       final typed = version is int && version == 1;

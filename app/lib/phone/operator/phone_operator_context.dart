@@ -84,12 +84,13 @@ class PhoneOperatorContext {
   }
 
   /// Send every collection from the preceding round once, outside the screen history.
-  String takeModelInput() {
+  String takeModelInput({String? openingApp}) {
     final data = List<String>.of(_pendingData);
     _pendingData.clear();
     return jsonEncode({
       'goal': goal,
       if (hint != null && hint!.isNotEmpty) 'hint': hint,
+      if (openingApp != null) 'opening_app': {'package': openingApp, 'screens_before_open': true},
       'steps': steps,
       'screens': [for (final screen in _screens) screen.text],
       if (data.isNotEmpty) 'collected_data': data,

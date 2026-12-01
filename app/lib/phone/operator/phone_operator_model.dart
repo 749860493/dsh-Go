@@ -104,6 +104,7 @@ Stream<String> streamPhoneOperatorModel({
   int? nativeTaskId,
   Duration Function()? now,
   FutureOr<void> Function(PhoneOperatorRequestReceipt)? onReceipt,
+  void Function()? onSend,
 }) async* {
   if (cancellation.isCancelled) return;
   if (onReceipt != null && (requestId == null || nativeTaskId == null)) {
@@ -137,7 +138,13 @@ Stream<String> streamPhoneOperatorModel({
   try {
     if (cancellation.isCancelled) return;
     startedAt = readTime();
-    final response = await client.send(request).timeout(const Duration(seconds: 30));
+    final pending = client.send(request);
+    try {
+      if (!cancellation.isCancelled) onSend?.call();
+    } catch (_) {
+      // The request has already started; a local notification must not alter its receipt.
+    }
+    final response = await pending.timeout(const Duration(seconds: 30));
     if (cancellation.isCancelled) return;
     if (response.statusCode != 200) {
       // Upstream bodies can contain credentials or request content. The status
