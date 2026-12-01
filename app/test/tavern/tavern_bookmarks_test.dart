@@ -8,7 +8,7 @@ import 'package:dsh_app/ui/chat/render/markdown_body.dart';
 import 'package:dsh_app/ui/tavern/tavern_bookmarks_page.dart';
 import 'package:dsh_app/ui/tavern/tavern_chat_page.dart';
 import 'package:dsh_app/ui/theme/theme.dart';
-import 'package:dsh_tavern/dsh_tavern.dart' show TavernFailure, TavernModelException;
+import 'package:dsh_tavern/dsh_tavern.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -136,6 +136,20 @@ void main() {
     await tester.pumpAndSettle();
   });
 
+  testWidgets('a bookmark whose line is gone says so and goes', (tester) async {
+    final (_, chat) = await _open(tester, marks: (_) => [_mark('no-such-node', '不在了的那句')]);
+    unawaited(Navigator.of(tester.element(find.byType(TavernChatPage))).push(TavernBookmarksPage.route(chat)));
+    await tester.pumpAndSettle();
+    final felt = recordHaptics(tester);
+    await tester.tap(find.text('不在了的那句'));
+    await _frames(tester, 10);
+    await tester.pumpAndSettle();
+    expect(find.byType(TavernBookmarksPage), findsOneWidget);
+    expect(felt, isEmpty); // went nowhere: nothing felt
+    expect(find.textContaining('已经不在了'), findsOneWidget);
+    expect(find.byKey(const ValueKey('tavern-bookmarks-empty')), findsOneWidget);
+  });
+
   testWidgets('a bookmark stays saved and can be opened after a backup capture', (tester) async {
     final preview = _BackupPreview();
     final (_, chat) = await _open(tester, preview: preview, marks: (ids) => [_mark(ids[3]!, '第3句话')]);
@@ -159,19 +173,5 @@ void main() {
     expect(find.byType(TavernBookmarksPage), findsNothing);
     expect(_line(3), findsOneWidget);
     expect(prefs.getString(key), saved);
-  });
-
-  testWidgets('a bookmark whose line is gone says so and goes', (tester) async {
-    final (_, chat) = await _open(tester, marks: (_) => [_mark('no-such-node', '不在了的那句')]);
-    unawaited(Navigator.of(tester.element(find.byType(TavernChatPage))).push(TavernBookmarksPage.route(chat)));
-    await tester.pumpAndSettle();
-    final felt = recordHaptics(tester);
-    await tester.tap(find.text('不在了的那句'));
-    await _frames(tester, 10);
-    await tester.pumpAndSettle();
-    expect(find.byType(TavernBookmarksPage), findsOneWidget);
-    expect(felt, isEmpty); // went nowhere: nothing felt
-    expect(find.textContaining('已经不在了'), findsOneWidget);
-    expect(find.byKey(const ValueKey('tavern-bookmarks-empty')), findsOneWidget);
   });
 }
