@@ -238,8 +238,44 @@ class L2sMigrationTest {
         assertEquals(emptyList<String>(), storeEntries())
         assertEquals("keep", text("root/live"))
         assertEquals("keep", text("root/live2"))
-        assertTrue(symlink("root/gone") && symlink("root/other"))
+        file("root/current/gone", "new package")
+        link("root/current/gone", "root/current/other")
+        assertEquals(intermediate, Files.readSymbolicLink(File(root, "root/current/gone").toPath()))
+        assertEquals(2, (migrate() as L2sMigration.Result.Done).links)
+        for (name in listOf("root/gone", "root/other")) {
+            assertTrue(Files.notExists(File(root, name).toPath(), LinkOption.NOFOLLOW_LINKS))
+        }
+        assertEquals("new package", text("root/current/other"))
         assertEquals(L2sMigration.Result.Done(0, 0), migrate())
+    }
+
+    @Test fun interruptedRetirementSettlesMissingNamesBeforeReleasingTheStoreSlot() {
+        file("root/old", "lost")
+        link("root/old", "root/other")
+        link("root/old", "root/third")
+        val names = listOf("old", "other", "third").map { File(root, "root/$it").toPath() }
+        val intermediate = Files.readSymbolicLink(names.first())
+        Files.delete(Files.readSymbolicLink(intermediate))
+        val orphan = Files.write(store.resolve(".l2s.unused0001.0002"), "orphan".toByteArray())
+        Files.delete(names.first()) // An earlier run removed only the first name.
+
+        fun beforeSlotRelease() {
+            assertTrue(names.all { Files.notExists(it, LinkOption.NOFOLLOW_LINKS) })
+            assertTrue(Files.isSymbolicLink(intermediate))
+            assertTrue(Files.exists(orphan))
+        }
+        try {
+            migrate(flush = { beforeSlotRelease(); throw java.io.IOException("interrupted") })
+            fail("expected interruption")
+        } catch (e: java.io.IOException) {
+            assertEquals("interrupted", e.message)
+        }
+        beforeSlotRelease()
+        // Restart with all names gone but their removal not known to be durable.
+        var flushed = false
+        migrate(flush = { beforeSlotRelease(); flushed = true })
+        assertTrue(flushed)
+        assertNull(DirectLaunch.compatibilityReason(root))
     }
 
     @Test fun aMissingBackingKeepsItsNestedBackingForRecovery() {
