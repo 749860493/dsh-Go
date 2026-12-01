@@ -570,6 +570,43 @@ void main() {
       });
     }
 
+    for (final end in ['deadline', 'new query', 'dispose']) {
+      testWidgets('a Host answer after $end starts no optional projection reads', (tester) async {
+        final lateHost = Completer<void>();
+        final carrier = FakePluginCarrier()
+          ..handlers['session/search'] = (_) async {
+            await lateHost.future;
+            return {'items': []};
+          };
+        final client = DshClient.withCarrier(carrier);
+        addTearDown(client.close);
+        var corpusCalls = 0;
+        final backend = HostContentSearch(
+          client,
+          fallbackSearch: (_) async {
+            corpusCalls++;
+            return null;
+          },
+        );
+        final c = ProviderContainer(overrides: [sessionContentSearchProvider.overrideWithValue(backend)]);
+        c.listen(sessionSearchProvider, (_, _) {});
+        if (end != 'dispose') addTearDown(c.dispose);
+        type(c, '公园');
+        await tester.pump(SessionSearchController.debounce);
+        switch (end) {
+          case 'deadline':
+            await tester.pump(SessionSearchController.timeout);
+          case 'new query':
+            type(c, '');
+          case 'dispose':
+            c.dispose();
+        }
+        lateHost.complete();
+        await tester.pump();
+        expect(corpusCalls, 0);
+      });
+    }
+
     testWidgets('a Host that never answers times out into a failure', (tester) async {
       final backend = FakeContentSearch()..gate = Completer<void>();
       final c = containerWith(backend);
