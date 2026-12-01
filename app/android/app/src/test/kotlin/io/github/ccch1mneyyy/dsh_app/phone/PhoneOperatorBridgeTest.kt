@@ -111,6 +111,8 @@ class PhoneOperatorBridgeTest {
         val (_, reply) = startRun()
         val id = invocation()
         assertEquals("session", start.get()["sessionId"])
+        assertEquals(caller.runId, start.get()["runId"])
+        assertEquals(caller.callId, start.get()["callId"])
         assertEquals(false, start.get()["background"])
         assertEquals("屏幕 s1 · Example\n[1] 公开屏幕", (start.get()["initialOutput"] as Map<*, *>)["text"])
         val owner = sessions.all().single { it.sessionId == "session" }.tasks.activeOwner()!!

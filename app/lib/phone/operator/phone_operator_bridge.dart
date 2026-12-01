@@ -7,15 +7,17 @@ import 'package:http/http.dart' as http;
 import 'phone_operator_legacy.dart';
 import 'phone_operator_loop.dart';
 import 'phone_operator_model.dart';
+import 'phone_operator_progress.dart';
 import 'phone_operator_request_log.dart';
 
 /// A single subscription to the cached Flutter engine, with independent cancellation for each MCP call.
 class PhoneOperatorBridge {
-  PhoneOperatorBridge({required this.loadModel, required this.requestLog, this.clientFactory});
+  PhoneOperatorBridge({required this.loadModel, required this.requestLog, this.progress, this.clientFactory});
 
   static const channel = MethodChannel('dsh/phone/operator');
   final Future<PhoneOperatorModel?> Function(String sessionId) loadModel;
   final PhoneOperatorRequestLog requestLog;
+  final PhoneOperatorProgress? progress;
   final http.Client Function()? clientFactory;
   final _tasks = <String, void Function(bool notifyNative)>{};
   bool _attached = false;
@@ -75,10 +77,13 @@ class PhoneOperatorBridge {
     final budget = Duration(milliseconds: milliseconds);
     final startedAt = requestLog.now();
     var requestOrdinal = 0;
+    var stepOrdinal = 0;
+    final update = progress?.bind(session, args['runId'], args['callId'], taskId);
     final task = PhoneOperatorCancellation();
     final stopped = Completer<void>();
     void cancel(bool notifyNative) {
       if (task.isCancelled) return;
+      update?.call(null);
       task.cancel();
       stopped.complete();
       // A Dart deadline or configuration change can arrive during a native confirmation.
@@ -147,8 +152,15 @@ class PhoneOperatorBridge {
         ),
         execute: (step, current, dispatch) async {
           final unlink = dispatch.onCancel(() => cancel(true));
+          final ordinal = ++stepOrdinal;
+          update?.call((ordinal: ordinal, action: step.action, outcome: null));
           try {
-            return await legacy.execute(step, current, dispatch);
+            final reply = await legacy.execute(step, current, dispatch);
+            update?.call((ordinal: ordinal, action: step.action, outcome: reply.outcome));
+            return reply;
+          } catch (_) {
+            update?.call((ordinal: ordinal, action: step.action, outcome: PhoneOperatorOutcome.unknown));
+            rethrow;
           } finally {
             unlink();
           }
@@ -163,6 +175,7 @@ class PhoneOperatorBridge {
       return {'text': '快档启动失败，请用单步工具。\n目标：$goal\n步骤及结果：尚无已确认动作。\n最后确认的读屏资料：\n$observation', 'isError': true};
     } finally {
       timer.cancel();
+      update?.call(null);
       _tasks.remove(id);
     }
   }

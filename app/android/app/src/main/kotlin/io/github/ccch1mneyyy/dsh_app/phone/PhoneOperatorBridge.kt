@@ -253,6 +253,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                         return handoff(stopped())
                     if (remaining() == 0L) return handoff(timeout())
                     val request = mutableMapOf<String, Any?>("invocation" to id, "sessionId" to caller.sessionId,
+                        "runId" to caller.runId, "callId" to caller.callId,
                         "taskId" to owner.taskId, "goal" to goal, "initialOutput" to output(initial),
                         "background" to background, "deadlineRemainingMs" to remaining(),
                         "supportsRun" to (PhoneToolCatalog.RUN in PhoneToolCatalog.names), "runResultVersion" to 1,

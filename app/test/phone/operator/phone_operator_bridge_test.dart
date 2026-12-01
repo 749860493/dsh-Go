@@ -1,9 +1,11 @@
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:dsh_client/dsh_client.dart' show ProviderApi;
+import 'package:dsh_client/dsh_client.dart' show MuxGeneration, ProviderApi;
 import 'package:dsh_app/phone/operator/phone_operator_bridge.dart';
+import 'package:dsh_app/phone/operator/phone_operator_loop.dart';
 import 'package:dsh_app/phone/operator/phone_operator_model.dart';
+import 'package:dsh_app/phone/operator/phone_operator_progress.dart';
 import 'package:dsh_app/phone/operator/phone_operator_receipts.dart';
 import 'package:dsh_app/phone/operator/phone_operator_request_log.dart';
 import 'package:flutter/services.dart';
@@ -80,6 +82,109 @@ void main() {
     bridge.dispose();
     log.dispose();
     messenger.setMockMethodCallHandler(channel, null);
+  });
+
+  test('only the admitted invocation publishes steps and cancellation clears a pending native call', () async {
+    const generation = MuxGeneration(1, 'local', 'home');
+    final progress = PhoneOperatorProgress(generation);
+    addTearDown(progress.dispose);
+    final events = <PhoneOperatorProgressEvent>[];
+    final sub = progress.events.listen(events.add);
+    addTearDown(sub.cancel);
+    final entered = [Completer<void>(), Completer<void>()];
+    final replies = [Completer<Map>(), Completer<Map>()];
+    Map<String, Object?> typed(String action, String screen) => {
+      'text': 'one step',
+      'isError': false,
+      'postScreenConfirmed': true,
+      'planResult': {
+        'outcome': 'done',
+        'stopped_at': null,
+        'candidates': [],
+        'screen': page(screen, 'private screen'),
+        'steps': [
+          {'step': 1, 'do': action, 'resolved': null, 'skipped': false, 'completed': true},
+        ],
+      },
+    };
+    var n = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'operatorStep') return true;
+      expect(call.arguments['name'], 'run');
+      final step = (call.arguments['arguments']['steps'] as List).single as Map;
+      if (step['do'] == 'read') return typed('read', 's3');
+      final index = n++;
+      expect(step['text'], 'private input');
+      entered[index].complete();
+      return replies[index].future;
+    });
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      progress: progress,
+      loadModel: (_) async => model,
+      clientFactory: () =>
+          MockClient((_) async => response('{"do":"type","text":"private input"}\n{"do":"read"}\n{"handoff":"end"}\n')),
+    )..attach();
+    Future<Object?> invoke(String id) => push('operatorStart', {
+      ...start(id),
+      'sessionId': 'same',
+      'runId': 'epoch:7',
+      'callId': 'c:ptc:1',
+      'supportsRun': true,
+      'runResultVersion': 1,
+    });
+    final key = (generation: generation, sessionId: 'same', runId: 'epoch:7', callId: 'c:ptc:1', taskId: 73);
+    final first = invoke('old');
+    await entered[0].future;
+    expect(progress.active, {key: (ordinal: 1, action: 'type', outcome: null)});
+    await push('operatorCancel', {'invocation': 'old'});
+    expect(progress.active, isEmpty);
+    final second = invoke('new');
+    await entered[1].future;
+    replies[0].complete(typed('type', 's2'));
+    await first;
+    expect(progress.active[key], (ordinal: 1, action: 'type', outcome: null));
+    replies[1].complete(typed('type', 's2'));
+    await second;
+    await Future<void>.delayed(Duration.zero);
+    expect(progress.active, isEmpty);
+    expect(events.map((e) => e.task).toSet(), {key});
+    expect(events.map((e) => e.step), [
+      (ordinal: 1, action: 'type', outcome: null),
+      null,
+      (ordinal: 1, action: 'type', outcome: null),
+      (ordinal: 1, action: 'type', outcome: PhoneOperatorOutcome.done),
+      (ordinal: 2, action: 'read', outcome: null),
+      (ordinal: 2, action: 'read', outcome: PhoneOperatorOutcome.done),
+      null,
+    ]);
+    expect(events.toString(), isNot(contains('private')));
+  });
+
+  test('a host without both caller IDs executes normally and produces no progress', () async {
+    final progress = PhoneOperatorProgress(const MuxGeneration(1, 'local', 'home'));
+    addTearDown(progress.dispose);
+    final events = <PhoneOperatorProgressEvent>[];
+    final sub = progress.events.listen(events.add);
+    addTearDown(sub.cancel);
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      progress: progress,
+      loadModel: (_) async => model,
+      clientFactory: () => MockClient((_) async => response('{"do":"read"}\n{"handoff":"finished read"}\n')),
+    )..attach();
+    for (final ids in [
+      <String, Object?>{},
+      {'runId': 'run', 'callId': ''},
+      {'runId': true, 'callId': 'c'},
+    ]) {
+      final out = await push('operatorStart', {...start('old-host'), ...ids}) as Map;
+      expect(out['text'], contains('read → done'));
+    }
+    await Future<void>.delayed(Duration.zero);
+    expect(calls.where((c) => c.method == 'operatorStep'), hasLength(3));
+    expect(progress.active, isEmpty);
+    expect(events, isEmpty);
   });
 
   test('only the current native ordinary tap can release the next buffered action without an expectation', () async {
