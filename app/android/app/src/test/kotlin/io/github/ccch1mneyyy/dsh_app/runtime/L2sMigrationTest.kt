@@ -297,6 +297,37 @@ class L2sMigrationTest {
         assertEquals(DirectLaunch.INCOMPATIBLE, DirectLaunch.compatibilityReason(root))
     }
 
+    @Test fun aSurvivingNestedNameKeepsTheDamagedNamesRecoverable() {
+        assertSurvivingBackingKeepsNames { backing ->
+            link("root/.l2s/${backing.fileName}", "root/survivor")
+            Files.delete(backing)
+        }
+    }
+
+    @Test fun aSurvivingNameOfARenamedBackingKeepsTheDamagedNamesRecoverable() {
+        assertSurvivingBackingKeepsNames { backing ->
+            val renamed = Paths.get(backing.toString().dropLast(4) + "0001")
+            Files.move(backing, renamed)
+            Files.createSymbolicLink(File(root, "root/survivor").toPath(), renamed)
+        }
+    }
+
+    private fun assertSurvivingBackingKeepsNames(damage: (Path) -> Unit) {
+        file("root/a", "recoverable")
+        link("root/a", "root/b")
+        val intermediate = Files.readSymbolicLink(File(root, "root/a").toPath())
+        damage(Files.readSymbolicLink(intermediate))
+        val before = storeEntries()
+
+        repeat(2) {
+            migrate()
+            assertTrue(symlink("root/a") && symlink("root/b"))
+            assertEquals(before, storeEntries())
+            assertEquals("recoverable", text("root/survivor"))
+            assertEquals(DirectLaunch.INCOMPATIBLE, DirectLaunch.compatibilityReason(root))
+        }
+    }
+
     private fun assertDamagedChainKeepsBacking(removeIntermediate: Boolean) {
         file("root/staged", "recoverable")
         link("root/staged", "root/published")
