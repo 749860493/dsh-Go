@@ -63,7 +63,7 @@ class PhoneOperatorBridge {
     }
     if (!_attached || _tasks.containsKey(id)) throw StateError('operator invocation is not available');
     final initial = _output(args['initialOutput']);
-    var observation = initial.text;
+    var observation = initial.readRestricted ? '' : initial.text;
     var enteredLoop = false;
     Map<String, Object> stoppedHandoff() {
       // The initial observation may require a full read, but it never dispatches a UI action.
@@ -111,7 +111,7 @@ class PhoneOperatorBridge {
         },
       );
       final start = await legacy.initial(initial, task, background: background);
-      if (start.screen.text.isNotEmpty) observation = start.screen.text;
+      if (start.withholdCollected || start.screen.text.isNotEmpty) observation = start.screen.text;
       if (task.isCancelled) return stoppedHandoff();
       if (start.outcome != PhoneOperatorOutcome.done) {
         // l10n:keep agent handoff
@@ -180,6 +180,7 @@ class PhoneOperatorBridge {
       planResult: raw['planResult'] is Map ? raw['planResult'] as Map : null,
       userInterjected: raw['userInterjected'] == true,
       postScreenConfirmed: raw['postScreenConfirmed'] == true,
+      readRestricted: raw['readRestricted'] == true,
       targetSensitive: targetSensitivity && raw['targetSensitive'] is bool ? raw['targetSensitive'] as bool : null,
       image: raw['image'] as Uint8List?,
       imageMime: raw['imageMime'] as String?,

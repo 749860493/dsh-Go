@@ -135,8 +135,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             if (result.nativeInterjections.isNotEmpty()) runNotice = result.directNotice()
             val plan = result.nativePlanResult.takeIf { name == PhoneToolCatalog.RUN }
             val restricted = plan?.outcome == PlanOutcome.DENIED || plan?.outcome == PlanOutcome.SENSITIVE ||
-                name == PhoneToolCatalog.SCREEN && result.isError &&
-                    result.bodyWithoutInterjections()?.startsWith("没有读取这个屏幕的内容。") == true // l10n:keep native refusal
+                result.readRestricted(name)
             if (!restricted) return false
             // The completed receipt still limits an unsent hard handoff when engine detachment wins the lock.
             screen.setLength(0)
@@ -374,8 +373,12 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             return text.takeIf { it.startsWith(prefix) }?.substring(prefix.length)
         }
 
+        private fun ToolOutput.readRestricted(tool: String) = tool == PhoneToolCatalog.SCREEN && isError &&
+            bodyWithoutInterjections()?.startsWith("没有读取这个屏幕的内容。") == true // l10n:keep native refusal
+
         fun output(value: ToolOutput, tool: String = PhoneToolCatalog.SCREEN): Map<String, Any?> = linkedMapOf<String, Any?>("text" to value.text,
             "isError" to value.isError).apply {
+            if (value.readRestricted(tool)) put("readRestricted", true)
             if (tool == PhoneToolCatalog.RUN) {
                 val plan = value.nativePlanResult
                 if (plan != null) {
