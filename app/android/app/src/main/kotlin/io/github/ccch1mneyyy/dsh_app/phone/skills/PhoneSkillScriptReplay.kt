@@ -106,7 +106,11 @@ internal class PhoneSkillScriptReplay(private val store: PhoneSkillStore) {
             val needsRelearn: Boolean, val accountingUncertain: Boolean = false) : Reply
     }
 
-    fun prepare(name: String, params: Map<*, *>, currentApps: List<PhoneSkillScript.App> = emptyList()): Preparation {
+    fun prepare(name: String, params: Map<*, *>, currentApps: List<PhoneSkillScript.App> = emptyList()): Preparation =
+        prepare(name, params) { currentApps }
+
+    /** Resolve metadata only for this already-parsed script, on the same store worker. */
+    fun prepare(name: String, params: Map<*, *>, currentApps: (Set<String>) -> List<PhoneSkillScript.App>): Preparation {
         if (!PhoneSkillDocument.validName(name)) return Preparation.NotStarted(NotStartedReason.NOT_FOUND)
         val saved = try { store.get(name) } catch (problem: PhoneSkillProblem) {
             if (problem.code != "changed") throw problem
@@ -127,8 +131,9 @@ internal class PhoneSkillScriptReplay(private val store: PhoneSkillStore) {
         val plan = try { script.bind(values) } catch (_: IllegalArgumentException) {
             return Preparation.NotStarted(NotStartedReason.INVALID_PARAMETERS)
         }
+        val apps = currentApps(script.apps.map { it.packageName }.toSet())
         val changed = script.apps.any { compiled ->
-            val current = currentApps.firstOrNull { it.packageName == compiled.packageName }
+            val current = apps.firstOrNull { it.packageName == compiled.packageName }
             current != null && (compiled.version != null && current.version != null && compiled.version != current.version ||
                 compiled.signature != null && current.signature != null && compiled.signature != current.signature)
         }

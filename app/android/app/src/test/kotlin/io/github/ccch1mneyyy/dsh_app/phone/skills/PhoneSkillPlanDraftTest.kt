@@ -67,7 +67,8 @@ class PhoneSkillPlanDraftTest {
         assertTrue(runs.complete(owner, epoch, completion))
         return runs.awaitFinish(key, epoch)!!
     }
-    private fun draft(store: PhoneSkillStore, epoch: Long, drained: PhoneSkillRuns.Drained): PhoneSkillPending? {
+    private fun draft(store: PhoneSkillStore, epoch: Long, drained: PhoneSkillRuns.Drained,
+                      service: PhoneSkillService = this.service): PhoneSkillPending? {
         val reply = service.engine(mapOf("op" to "finish", "draft" to true, "observationComplete" to true), store, epoch, drained)
         val ticket = reply["ticket"] ?: return null
         val response = document.render("trial", "learned", null)
@@ -101,6 +102,44 @@ class PhoneSkillPlanDraftTest {
         val bound = script.bind(mapOf("run_1_input_1" to "first", "run_2_input_1" to "second"))
         assertEquals(listOf("first", "second"), bound.steps.mapNotNull { (it.action as? PlanAction.Type)?.text })
         assertNotNull(store.list().drafts.single().script)
+    }
+
+    @Test fun theExistingDraftPathStoresFreshFactsOnlyForTheObservedApplications() {
+        val store = store()
+        val epoch = start()
+        execute(listOf(PlanAction.Type("private-query", input), PlanAction.Tap(next), PlanAction.Tap(next)))
+        val drained = drain(epoch)
+        val queries = mutableListOf<Set<String>>()
+        val actual = PhoneSkillScript.App(app, 4_294_967_297L, "ab".repeat(32))
+        val service = PhoneSkillService(runs, { true }, {}, { true }, { "Draft a procedure" }, {}, {
+            queries += it
+            listOf(actual)
+        })
+        val script = PhoneSkillScript.parse(draft(store, epoch, drained, service)!!.script!!)
+        assertEquals(listOf(setOf(app)), queries)
+        assertEquals(listOf(actual), script.apps)
+    }
+
+    @Test fun missingAppVersionAndSignatureDoNotPreventTheExistingDraft() {
+        val store = store()
+        val epoch = start()
+        execute(List(3) { PlanAction.Tap(next) })
+        val service = PhoneSkillService(runs, { true }, {}, { true }, { "Draft a procedure" }, {}, {
+            listOf(PhoneSkillScript.App(app))
+        })
+        val script = PhoneSkillScript.parse(draft(store, epoch, drain(epoch), service)!!.script!!)
+        assertEquals(listOf(PhoneSkillScript.App(app)), script.apps)
+        assertEquals(mapOf("package" to app), script.apps.single().toMap())
+    }
+
+    @Test fun ineligibleDraftsDoNotQueryCurrentApplications() {
+        val store = store()
+        val epoch = start()
+        execute(List(2) { PlanAction.Tap(next) })
+        val service = PhoneSkillService(runs, { true }, {}, { true }, { "Draft a procedure" }, {}, {
+            error("No learning-eligible task")
+        })
+        assertNull(draft(store, epoch, drain(epoch), service))
     }
 
     @Test fun anEarlierInputEchoIsParameterizedBeforeTheTaskDrains() {
