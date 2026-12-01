@@ -111,6 +111,60 @@ void main() {
     expect(calls.last.arguments, {'ready': false});
   });
 
+  for (final version in <Object?>[null, 1, 1.0, 2]) {
+    test('selects native run only for advertised typed contract version ${version.runtimeType}/$version', () async {
+      final typed = version is int && version == 1;
+      final rules = <String>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method != 'operatorStep') return true;
+        final args = call.arguments as Map;
+        expect(args['name'], typed ? 'run' : 'key');
+        if (typed) {
+          expect(args['arguments'], {
+            'screen': 'main',
+            'steps': [
+              {'do': 'key', 'key': 'back'},
+            ],
+          });
+        }
+        return {
+          'text': page('s3', typed ? '无关工具文案' : '详情'),
+          'isError': false,
+          if (typed) 'postScreenConfirmed': true,
+          if (typed)
+            'planResult': {
+              'outcome': 'done',
+              'stopped_at': null,
+              'screen': page('s2', '详情'),
+              'candidates': [],
+              'steps': [
+                {'step': 1, 'do': 'key', 'skipped': false, 'resolved': null},
+              ],
+            },
+        };
+      });
+      bridge = PhoneOperatorBridge(
+        requestLog: log,
+        loadModel: (_) async => model,
+        clientFactory: () => MockClient((request) async {
+          final system = (jsonDecode(request.body)['messages'] as List).first['content'] as String;
+          rules.add(system);
+          expect(system.contains('每次 tap 都要带 expect'), typed);
+          return response(
+            rules.length == 1 ? '{"do":"key","key":"back"}\n' : '{"done":true,"evidence":["[1] 文本 详情"]}\n',
+          );
+        }),
+      )..attach();
+      final result =
+          await push('operatorStart', {...start('version'), 'supportsRun': true, 'runResultVersion': ?version}) as Map;
+      expect(result['text'], contains('证据：\n  [1] 文本 详情'));
+      expect(log.take(73), hasLength(2));
+      expect(rules.toSet(), hasLength(1));
+      expect(calls.where((c) => c.method == 'operatorStep'), hasLength(1));
+    });
+  }
+
   test(
     'missing configuration returns the single-step fallback without requesting a model or performing actions',
     () async {

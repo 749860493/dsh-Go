@@ -6,23 +6,39 @@ import 'phone_operator_loop.dart';
 import 'phone_operator_plan.dart';
 
 part 'phone_operator_legacy_screen.dart';
+part 'phone_operator_run.dart';
 
 class PhoneOperatorToolOutput {
-  const PhoneOperatorToolOutput(this.text, {this.isError = false, this.image, this.imageMime});
+  const PhoneOperatorToolOutput(
+    this.text, {
+    this.isError = false,
+    this.image,
+    this.imageMime,
+    this.planResult,
+    this.userInterjected = false,
+    this.postScreenConfirmed = false,
+  });
   final String text;
   final bool isError;
   final Uint8List? image;
   final String? imageMime;
+  final Map<Object?, Object?>? planResult;
+  final bool userInterjected, postScreenConfirmed;
 }
 
 /// The callback executes one existing native tool under the enclosing task's owner.
 class PhoneOperatorLegacy {
-  PhoneOperatorLegacy({required this.call, Duration Function()? now, Future<void> Function(Duration)? sleep})
-    : _sleep = sleep ?? Future<void>.delayed {
+  PhoneOperatorLegacy({
+    required this.call,
+    this.supportsRun = false,
+    Duration Function()? now,
+    Future<void> Function(Duration)? sleep,
+  }) : _sleep = sleep ?? Future<void>.delayed {
     final clock = Stopwatch()..start();
     _now = now ?? () => clock.elapsed;
   }
 
+  final bool supportsRun;
   final Future<PhoneOperatorToolOutput> Function(String tool, Map<String, Object?> args) call;
   late final Duration Function() _now;
   final Future<void> Function(Duration) _sleep;
@@ -58,11 +74,7 @@ class PhoneOperatorLegacy {
       final message = interjection ?? (end < 0 ? '用户在任务中插话，请核对后继续' : output.text.substring(0, end + 1)); // l10n:keep
       return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, frame ?? last, detail: message);
     }
-    final secure = RegExp(r'(?:^|\n)屏幕 [sb]\d+[^\n]*\n安全窗口（禁止截屏 / 读取）。要操作请 handoff。(?:$|\n)').hasMatch(output.text);
-    final protected =
-        output.text.contains('\n提示：这是系统权限 / 安全相关页面，DSH 只看不操作；需要的话用 handoff 交给用户。') ||
-        RegExp(r'(?:^|\n)屏幕 b\d+ · 后台屏 · 受保护页面（支付或密码），已交还用户').hasMatch(output.text);
-    if (secure || protected) {
+    if (_protectedScreen(output.text)) {
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.sensitive,
         frame ?? PhoneOperatorScreen(''),
@@ -127,6 +139,7 @@ class PhoneOperatorLegacy {
     if (before == null) {
       return PhoneOperatorStepResult(PhoneOperatorOutcome.unknown, current, detail: '当前屏幕不完整'); // l10n:keep
     }
+    if (supportsRun) return _runOne(this, step, before, current, task);
     final json = step.json;
     final background = before.id.startsWith('b');
     final wait = step.action == 'wait';

@@ -68,8 +68,12 @@ class PhoneOperatorContext {
 
   PhoneOperatorScreen get current => _screens.last;
 
-  void record(String summary, PhoneOperatorScreen screen, {String? data}) {
-    if (data != null && data.isNotEmpty) {
+  void record(String summary, PhoneOperatorScreen screen, {String? data, bool withholdCollected = false}) {
+    if (withholdCollected) {
+      // Earlier collections carry no per-item source to recheck for this invocation.
+      collected.clear();
+      _pendingData.clear();
+    } else if (data != null && data.isNotEmpty) {
       collected.add(data);
       _pendingData.add(data);
     }

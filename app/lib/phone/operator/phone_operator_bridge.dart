@@ -95,6 +95,7 @@ class PhoneOperatorBridge {
       if (task.isCancelled) return stoppedHandoff();
       if (model == null) return _unavailable;
       final legacy = PhoneOperatorLegacy(
+        supportsRun: args['supportsRun'] == true && args['runResultVersion'] is int && args['runResultVersion'] == 1,
         call: (name, arguments) async {
           if (task.isCancelled) throw StateError('operator invocation was cancelled');
           return _output(
@@ -129,7 +130,10 @@ class PhoneOperatorBridge {
         cancellation: task,
         request: (rules, input, round) => streamPhoneOperatorModel(
           model: model,
-          rules: rules,
+          // l10n:keep model protocol
+          rules: legacy.supportsRun
+              ? '$rules 每次 tap 都要带 expect，写明目标新出现、消失或文字变为指定值。单用 changed 或点击前已满足的条件无法确认结果。'
+              : rules,
           context: input,
           cancellation: round,
           clientFactory: clientFactory,
@@ -161,12 +165,18 @@ class PhoneOperatorBridge {
   }
 
   static PhoneOperatorToolOutput _output(Object? raw) {
-    if (raw is! Map || raw['text'] is! String || raw['isError'] is! bool) {
+    if (raw is! Map ||
+        raw['text'] is! String ||
+        raw['isError'] is! bool ||
+        raw.containsKey('userInterjected') && raw['userInterjected'] is! bool) {
       throw const FormatException('invalid native operator output');
     }
     return PhoneOperatorToolOutput(
       raw['text'] as String,
       isError: raw['isError'] as bool,
+      planResult: raw['planResult'] is Map ? raw['planResult'] as Map : null,
+      userInterjected: raw['userInterjected'] == true,
+      postScreenConfirmed: raw['postScreenConfirmed'] == true,
       image: raw['image'] as Uint8List?,
       imageMime: raw['imageMime'] as String?,
     );

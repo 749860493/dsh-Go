@@ -44,7 +44,14 @@ enum PhoneOperatorOutcome {
 }
 
 class PhoneOperatorStepResult {
-  const PhoneOperatorStepResult(this.outcome, this.screen, {this.detail = '', this.expectationKey, this.data});
+  const PhoneOperatorStepResult(
+    this.outcome,
+    this.screen, {
+    this.detail = '',
+    this.expectationKey,
+    this.data,
+    this.withholdCollected = false,
+  });
 
   /// Use unknown for an uncertain commit. Only expectFailed/notFound allow replanning.
   final PhoneOperatorOutcome outcome;
@@ -57,6 +64,9 @@ class PhoneOperatorStepResult {
 
   /// Collected native content, distinct from both the status summary and current screen.
   final String? data;
+
+  /// This native receipt restricted disclosure before cancellation or an interjection took precedence.
+  final bool withholdCollected;
 
   /// Stable resolved identity if the executor knows the actual target and expectation.
   final String? expectationKey;
@@ -157,8 +167,15 @@ Future<PhoneOperatorResult> runPhoneOperator({
                 return handoff('未收到动作结果，勿重试；所附为最后确认的屏幕'); // l10n:keep
               }
               final summary = _summary(step, result);
-              context.record(summary, result.screen, data: result.data);
-              if (interrupted() case final reason?) return handoff(reason);
+              context.record(summary, result.screen, data: result.data, withholdCollected: result.withholdCollected);
+              if (interrupted() case final reason?) {
+                // A native interjection can arrive in the final receipt after cancellation.
+                return handoff(
+                  result.outcome == PhoneOperatorOutcome.stopped && result.detail.isNotEmpty
+                      ? '$reason\n${result.detail}'
+                      : reason,
+                );
+              }
               switch (result.outcome) {
                 case PhoneOperatorOutcome.expectFailed:
                 case PhoneOperatorOutcome.notFound:
