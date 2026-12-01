@@ -121,8 +121,9 @@ class _PhoneTraceSelfCheckPanelState extends State<PhoneTraceSelfCheckPanel> {
         _snapshot = snapshot;
         _reason = snapshot?.reason ?? (snapshot == null ? 'invalid' : null);
       });
-      if (snapshot?.active == true && _visible)
+      if (snapshot?.active == true && _visible) {
         _timer = Timer(const Duration(milliseconds: 500), () => unawaited(_read()));
+      }
     } on Exception catch (error) {
       if (mounted && generation == _generation && revision == _readRevision) {
         setState(() {
