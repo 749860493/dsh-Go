@@ -107,6 +107,18 @@ void main() {
     expect(reasoningNeedsTranslation('Θα ελέγξω πρώτα τις ρυθμίσεις.', 'en'), isTrue);
   });
 
+  test('display math in Chinese reasoning does not count as English prose', () {
+    const chinese = '先对每个输入计算目标函数，再选出能让结果最大的参数。';
+    const operator = r'\operatorname{arg max}_{x} f(x)';
+    for (final delimiters in [(r'$$', r'$$'), (r'\[', r'\]')]) {
+      final (open, close) = delimiters;
+      for (final formula in ['$open$operator$close', '$open\n$operator\n$close']) {
+        expect(reasoningNeedsTranslation('$chinese\n\n$formula', 'zh'), isFalse, reason: formula);
+        expect(reasoningNeedsTranslation('$chinese\n\n$formula\nI will check again.', 'zh'), isTrue);
+      }
+    }
+  });
+
   test('offers Chinese translation for non-Latin source scripts', () {
     for (final text in [
       'Сначала проверю настройки.',
