@@ -210,6 +210,21 @@ void main() {
         expect(await pushed('https://github.com/ordinary/app.git', rules), isNull);
       });
 
+      test('an insteadOf on the header line participates in longest-prefix selection', () async {
+        const rules =
+            '[url "https://gitlab.com/"]\n  insteadOf = https://github.com/\n'
+            '[url "https://github.com/team/"] insteadOf = https://github.com/team/\n';
+        expect(await pushed('https://github.com/team/app', rules), const GitHubRepo('team', 'app'));
+      });
+
+      test('a bare or commented header still takes its entry from the next line', () async {
+        for (final suffix in ['', ' # insteadOf = work:', ' ; insteadOf = work:']) {
+          final rules = '[url "https://github.com/team/"]$suffix\n  insteadOf = repo:\n';
+          expect(await pushed('repo:app', rules), const GitHubRepo('team', 'app'));
+          expect(await pushed('work:app', rules), isNull);
+        }
+      });
+
       test('equal matches use the first base even when its section was reopened', () async {
         const rules =
             '[url "https://github.com/first/"]\n  insteadOf = unrelated:\n'
