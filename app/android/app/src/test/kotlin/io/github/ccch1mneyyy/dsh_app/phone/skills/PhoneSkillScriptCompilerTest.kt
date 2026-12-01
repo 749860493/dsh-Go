@@ -49,7 +49,7 @@ class PhoneSkillScriptCompilerTest {
         assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.UNKNOWN_STEP),
             compile(fixture("unknown-run")))
         for (source in listOf(trace().copy(userIntervened = true), trace().copy(confirmationUnresolved = true),
-            trace().copy(steps = listOf(trace().steps.singleOrNull() ?: trace().steps.first()).map {
+            trace().copy(steps = listOf(trace().steps.first()).map {
                 it.copy(action = PhoneTaskTrace.Action.TAP_XY)
             }), trace().copy(gap = PhoneTaskTrace.Gap.UNCERTAIN_RESULT))) {
             assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.INELIGIBLE_TRACE),
@@ -94,7 +94,7 @@ class PhoneSkillScriptCompilerTest {
         val selected = "价格最低"
         val step = mapOf("do" to "tap", "on" to mapOf("screen" to "s2", "id" to 4))
         val resolved = mapOf("text" to selected, "role" to "button")
-        val observation = mapOf("exists" to mapOf("text" to selected, "role" to "tab"))
+        val observation = mapOf("exists" to mapOf("text" to "排序完成", "role" to "tab"))
         val script = ready(one(step, resolved, observation,
             mapOf("selection" to mapOf("field" to "text", "label" to "排序"))))
         assertEquals(listOf(PhoneSkillScript.Parameter("排序", "排序")), script.parameters)
@@ -110,5 +110,53 @@ class PhoneSkillScriptCompilerTest {
             mapOf("text_equals" to mapOf("on" to on, "text" to source)), mapOf("input_label" to "Query")))
         assertEquals(listOf(PhoneSkillScript.Parameter("Query", "Query")), script.parameters)
         assertFalse(Json.write(script.toMap()).contains("runtime_input_9"))
+    }
+
+    @Test fun inputMatchingStructuralConstantsDoesNotRewriteOperationsRolesOrResourceIds() {
+        for (value in listOf("type", "tap", "input", "a")) {
+            val result = compile(one(mapOf("do" to "type", "text" to value),
+                mapOf("role" to "input", "view_id" to "com.example.shop:id/query"),
+                mapOf("exists" to mapOf("role" to "tab", "text" to "综合")), mapOf("input_label" to "Query")))
+            assertTrue("Structural constants are not input provenance: $value", result is PhoneSkillScriptCompiler.Result.Ready)
+            val step = (result as PhoneSkillScriptCompiler.Result.Ready).script.steps.single()
+            assertEquals("type", step["do"])
+            assertEquals("input", (step["on"] as Map<*, *>)["role"])
+            assertEquals("com.example.shop:id/query", (step["on"] as Map<*, *>)["view_id"])
+        }
+    }
+
+    @Test fun normalizedEchoCannotBePersistedOrPretendToEqualTheUnmodifiedParameter() {
+        for ((typed, echoed) in listOf("  private-query-417  " to "private-query-417",
+            "ＰＲＩＶＡＴＥ４１７" to "PRIVATE417")) {
+            val on = mapOf("role" to "input", "view_id" to "example:id/query")
+            val run = one(mapOf("do" to "type", "text" to typed), on,
+                mapOf("text_equals" to mapOf("on" to on, "text" to echoed)), mapOf("input_label" to "Query"))
+            assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL), compile(run))
+            val labelOnly = ready(one(mapOf("do" to "type", "text" to typed), on,
+                mapOf("exists" to mapOf("text" to "Done")), mapOf("input_label" to "Query $echoed")))
+            assertFalse(Json.write(labelOnly.toMap()).contains(echoed))
+        }
+    }
+
+    @Test fun aLaterStaticButtonWithTheSameTextCannotBecomeTheNextInput() {
+        val on = mapOf("role" to "input", "view_id" to "example:id/query")
+        val input = (one(mapOf("do" to "type", "text" to "Search"), on,
+            mapOf("text_equals" to mapOf("on" to on, "text" to "Search")), mapOf("input_label" to "Query"))["steps"] as List<*>).single()
+        val button = (one(mapOf("do" to "tap", "on" to mapOf("screen" to "s2", "id" to 2)),
+            mapOf("text" to "Search", "role" to "button"), mapOf("exists" to mapOf("text" to "Done")))["steps"] as List<*>).single()
+        val result = compile(mapOf("outcome" to "done", "steps" to listOf(input, button)))
+        assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL), result)
+    }
+
+    @Test fun aUrlIsAnInvocationParameterEvenWithoutATypedValue() {
+        val url = "https://example.test/search?q=private-query-417"
+        val script = ready(one(mapOf("do" to "open", "url" to url), null,
+            mapOf("app" to "com.example.shop")))
+        assertEquals(listOf(PhoneSkillScript.Parameter("url", "url")), script.parameters)
+        assertEquals(mapOf("parameter" to "url"), script.steps.single()["url"])
+        assertFalse(Json.write(script.toMap()).contains("private-query-417"))
+        val replacement = "https://example.test/search?q=another"
+        val bound = (script.bind(mapOf("url" to replacement))["steps"] as List<*>).single() as Map<*, *>
+        assertEquals(replacement, bound["url"])
     }
 }
