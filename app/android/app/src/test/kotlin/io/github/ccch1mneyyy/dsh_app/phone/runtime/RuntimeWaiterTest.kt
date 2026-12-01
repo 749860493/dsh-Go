@@ -1,8 +1,11 @@
 package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.ActionObservations
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.CollectionWaitPolicy
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.Box
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenObservation
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenVerdict
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.UiNode
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.UiWindow
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.WindowKind
 import org.junit.Assert.assertEquals
@@ -41,6 +44,77 @@ class RuntimeWaiterTest {
             cancelled = { clock.stopAt?.let { clock.now >= it } == true }, read = clock::read,
             ready = { it.isNotEmpty() }, same = { a, b -> a == b }, changed = { it != "old" },
             expect = expect, unfinishedMs = unfinishedMs)
+
+    private fun observation(content: String, textNodes: Int = 5): ScreenObservation {
+        val bounds = Box(0, 0, 400, 800)
+        return ScreenObservation("example.app", listOf(UiWindow(1, WindowKind.APP,
+            "example.app", null, bounds, UiNode(bounds = bounds, children = (0 until textNodes).map {
+                UiNode(text = "line $it", bounds = bounds)
+            }))), bounds, false, false, false, listOf(content))
+    }
+
+    @Test fun aPageChangedBeforeDispatchDoesNotMasqueradeAsTheActionsResponse() {
+        val published = observation("published page")
+        val dispatch = observation("page before click")
+        val baseline = ActionObservations(published, dispatch).waitBaseline
+        val clock = Clock(listOf(Event(500, "click response")), "page before click")
+        val result = RuntimeWaiter(clock).await(since = 0, firstMs = 1_500, quietMs = 300, timeoutMs = 3_000,
+            cancelled = { false }, read = { observation(clock.read()) }, ready = { true },
+            same = { a, b -> a.sameState(b) }, changed = { baseline != null && !it.sameState(baseline) })
+        assertEquals("must wait for the actual post-click response", observation("click response").elements, result.value.elements)
+        assertEquals(600L, result.waitMs)
+        assertEquals(3, clock.reads)
+    }
+
+    @Test fun aPublishedSnapshotCannotSupplyAMissingPhysicalDispatchBaseline() {
+        for (first in listOf(800L, 1_500L)) {
+            val baseline = ActionObservations(observation("published page"), null).waitBaseline
+            val clock = Clock(emptyList(), "page before key or launch")
+            val result = RuntimeWaiter(clock).await(since = 0, firstMs = first, quietMs = 300, timeoutMs = 3_000,
+                cancelled = { false }, read = { observation(clock.read()) }, ready = { true },
+                same = { a, b -> a.sameState(b) }, changed = { baseline != null && !it.sameState(baseline) })
+            assertEquals(first, result.waitMs)
+            assertEquals(2, clock.reads)
+        }
+    }
+
+    @Test fun aChangedRowOnANonRepeatedPageAlsoRetainsTheOriginalQuietWindow() {
+        val policy = CollectionWaitPolicy(repeatedPage = false)
+        val clock = Clock(listOf(Event(20, "first item|placeholder"), Event(200, "first item|second item")), "first item")
+        val result = RuntimeWaiter(clock).await(since = 0, firstMs = policy.firstMs,
+            quietMs = policy.quietMs, timeoutMs = policy.timeoutMs,
+            cancelled = { false }, read = clock::read, ready = { true }, same = { a, b -> a == b },
+            changed = { policy.allowEarlyStable && it != "first item" })
+        assertEquals(listOf("first item", "second item"), result.value.split('|'))
+        assertEquals(550L, result.waitMs)
+    }
+
+    @Test fun anOldCanvasObservationCannotMakeTheNewActionsEmptyTreeUsable() {
+        val observations = ActionObservations(observation("old canvas", 0), observation("before click"))
+        assertFalse(observations.previousPoorTree)
+        val clock = Clock(listOf(Event(250, "loaded")), "")
+        val baseline = observations.waitBaseline!!
+        val result = RuntimeWaiter(clock).await(since = 0, firstMs = 1_500, quietMs = 300, timeoutMs = 3_000,
+            cancelled = { false }, read = { val content = clock.read(); observation(content, if (content.isEmpty()) 0 else 5) },
+            ready = { !it.poorTree || observations.previousPoorTree }, same = { a, b -> a.sameState(b) },
+            changed = { !it.sameState(baseline) }, unfinishedMs = 1_600)
+        assertEquals(listOf("loaded"), result.value.elements)
+        assertEquals(350L, result.waitMs)
+        assertEquals(3, clock.reads)
+    }
+
+    @Test fun aLoadingRowCannotUseTheLastCollectionPageBeforeItsDataArrives() {
+        val policy = CollectionWaitPolicy(repeatedPage = true)
+        val clock = Clock(listOf(Event(20, "first item|loading"), Event(500, "first item|second item")), "first item")
+        val result = RuntimeWaiter(clock).await(since = 0, firstMs = policy.firstMs,
+            quietMs = policy.quietMs, timeoutMs = policy.timeoutMs,
+            cancelled = { false }, read = clock::read, ready = { true }, same = { a, b -> a == b },
+            changed = { policy.allowEarlyStable && it != "first item" })
+        // This is the last admitted page; returning a placeholder here cannot be repaired by another scroll.
+        val lastPage = result.value.split('|')
+        assertEquals(listOf("first item", "second item"), lastPage)
+        assertTrue("the old repeated-page loading allowance must not disappear", result.waitMs >= 1_150L)
+    }
 
     @Test fun changedPageFinishesAfterTwoEqualObservations() {
         val clock = Clock(listOf(Event(20, "new")))
@@ -128,12 +202,14 @@ class RuntimeWaiterTest {
         assertEquals(2, clock.reads)
     }
 
-    @Test fun collectionWaitsForItemsRatherThanALoadingMessage() {
+    @Test fun collectionKeepsItsLoadingAllowanceEvenWhenItemsChange() {
+        val policy = CollectionWaitPolicy(repeatedPage = true)
         val clock = Clock(listOf(Event(20, "loading"), Event(500, "loaded")))
-        val result = RuntimeWaiter(clock).await(since = 0, firstMs = 2_000, quietMs = 1_150, timeoutMs = 3_800,
+        val result = RuntimeWaiter(clock).await(since = 0, firstMs = policy.firstMs,
+            quietMs = policy.quietMs, timeoutMs = policy.timeoutMs,
             cancelled = { false }, read = clock::read, ready = { true }, same = { a, b -> a == b },
-            changed = { it == "loaded" })
-        assertEquals(600L, result.waitMs)
+            changed = { policy.allowEarlyStable && it == "loaded" })
+        assertEquals(1_650L, result.waitMs)
         assertEquals("loaded", result.value)
         assertEquals(4, clock.reads)
     }
