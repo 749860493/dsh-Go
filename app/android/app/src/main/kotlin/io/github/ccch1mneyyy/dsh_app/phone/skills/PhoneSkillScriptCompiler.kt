@@ -25,17 +25,17 @@ internal object PhoneSkillScriptCompiler {
         enum class Field { TEXT, DESC }
     }
     enum class Reason(val message: String) {
-        INELIGIBLE_TRACE("这次任务的执行记录不满足编译条件。"),
-        UNSUCCESSFUL_RUN("计划没有完整成功，未生成技能脚本。"),
-        UNKNOWN_STEP("执行结果与原计划步骤不对应。"),
-        SKIPPED_STEP("计划含未执行的可选步骤，不能从此次执行学习。"),
-        INCOMPATIBLE_SCREEN("执行记录与计划的屏幕不一致，不能编为一个计划。"),
-        MISSING_OBSERVATION("缺少实际成立的后置条件。"),
-        MISSING_RESOLUTION("缺少执行时可复用的字面定位结果。"),
-        EMPTY_SELECTOR("去除输入残留后，选择器没有可用的字面属性。"),
-        AMBIGUOUS_PARAMETER("相同输入值对应多个参数，无法确定字面属性应引用哪一个。"),
-        PRIVATE_LITERAL("后置条件包含无法参数化的输入片段。"),
-        INVALID_INPUT("编译输入或生成的计划格式无效。"),
+        INELIGIBLE_TRACE("这次任务的执行记录不满足编译条件。"), // l10n:keep agent compile result
+        UNSUCCESSFUL_RUN("计划没有完整成功，未生成技能脚本。"), // l10n:keep agent compile result
+        UNKNOWN_STEP("执行结果与原计划步骤不对应。"), // l10n:keep agent compile result
+        SKIPPED_STEP("计划含未执行的可选步骤，不能从此次执行学习。"), // l10n:keep agent compile result
+        INCOMPATIBLE_SCREEN("执行记录与计划的屏幕不一致，不能编为一个计划。"), // l10n:keep agent compile result
+        MISSING_OBSERVATION("缺少实际成立的后置条件。"), // l10n:keep agent compile result
+        MISSING_RESOLUTION("缺少执行时可复用的字面定位结果。"), // l10n:keep agent compile result
+        EMPTY_SELECTOR("去除输入残留后，选择器没有可用的字面属性。"), // l10n:keep agent compile result
+        AMBIGUOUS_PARAMETER("相同输入值对应多个参数，无法确定字面属性应引用哪一个。"), // l10n:keep agent compile result
+        PRIVATE_LITERAL("后置条件包含无法参数化的输入片段。"), // l10n:keep agent compile result
+        INVALID_INPUT("编译输入或生成的计划格式无效。"), // l10n:keep agent compile result
     }
     sealed interface Result {
         data class Ready(val script: PhoneSkillScript) : Result
