@@ -273,7 +273,7 @@ class PhoneEvalTest(unittest.TestCase):
 
     def runtime_export(self, **changes):
         data = dict(schema_version=1, source="runtime_counter", trace_id=str(uuid.uuid4()) + "-7",
-                    task_id=7, completed=True, calls_truncated=False, elapsed_scope="native_task",
+                    task_id=7, completed=True, calls_truncated=False, waits_truncated=False, elapsed_scope="native_task",
                     model_scope="engine_turn", elapsed_ms=650, phone_ms=400, user_wait_ms=200,
                     model_engine_ms=50, model_ms=None, engine_model_ms=900, tool_calls=2,
                     calls=[], model_requests=[], metrics=dict(model_calls=3, input_tokens=1200,
@@ -326,6 +326,7 @@ class PhoneEvalTest(unittest.TestCase):
             data = self.runtime_export(); data["metrics"][name] = 0; variants.append(data)
         data = self.runtime_export(); del data["metrics"]["output_tokens"]; variants.append(data)
         data = self.runtime_export(); data["metrics"]["elapsed_ms"] = 5; variants.append(data)
+        data = self.runtime_export(); del data["waits_truncated"]; variants.append(data)
         with tempfile.TemporaryDirectory() as directory:
             path, export = Path(directory) / "runs.jsonl", Path(directory) / "runtime.json"
             start = self.start(mode="device"); ev.record(path, start, self.cases)
@@ -347,6 +348,7 @@ class PhoneEvalTest(unittest.TestCase):
             self.assertEqual([e["value"] for e in ev.read_events(path)[1:]], [0, 2**53 - 1, 0, None])
             # Trace sequence and native task identity are independent; refused calls may have no task.
             data["task_id"] = 8
+            data.update(calls_truncated=True, waits_truncated=True, user_wait_ms=None, phone_ms=None)
             export.write_text(json.dumps(data))
             self.assertEqual(ev.load_runtime_counters(export), {name: data["metrics"][name] for name in ev.RUNTIME_METRICS})
 

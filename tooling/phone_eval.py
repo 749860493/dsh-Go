@@ -16,7 +16,7 @@ MAX_LINE = 4096
 MAX_FILE = 16 * 1024 * 1024
 METRICS = ("model_calls", "input_tokens", "output_tokens", "cached_input_tokens", "misoperations", "main_interruptions")
 RUNTIME_METRICS = METRICS[:4]
-RUNTIME_FIELDS = {"schema_version", "source", "trace_id", "task_id", "completed", "calls_truncated",
+RUNTIME_FIELDS = {"schema_version", "source", "trace_id", "task_id", "completed", "calls_truncated", "waits_truncated",
                   "elapsed_scope", "model_scope", "metrics", "elapsed_ms", "phone_ms", "user_wait_ms",
                   "model_engine_ms", "model_ms", "engine_model_ms", "tool_calls", "calls", "model_requests"}
 COMMON = {"v", "run_id", "seq", "kind", "at_ms"}

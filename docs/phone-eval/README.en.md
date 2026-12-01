@@ -113,7 +113,7 @@ Each import produces four `metric` events, ordered as `model_calls`, `input_toke
 
 Version 1 exports have these top-level fields:
 
-- `schema_version=1`, `source=runtime_counter`, `trace_id`, `task_id`, `completed`, `calls_truncated`.
+- `schema_version=1`, `source=runtime_counter`, `trace_id`, `task_id`, `completed`, `calls_truncated`, `waits_truncated`.
 - `elapsed_scope`, `model_scope`, and `metrics` with all six metric names.
 - `elapsed_ms`, `phone_ms`, `user_wait_ms`, `model_engine_ms`, `model_ms`, `engine_model_ms`, `tool_calls`.
 - `calls`, `model_requests`.
@@ -121,6 +121,8 @@ Version 1 exports have these top-level fields:
 `trace_id` combines a native process UUID with an independent trace sequence; `task_id` may be null. Counters must be null or integers from 0 through `2^53-1`. The importer rejects unsealed tasks, unknown versions/top-level fields, duplicate JSON keys, NaN/Infinity, boolean/fractional counters and files larger than 16 MiB. Only the four counters are projected into the existing event protocol; step details are not copied. Existing `validate` rules for fields, sources, ordering, duplicates and postconditions remain intact.
 
 `model_scope=engine_turn` means model counters cover a completely correlated engine turn. Missing boundary events, usage or continuous event evidence remain unknown. `elapsed_scope=native_task` measures the first native tool through native task completion and excludes model waiting before that first tool. Imported events always use `at_ms=null`; phone monotonic timestamps are never mixed with evaluation timestamps. Evaluation elapsed time still requires `start/end` from one timing source and remains unknown without that evidence.
+
+`calls_truncated` / `waits_truncated` indicate that native tool or wait details reached their retention limits. Affected durations remain unknown instead of presenting a retained prefix as complete timing. These flags do not change independently established model usage; the importer still reads only the four counters.
 
 Import shares the recorder's exclusive lock and validates the complete batch before writing. Duplicate imports, existing counters with the same names, ended evaluations, simulated runs and ordering changes caused by a concurrent writer to the same run are rejected without replacing or adding to old values. Validation failure leaves no partial batch. Successful import only confirms that counters were recorded; runs without independent verification remain `incomplete` or `inconclusive`.
 
