@@ -61,23 +61,42 @@ bool reasoningNeedsTranslation(String text, String target) {
   // Chinese reasoning don't make it foreign, nor a quoted Chinese word in
   // English. This is only an offer heuristic: Han-only Japanese cannot be
   // distinguished from Chinese by script alone.
-  final toChinese = target.toLowerCase().startsWith('zh');
-  var cjk = 0, words = 0;
+  final cjk = _reasoningHan.allMatches(text).length;
+  final words = _reasoningLatinWords.allMatches(text).length;
+  if (!target.toLowerCase().startsWith('zh')) return cjk > words;
+  if (words > cjk) return true;
+  if (words < 2) return false;
+
+  // In a mostly Chinese block, an English passage can still be worth translating.
+  // Only prose supplies this extra offer. Code keeps the whole-block policy above.
+  String? fence;
   for (final line in LineSplitter.split(text)) {
-    final lineHan = _reasoningHan.allMatches(line).length;
-    final lineWords = _reasoningLatinWords.allMatches(line).length;
-    // A separate English passage still needs translation beside a longer Chinese summary.
-    if (toChinese && lineWords > lineHan && _reasoningLatinPhrase.hasMatch(line)) return true;
-    cjk += lineHan;
-    words += lineWords;
+    final marker = _reasoningFence.firstMatch(line);
+    if (marker != null) {
+      final run = marker[1]!;
+      if (fence == null) {
+        fence = run;
+      } else if (run.startsWith(fence) && line.substring(marker.end).trim().isEmpty) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fence != null) continue;
+    final prose = line.replaceAll(_reasoningCodeSpan, ' ');
+    if (_reasoningLatinPhrase.hasMatch(prose) &&
+        _reasoningLatinWords.allMatches(prose).length > _reasoningHan.allMatches(prose).length) {
+      return true;
+    }
   }
-  return toChinese ? words > cjk : cjk > words;
+  return false;
 }
 
 final _reasoningHan = RegExp(r'\p{Script=Han}', unicode: true);
 final _reasoningLatinWords = RegExp(r'\p{Script=Latin}+', unicode: true);
-// A single identifier or a row of one-letter variables is not a phrase.
-final _reasoningLatinPhrase = RegExp(r'\p{Script=Latin}{2}[ \t]+\p{Script=Latin}{2}', unicode: true);
+// A short word can start a phrase ('I see'); a row of one-letter variables cannot.
+final _reasoningLatinPhrase = RegExp(r'\p{Script=Latin}[ \t]+\p{Script=Latin}{2}', unicode: true);
+final _reasoningFence = RegExp(r'^ {0,3}(`{3,}|~{3,})');
+final _reasoningCodeSpan = RegExp(r'(`+).*?\1');
 // A lone Greek letter (θ, α) or a letterlike symbol (µ, ℝ) is notation, not a
 // language; Greek words still are.
 final _reasoningOtherLetters = RegExp(
