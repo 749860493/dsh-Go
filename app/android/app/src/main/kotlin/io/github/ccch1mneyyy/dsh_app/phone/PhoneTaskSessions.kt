@@ -391,22 +391,27 @@ class PhoneTaskSessions(
                 // A timed-out Future can return before its device body. Keep the task's
                 // execution slot and screen leases until that exact owner physically drains.
                 val completedCall = prepared
-                val drained = {
-                    synchronized(lock) {
-                        if (completedCall != null && completedCall.borrowedMainForBackgroundOpen &&
-                            completedCall.backgroundOpenConfirmed && live(admission) && !blocked(task) &&
-                            !task.closing && mainHolder === task) {
-                            task.tasks.runIfCurrent(completedCall.owner) { mainHolder = null }
-                        }
-                        // Keep this execution slot until the exact original MAIN decision is committed.
-                        task.activeWorker = null
-                        task.running = false
-                        clearWaiting(task)
-                        lock.notifyAll()
-                    }
-                    settled(task)
-                }
                 val original = executionWorker
+                val traceDrained = if (original == null) null else trace?.retainUntilDrained()
+                val drained = {
+                    try {
+                        synchronized(lock) {
+                            if (completedCall != null && completedCall.borrowedMainForBackgroundOpen &&
+                                completedCall.backgroundOpenConfirmed && live(admission) && !blocked(task) &&
+                                !task.closing && mainHolder === task) {
+                                task.tasks.runIfCurrent(completedCall.owner) { mainHolder = null }
+                            }
+                            // Keep this execution slot until the exact original MAIN decision is committed.
+                            task.activeWorker = null
+                            task.running = false
+                            clearWaiting(task)
+                            lock.notifyAll()
+                        }
+                        settled(task)
+                    } finally {
+                        traceDrained?.invoke()
+                    }
+                }
                 if (original == null) drained() else original.afterDrained(task.tasks, drained)
             } else settled(task)
             changed()

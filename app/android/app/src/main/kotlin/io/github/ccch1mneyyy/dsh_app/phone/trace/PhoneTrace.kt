@@ -37,6 +37,8 @@ class PhoneTrace(
     private class Invocation(val tasks: PhoneTasks?, val caller: PhoneCaller?, val tool: String, val start: Long) {
         var task: Task? = null
         var denied = false
+        var drainedAt: Long? = null
+        var callRecord: MutableMap<String, Any?>? = null
     }
     private val lock = Any()
     private val active = mutableMapOf<PhoneTasks, Task>()
@@ -48,7 +50,7 @@ class PhoneTrace(
     private val invoking = ThreadLocal<Invocation>()
     private var sequence = 0L
 
-    /** One envelope around the registry entry, including admission/lease/worker waits. */
+    /** Includes registry waits and the original worker's drain notification and synchronous cleanup. */
     fun call(tasks: PhoneTasks?, caller: PhoneCaller?, tool: String, startedAt: Long, block: () -> ToolOutput): ToolOutput {
         val previous = invoking.get()
         // Replay transforms the registry output. Keep its outer response, without a second call.
@@ -63,17 +65,18 @@ class PhoneTrace(
             val after = tasks?.snapshot()
             val steps = if (tool == "run") readSteps(output?.nativePlanResult) else emptyList()
             val snapshot = synchronized(lock) {
+                val endedAt = maxOf(now, invocation.drainedAt ?: now)
                 // A refusal before begin() has no admitted native owner.
-                val record = invocation.task ?: newTask(invocation).also { it.ended = now }
+                val record = invocation.task ?: newTask(invocation).also { it.ended = endedAt }
                 if (after?.stopped == true && (record.taskId == null || after.id == record.taskId)) record.stopped = true
                 if (record.calls.size < MAX_CALLS) {
                     val selected = steps.take(record.stepsLeft)
                     record.stepsLeft -= selected.size
-                    record.calls += linkedMapOf(
+                    val call = linkedMapOf(
                         "call_id" to caller?.callId,
                         "tool" to tool.takeIf { it in TOOLS }.orEmpty().ifEmpty { "unknown" },
-                        "start_ms" to startedAt, "end_ms" to now,
-                        "user_wait_ms" to if (record.waits.truncated) null else overlap(record.waits.intervals, startedAt, now),
+                        "start_ms" to startedAt, "end_ms" to endedAt,
+                        "user_wait_ms" to if (record.waits.truncated) null else overlap(record.waits.intervals, startedAt, endedAt),
                         "outcome" to when {
                             record.stopped || output?.nativePlanResult?.outcome == PlanOutcome.STOPPED -> "stopped"
                             invocation.denied || output?.nativePlanResult?.outcome == PlanOutcome.DENIED -> "denied"
@@ -86,11 +89,13 @@ class PhoneTrace(
                         "steps" to selected,
                         "steps_truncated" to (selected.size < steps.size),
                     )
+                    record.calls += call
+                    invocation.callRecord = call
                 }
                 record.inFlight--
                 if (record.executing === invocation) record.executing = null
-                if (after?.active != true && record.ended == null) record.ended = now
-                if (record.ended != null) record.ended = maxOf(record.ended!!, now)
+                if (after?.active != true && record.ended == null) record.ended = endedAt
+                if (record.ended != null) record.ended = maxOf(record.ended!!, endedAt)
                 finish(tasks, record)
             }
             if (previous == null) invoking.remove() else invoking.set(previous)
@@ -131,6 +136,28 @@ class PhoneTrace(
             call.task = record
         }
         if (retired != null) publishCompleted()
+    }
+
+    /** The registry reply and its original worker's drain each release one completion hold. */
+    internal fun retainUntilDrained(): (() -> Unit)? {
+        val invocation = invoking.get() ?: return null
+        val record = synchronized(lock) { invocation.task?.also { it.inFlight++ } } ?: return null
+        return {
+            val at = clock()
+            val snapshot = synchronized(lock) {
+                invocation.drainedAt = at
+                invocation.callRecord?.let { call ->
+                    val end = maxOf(call["end_ms"] as Long, at)
+                    call["end_ms"] = end
+                    call["user_wait_ms"] = if (record.waits.truncated) null
+                        else overlap(record.waits.intervals, invocation.start, end)
+                }
+                record.inFlight--
+                if (record.ended != null) record.ended = maxOf(record.ended!!, at)
+                finish(invocation.tasks, record)
+            }
+            if (snapshot != null) publishCompleted()
+        }
     }
 
     private fun newTask(call: Invocation): Task = Task("$process-${++sequence}", null,
@@ -251,7 +278,7 @@ class PhoneTrace(
         "waits_truncated" to task.waits.truncated,
         "user_wait_ms" to if (task.waits.truncated) null else overlap(task.waits.intervals, task.start, now),
         "user_waits" to task.waits.intervals.map { linkedMapOf("start_ms" to it.start, "end_ms" to (it.end ?: now), "kind" to it.kind) },
-        "calls" to task.calls.sortedWith(compareBy({ it["start_ms"] as Long }, { it["end_ms"] as Long })),
+        "calls" to task.calls.sortedWith(compareBy({ it["start_ms"] as Long }, { it["end_ms"] as Long })).map { it.toMap() },
     )
 
     companion object {
