@@ -77,7 +77,7 @@ void main() {
 
   test('cutting the lead-in keeps a whole emoji at the boundary', () {
     final tail = '雨' * 19;
-    expect(tavernSearchSnippet('前文🌊${tail}🌟到了', '🌟'), ('…🌊$tail', '🌟', '到了'));
+    expect(tavernSearchSnippet('前文🌊$tail🌟到了', '🌟'), ('…🌊$tail', '🌟', '到了'));
   });
 
   testWidgets('a word finds every message with it, newest first, and says how many', (tester) async {
