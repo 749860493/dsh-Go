@@ -87,28 +87,33 @@ class _PhoneTracePageState extends ConsumerState<PhoneTracePage> {
             final entries = snapshot.data;
             if (entries == null) return const Center(child: CircularProgressIndicator());
             if (entries.isEmpty) return Center(child: Text(l10n.phoneActionLogEmpty));
-            return ListPageCard(children: [
-              for (final entry in entries)
-                ListPageRow(
-                  title: '${l10n.botsTaskId}: ${entry.taskId ?? '—'}',
-                  subtitle: '${entry.callCount} · ${entry.elapsedMs == null ? '—' : '${entry.elapsedMs} ms'}',
-                  trailing: _exporting == entry.traceId
-                      ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                      : Row(mainAxisSize: MainAxisSize.min, children: [
-                          IconButton(
-                            icon: const Icon(AppIcons.copy),
-                            tooltip: l10n.commonCopy,
-                            onPressed: _exporting == null ? () => _export(entry, save: false) : null,
+            return ListPageCard(
+              children: [
+                for (final entry in entries)
+                  ListPageRow(
+                    title: '${l10n.botsTaskId}: ${entry.taskId ?? '—'}',
+                    subtitle: '${entry.callCount} · ${entry.elapsedMs == null ? '—' : '${entry.elapsedMs} ms'}',
+                    trailing: _exporting == entry.traceId
+                        ? const SizedBox.square(dimension: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                icon: const Icon(AppIcons.copy),
+                                tooltip: l10n.commonCopy,
+                                onPressed: _exporting == null ? () => _export(entry, save: false) : null,
+                              ),
+                              IconButton(
+                                icon: const Icon(AppIcons.download),
+                                tooltip: l10n.phoneDiagnosticsSave,
+                                onPressed: _exporting == null ? () => _export(entry, save: true) : null,
+                              ),
+                            ],
                           ),
-                          IconButton(
-                            icon: const Icon(AppIcons.download),
-                            tooltip: l10n.phoneDiagnosticsSave,
-                            onPressed: _exporting == null ? () => _export(entry, save: true) : null,
-                          ),
-                        ]),
-                  chevron: false,
-                ),
-            ]);
+                    chevron: false,
+                  ),
+              ],
+            );
           },
         ),
       ],

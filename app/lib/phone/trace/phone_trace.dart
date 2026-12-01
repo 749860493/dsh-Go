@@ -11,11 +11,15 @@ class PhoneTraceEntry {
     required this.completed,
     required this.callCount,
     required this.callsTruncated,
+    required this.waitsTruncated,
   });
 
   factory PhoneTraceEntry.fromMap(Map<Object?, Object?> map) {
     final traceId = map['trace_id'];
-    if (traceId is! String || !RegExp(r'^[0-9a-fA-F-]{36}-[0-9]+$').hasMatch(traceId)) _invalid();
+    if (traceId is! String ||
+        !RegExp(r'^[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}-[1-9][0-9]*$').hasMatch(traceId)) {
+      _invalid();
+    }
     final start = _integer(map, 'start_ms');
     final end = _optionalInteger(map, 'end_ms');
     final completed = _boolean(map, 'completed');
@@ -28,6 +32,7 @@ class PhoneTraceEntry {
       completed: completed,
       callCount: _integer(map, 'call_count'),
       callsTruncated: _boolean(map, 'calls_truncated'),
+      waitsTruncated: _boolean(map, 'waits_truncated'),
     );
   }
 
@@ -38,6 +43,7 @@ class PhoneTraceEntry {
   final bool completed;
   final int callCount;
   final bool callsTruncated;
+  final bool waitsTruncated;
 
   int? get elapsedMs => completed && endMs != null ? endMs! - startMs : null;
 }
@@ -67,8 +73,8 @@ class PhoneTrace {
     }
     return PhoneTrace(
       entry: entry,
-      sessionId: map['session_id'] as String?,
-      runId: map['run_id'] as String?,
+      sessionId: _optionalString(map, 'session_id'),
+      runId: _optionalString(map, 'run_id'),
       calls: List.unmodifiable(calls),
       userWaits: List.unmodifiable(waits),
     );
@@ -98,6 +104,7 @@ class PhoneTraceCall {
     required this.outcome,
     required this.responseChars,
     required this.hasImage,
+    required this.stepsTruncated,
     required this.steps,
   });
 
@@ -109,7 +116,7 @@ class PhoneTraceCall {
       _invalid();
     }
     return PhoneTraceCall(
-      callId: map['call_id'] as String?,
+      callId: _optionalString(map, 'call_id'),
       tool: _tools.contains(map['tool']) ? map['tool'] as String : 'unknown',
       startMs: start,
       endMs: end,
@@ -117,6 +124,7 @@ class PhoneTraceCall {
       outcome: outcome as String,
       responseChars: _integer(map, 'response_chars'),
       hasImage: _boolean(map, 'has_image'),
+      stepsTruncated: _boolean(map, 'steps_truncated'),
       steps: List.unmodifiable([for (final row in _rows(map, 'steps')) PhoneTraceStep.fromMap(row)]),
     );
   }
@@ -129,24 +137,42 @@ class PhoneTraceCall {
   final String outcome;
   final int responseChars;
   final bool hasImage;
+  final bool stepsTruncated;
   final List<PhoneTraceStep> steps;
 
-  Map<String, Object?> toJson(int index) => {
+  Map<String, Object?> toJson(int index, {required bool completeWaits}) => {
     'index': index,
     'tool': tool,
     'start_ms': startMs,
     'end_ms': endMs,
-    'user_wait_ms': userWaitMs,
+    'user_wait_ms': completeWaits ? userWaitMs : null,
     'outcome': outcome,
     'response_chars': responseChars,
     'has_image': hasImage,
+    'steps_truncated': stepsTruncated,
     'steps': [for (final step in steps) step.toJson()],
   };
 
   static const _tools = {
-    'apps', 'open', 'intent', 'calendar_list', 'notify', 'clipboard', 'screen',
-    'collect', 'tap', 'type', 'scroll', 'key', 'tap_xy', 'handoff', 'android_shell',
-    'diagnostics', 'run', 'task',
+    'apps',
+    'open',
+    'intent',
+    'calendar_list',
+    'notify',
+    'clipboard',
+    'screen',
+    'collect',
+    'tap',
+    'type',
+    'scroll',
+    'key',
+    'tap_xy',
+    'handoff',
+    'android_shell',
+    'diagnostics',
+    'replay',
+    'run',
+    'task',
   };
 }
 
@@ -158,7 +184,9 @@ class PhoneTraceStep {
     _optionalInteger(map, 'resolve_ms'),
     _optionalInteger(map, 'act_ms'),
     _optionalInteger(map, 'wait_ms'),
-    const {'expect', 'stable', 'timeout'}.contains(map['waited_for']) ? map['waited_for'] as String : null,
+    const {'expect', 'expected', 'condition', 'stable', 'settled', 'timeout'}.contains(map['waited_for'])
+        ? map['waited_for'] as String
+        : null,
   );
 
   final int index;
@@ -219,9 +247,9 @@ class PhoneTraceSummary {
     final entry = trace.entry;
     final elapsed = entry.elapsedMs;
     final waits = _merge(trace.userWaits);
-    final waitMs = elapsed == null ? null : _length(waits);
+    final waitMs = elapsed == null || entry.waitsTruncated ? null : _length(waits);
     int? phoneMs, modelEngineMs;
-    if (elapsed != null && !entry.callsTruncated) {
+    if (elapsed != null && !entry.callsTruncated && !entry.waitsTruncated) {
       final active = _merge([for (final call in trace.calls) (start: call.startMs, end: call.endMs)]);
       var waitingInsideCalls = 0;
       for (final call in active) {
@@ -242,6 +270,7 @@ class PhoneTraceSummary {
         final value = field(request);
         if (value == null) return null;
         sum += value;
+        if (sum > 9007199254740991) return null;
       }
       return sum;
     }
@@ -253,6 +282,7 @@ class PhoneTraceSummary {
       'task_id': entry.taskId,
       'completed': entry.completed,
       'calls_truncated': entry.callsTruncated,
+      'waits_truncated': entry.waitsTruncated,
       'elapsed_scope': 'native_task',
       'model_scope': requests == null ? 'unknown' : 'engine_turn',
       'metrics': {
@@ -270,8 +300,12 @@ class PhoneTraceSummary {
       'model_ms': null,
       'engine_model_ms': total((r) => r.engineIntervalMs),
       'tool_calls': entry.callCount,
-      'calls': [for (final (index, call) in trace.calls.indexed) call.toJson(index)],
-      'model_requests': [for (final (index, request) in (requests ?? <PhoneModelRequest>[]).indexed) request.toJson(index)],
+      'calls': [
+        for (final (index, call) in trace.calls.indexed) call.toJson(index, completeWaits: !entry.waitsTruncated),
+      ],
+      'model_requests': [
+        for (final (index, request) in (requests ?? <PhoneModelRequest>[]).indexed) request.toJson(index),
+      ],
     };
   }
 
@@ -291,12 +325,16 @@ List<({int start, int end})> _merge(Iterable<({int start, int end})> intervals) 
   return result;
 }
 
-int _length(Iterable<({int start, int end})> intervals) => intervals.fold(0, (sum, span) => sum + span.end - span.start);
+int _length(Iterable<({int start, int end})> intervals) =>
+    intervals.fold(0, (sum, span) => sum + span.end - span.start);
 
 List<Map<Object?, Object?>> _rows(Map<Object?, Object?> map, String key) {
   final value = map[key];
   if (value is! List) _invalid();
-  return [for (final row in value) if (row is Map) row else _invalid()];
+  return [
+    for (final row in value)
+      if (row is Map) row else _invalid(),
+  ];
 }
 
 int _integer(Map<Object?, Object?> map, String key) => _optionalInteger(map, key) ?? _invalid();
@@ -312,6 +350,12 @@ bool _boolean(Map<Object?, Object?> map, String key) {
   final value = map[key];
   if (value is! bool) _invalid();
   return value;
+}
+
+String? _optionalString(Map<Object?, Object?> map, String key) {
+  final value = map[key];
+  if (value != null && value is! String) _invalid();
+  return value as String?;
 }
 
 Never _invalid() => throw const FormatException('Invalid phone trace');
