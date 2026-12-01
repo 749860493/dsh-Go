@@ -6,8 +6,8 @@ const phoneOperatorRules =
     '直接简短输出，每行一个 JSON 对象，不用 Markdown、解释或思考过程。'
     '每行一个计划步骤 {"do":"read"}，可连续多步。do 支持 open(app/url)、tap(on,long)、'
     'type(text,on,submit)、scroll(dir,on)、key(key)、wait(until)、collect(on,max_pages)、read。'
-    '选择器可用 {"screen":"s7","id":12} 或 text/desc/view_id/role，可加 in/index。'
-    '条件用 exists/gone/app/changed/text_equals/any/all；可带 expect/optional/timeout_ms。'
+    '选择器可用 {"screen":"s7","id":12} 或 text/role，可加 index；屏幕省略元素时用当前编号。'
+    '条件用 exists/gone/changed/text_equals/any/all；可带 expect/optional/timeout_ms。'
     '编号只用于刚看到的屏幕；后续步骤用明确的字面选择器。不确定就等新屏，不猜。'
     '发送、提交、支付等动作结果不明时不要重试。'
     '完成时单独一行 {"done":true,"evidence":["当前屏幕能证明目标达成的完整元素行原文"]}。'
@@ -22,12 +22,23 @@ class PhoneOperatorScreen {
   // ScreenFormat/BackgroundTree number visible elements; lists and OCR use their own prefixes.
   static final _element = RegExp(r'^\s*(?:(?:列表\s+|(?:\+ *)?(?:⚠ *)?)\[\d+\]\s+\S|V\d+\s+")');
   static final _captureId = RegExp(r'^(屏幕\s+[sb])\d+\b');
-  static final _newElement = RegExp(r'(^|\s)\+ *(?=(?:⚠ *)?\[\d+\])', multiLine: true);
+  static final _newElement = RegExp(r'^([ \t]*)\+ *(?=(?:⚠ *)?\[\d+\])');
+  static final _newJoinedElement = RegExp(r' {3}\+(?=⚠?\[\d+\])');
 
   /// Capture ids and the transient "+" mark change even on a revisit.
   late final String identity = text
       .replaceFirstMapped(_captureId, (m) => m[1]!)
-      .replaceAllMapped(_newElement, (m) => m[1]!);
+      .split('\n')
+      .map((line) {
+        if (!_element.hasMatch(line)) return line;
+        final row = line.replaceFirstMapped(_newElement, (m) => m[1]!);
+        // Only ScreenFormat joins controls. Its labels collapse whitespace;
+        // BackgroundTree and OCR labels can contain literal runs of spaces.
+        return text.startsWith('屏幕 s') && !line.trimLeft().startsWith('V')
+            ? row.replaceAll(_newJoinedElement, '   ')
+            : row;
+      })
+      .join('\n');
 
   /// Return the source rows, retaining their actual indentation.
   List<String>? verifyEvidence(List<String> quotes) {
@@ -63,6 +74,7 @@ class PhoneOperatorContext {
       _pendingData.add(data);
     }
     steps.add(summary.replaceAll(RegExp(r'[\r\n]+'), ' '));
+    if (identical(screen, current)) return;
     if (_screens.length == 2) _screens.removeAt(0);
     _screens.add(screen);
   }
