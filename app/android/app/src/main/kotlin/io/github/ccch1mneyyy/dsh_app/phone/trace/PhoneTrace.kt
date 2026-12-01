@@ -278,7 +278,9 @@ class PhoneTrace(
         "waits_truncated" to task.waits.truncated,
         "user_wait_ms" to if (task.waits.truncated) null else overlap(task.waits.intervals, task.start, now),
         "user_waits" to task.waits.intervals.map { linkedMapOf("start_ms" to it.start, "end_ms" to (it.end ?: now), "kind" to it.kind) },
-        "calls" to task.calls.sortedWith(compareBy({ it["start_ms"] as Long }, { it["end_ms"] as Long })).map { it.toMap() },
+        "calls" to task.calls.sortedWith(compareBy({ it["start_ms"] as Long }, { it["end_ms"] as Long })).map { call ->
+            if (task.waits.truncated) call + ("user_wait_ms" to null) else call.toMap()
+        },
     )
 
     companion object {

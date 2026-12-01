@@ -307,6 +307,39 @@ class PhoneTraceTest {
         assertNull(calls().single()["user_wait_ms"])
     }
 
+    @Test fun latePauseEvidenceInvalidatesAlreadyRecordedCallWaits() {
+        val observed = PhoneTasks(time::get)
+        var delayed: PhoneTasks.Snapshot? = null
+        observed.addListener { state ->
+            if (state.paused) delayed = state else trace.state(observed, state)
+        }
+        trace.call(observed, caller, "screen", time.get()) {
+            begin(observed)
+            advance(10); observed.setPaused(true)
+            advance(10); observed.setPaused(false)
+            advance(10)
+            ToolOutput("screen")
+        }
+        val beforeLate = trace.current().single()
+        advance(5); trace.state(observed, checkNotNull(delayed))
+        val afterLate = trace.current().single()
+        advance(5); observed.endTask()
+        var disk: String? = null
+        assertTrue(PhoneTraceStore({ disk }, { disk = it; true }).append(saved.single()))
+        val reloaded = PhoneTraceStore({ disk }, { true }).all().single()
+        assertEquals(false, beforeLate["waits_truncated"])
+        assertEquals(0L, calls(beforeLate).single()["user_wait_ms"])
+        for (record in listOf(afterLate, saved.single(), reloaded)) {
+            assertEquals(true, record["waits_truncated"])
+            assertNull(record["user_wait_ms"])
+            val call = calls(record).single()
+            assertEquals(100L, call["start_ms"])
+            assertEquals(130L, call["end_ms"])
+            assertEquals("success", call["outcome"])
+            assertNull("late uncertainty must reach an already recorded call", call["user_wait_ms"])
+        }
+    }
+
     @Test fun stoppingBeforeBindingClosesTheObservedPause() {
         trace.call(tasks, caller, "screen", time.get()) {
             val owner = (tasks.begin() as PhoneTasks.Begin.Go).owner
