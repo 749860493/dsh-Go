@@ -35,7 +35,7 @@ class TavernBookmarksPage extends ConsumerWidget {
     final messenger = ScaffoldMessenger.maybeOf(context);
     final page = Navigator.of(context);
     try {
-      await container.read(tavernProvider).selectSibling(chatId, mark.nodeId, mark.siblingIndex);
+      await container.read(tavernProvider).selectSibling(chatId, mark.nodeId);
     } on Object catch (error) {
       if (error case TavernModelException(kind: TavernFailure.busy, detail: 'backup_capture_in_progress')) {
         messenger?.showBriefNotice(l10n.tavernBackingUp);

@@ -1,5 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:dsh_app/tavern/tavern_bookmarks.dart';
 import 'package:dsh_app/tavern/tavern_preview.dart';
@@ -28,7 +30,7 @@ class _BackupPreview extends PreviewTavern {
   @override
   Future<void> selectSibling(String chatId, String nodeId, [int? index]) async {
     if (capturing) throw const TavernModelException(TavernFailure.busy, 'backup_capture_in_progress');
-    await super.selectSibling(chatId, nodeId, index ?? 0);
+    await super.selectSibling(chatId, nodeId, index);
   }
 }
 
@@ -135,6 +137,65 @@ void main() {
     await tester.pump(const Duration(seconds: 2));
     await tester.pumpAndSettle();
   });
+
+  for (final alternatives in [
+    ['A', 'Wanted B', 'C'],
+    ['A', 'Wanted B'],
+  ]) {
+    testWidgets('a saved bookmark keeps its branch after deleting an earlier one (${alternatives.length} siblings)', (
+      tester,
+    ) async {
+      final (tavern, chat, mark) = (await tester.runAsync(() async {
+        final dir = await Directory.systemTemp.createTemp('tavern-bookmark-id-');
+        addTearDown(() => dir.delete(recursive: true));
+        final tavern = await openTavern(dir.path);
+        addTearDown(tavern.close);
+        final character = await tavern.importCard(await File('assets/tavern/sample_innkeeper.json').readAsBytes());
+        final jsonl = [
+          {'chat_metadata': {}},
+          {'name': 'Guide', 'is_user': false, 'mes': 'Wanted B', 'swipes': alternatives, 'swipe_id': 1},
+          {'name': 'You', 'is_user': true, 'mes': 'remembered child'},
+        ].map(jsonEncode).join('\n');
+        final result = await tavern.importChats(character.id, [
+          TavernChatFile(fileName: 'branches.jsonl', bytes: Uint8List.fromList(utf8.encode('$jsonl\n'))),
+        ]);
+        final chat = result.chatIds.single;
+        final mark = TavernBookmark.of((await tavern.path(chat)).first);
+        expect(mark.siblingIndex, 1);
+        final first = (await tavern.tree(chat)).singleWhere((n) => n.preview == 'A');
+        await tavern.deleteFrom(chat, first.nodeId);
+        return (tavern, chat, mark);
+      }))!;
+      SharedPreferences.setMockInitialValues({
+        'tavern.bookmarks.$chat': jsonEncode([mark.toJson()]),
+      });
+      final navigator = GlobalKey<NavigatorState>();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [tavernProvider.overrideWith((ref) => tavern)],
+          child: MaterialApp(
+            navigatorKey: navigator,
+            theme: withTestFonts(buildLightTheme()),
+            locale: const Locale('zh', 'CN'),
+            supportedLocales: const [Locale('zh', 'CN'), Locale('en')],
+            localizationsDelegates: GlobalMaterialLocalizations.delegates,
+            home: const SizedBox.shrink(),
+          ),
+        ),
+      );
+      unawaited(navigator.currentState!.push(TavernBookmarksPage.route(chat)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey('tavern-bookmark-${mark.nodeId}')));
+      await _frames(tester);
+      await tester.pumpAndSettle();
+      expect(find.byType(TavernBookmarksPage), findsNothing);
+      final path = (await tester.runAsync(() => tavern.path(chat)))!;
+      expect(path.map((m) => m.text), ['Wanted B', 'remembered child']);
+      expect(path.first.nodeId, mark.nodeId);
+      final prefs = await SharedPreferences.getInstance();
+      expect(prefs.getString('tavern.bookmarks.$chat'), jsonEncode([mark.toJson()]));
+    });
+  }
 
   testWidgets('a bookmark whose line is gone says so and goes', (tester) async {
     final (_, chat) = await _open(tester, marks: (_) => [_mark('no-such-node', '不在了的那句')]);

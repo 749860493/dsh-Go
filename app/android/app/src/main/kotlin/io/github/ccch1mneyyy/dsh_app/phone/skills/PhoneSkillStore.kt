@@ -178,7 +178,7 @@ internal class PhoneSkillStore(
         val body = checked(doc).render(old.status.state, source, from)
         val rest = old.copy(versions = old.versions.drop(1))
         val hash = guestHash(name)
-        if (old.body == null && hash != null) changedSkill()
+        if (hash != null && hash != old.body?.let(::skillFingerprint)) changedSkill()
         return saved(commit(rest.copy(body = body, script = version.script, updated = now(), versions = archive(rest),
             status = old.status.copy(needsRelearn = false)), hash, scriptHash(old.script)))
     }
@@ -260,7 +260,20 @@ internal class PhoneSkillStore(
         return (listOf(Version(at, old.body, old.script)) + old.versions).take(5)
     }
 
-    private fun occupied(name: String) = load(name)?.body != null || Files.exists(skillDir(name), NOFOLLOW_LINKS)
+    private fun occupied(name: String): Boolean {
+        val old = load(name)
+        if (old?.body != null) return true
+        val dir = skillDir(name)
+        // Reclaim only the exact derived mirror of this confirmed deletion.
+        if (old != null && Files.exists(dir, NOFOLLOW_LINKS)) {
+            val mirror = dir.resolve(".state.json")
+            if (Files.isRegularFile(mirror, NOFOLLOW_LINKS) && children(dir).singleOrNull() == mirror &&
+                fileHash(mirror) == skillFingerprint(stateMirror(old)))
+                Files.delete(mirror)
+            removeEmpty(dir)
+        }
+        return Files.exists(dir, NOFOLLOW_LINKS)
+    }
 
     private fun drafts(): List<PhoneSkillPending> {
         val path = pendingFile
@@ -324,11 +337,12 @@ internal class PhoneSkillStore(
             val dir = skills.resolve(record.name)
             if (Files.isDirectory(dir, NOFOLLOW_LINKS)) {
                 val md = dir.resolve("SKILL.md")
-                atomic(dir.resolve(".state.json"), stateMirror(record))
                 if (Files.isRegularFile(md, NOFOLLOW_LINKS) && fileHash(md) == record.previous &&
                     skillFingerprint(record.body!!) != record.previous) atomic(md, record.body)
             }
             finish(record, pending)
+            // A derived mirror failure is still reported, but cannot leave native state unreadable.
+            if (Files.isDirectory(dir, NOFOLLOW_LINKS)) atomic(dir.resolve(".state.json"), stateMirror(record))
             return true
         }
         val dir = skillDir(record.name)
@@ -371,12 +385,9 @@ internal class PhoneSkillStore(
             if (Files.exists(dir, NOFOLLOW_LINKS)) {
                 Files.deleteIfExists(dir.resolve("SKILL.md"))
                 if (managesScript) Files.deleteIfExists(dir.resolve("script.json"))
-                Files.deleteIfExists(dir.resolve(".state.json"))
-                removeEmpty(dir)
             }
         } else {
             directory(dir)
-            atomic(dir.resolve(".state.json"), stateMirror(record))
             if (actual != desired) atomic(dir.resolve("SKILL.md"), record.body)
             if (managesScript) {
                 if (record.script == null) Files.deleteIfExists(dir.resolve("script.json"))
@@ -384,6 +395,14 @@ internal class PhoneSkillStore(
             }
         }
         finish(record, pending)
+        if (record.body == null) {
+            if (Files.exists(dir, NOFOLLOW_LINKS)) {
+                Files.deleteIfExists(dir.resolve(".state.json"))
+                removeEmpty(dir)
+            }
+        } else {
+            atomic(dir.resolve(".state.json"), stateMirror(record))
+        }
         return true
     }
 
