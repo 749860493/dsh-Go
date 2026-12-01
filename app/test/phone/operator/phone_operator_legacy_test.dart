@@ -38,6 +38,37 @@ class Harness {
 }
 
 void main() {
+  test('legacy changed waits for complete observations before letting a buffered key through', () async {
+    final full = page('s1', '  [1] 按钮 Alpha   [2] 按钮 Beta', 2);
+    final partial = page('s2', '  [1] 按钮 Alpha', 1).replaceFirst('中部', '提示：部分窗口或元素读不到，当前观测不完整。\n中部');
+    final changed = page('s3', '  [1] 按钮 Gamma', 1);
+    Future<List<String>> calls(String initial, List<String> screens, String condition) async {
+      final h = Harness(screens.map((s) => PhoneOperatorToolOutput(s)).toList());
+      var round = 0;
+      await runPhoneOperator(
+        goal: '确认页面变化后再返回',
+        initialScreen: PhoneOperatorScreen(initial),
+        request: (_, _, _) => Stream.value(
+          round++ == 0
+              ? '{"do":"wait","timeout_ms":500,"until":$condition}\n{"do":"key","key":"back"}\n{"handoff":"end"}\n'
+              : '{"handoff":"end"}\n',
+        ),
+        execute: h.legacy.execute,
+        cancellation: h.cancel,
+        maxSteps: 4,
+        timeBudget: const Duration(seconds: 5),
+      );
+      return h.calls.map((call) => call.$1).toList();
+    }
+
+    const change = '{"changed":true}';
+    expect(await calls(full, [partial, partial, partial], change), ['screen', 'screen', 'screen']);
+    expect(await calls(partial, [full, full, full], change), ['screen', 'screen', 'screen']);
+    expect(await calls(full, [partial, changed, changed], change), ['screen', 'screen', 'key']);
+    const either = '{"any":[{"changed":true},{"exists":{"text":"Alpha"}}]}';
+    expect(await calls(full, [partial, partial], either), ['screen', 'key']);
+  });
+
   test('a risky expectation must change as a whole and include a new concrete state', () async {
     final before = page('s1', '  ⚠[1] 按钮 Send\n  [2] 文本 Sent', 2);
     final after = page('s2', '  [1] 文本 Sent\n  [2] 文本 Loading', 2);

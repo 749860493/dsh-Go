@@ -205,8 +205,7 @@ bool _matches(Map<String, Object?> condition, _Frame frame, _Frame before) {
   final entry = condition.entries.single;
   switch (entry.key) {
     case 'changed':
-      if (frame.elements.isEmpty || before.elements.isEmpty) throw _unsupported;
-      return frame.structure != before.structure;
+      return !before.partial && !frame.partial && before.structure != frame.structure;
     case 'exists':
     case 'gone':
       final present = _conditionTarget(entry.value as Map<String, Object?>, frame, before, membership: true) != null;
