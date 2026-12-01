@@ -1,0 +1,214 @@
+package io.github.ccch1mneyyy.dsh_app.phone.trace
+
+import io.github.ccch1mneyyy.dsh_app.phone.Json
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneCaller
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
+import io.github.ccch1mneyyy.dsh_app.phone.ToolOutput
+import java.util.UUID
+
+/** Local counters only. The clock includes suspend; no arguments or returned text are retained. */
+class PhoneTrace(
+    private val clock: () -> Long,
+    private val completed: (Map<String, Any?>) -> Unit,
+    private val process: String = UUID.randomUUID().toString(),
+) {
+    private class Task(val traceId: String, var taskId: Long?, val session: String?, val run: String?, var start: Long) {
+        val calls = mutableListOf<Map<String, Any?>>()
+        val waits = mutableListOf<Wait>()
+        var callCount = 0L
+        var inFlight = 0
+        var ended: Long? = null
+        var stopped = false
+        var pause: Wait? = null
+        var waitsTruncated = false
+        var stepsLeft = MAX_STEPS_PER_TASK
+        var executing: Invocation? = null
+    }
+
+    private class Wait(val start: Long, val kind: String, var end: Long? = null)
+    private class Invocation(val task: Task) { var denied = false }
+    private val lock = Any()
+    private val active = mutableMapOf<PhoneTasks, Task>()
+    private val recent = ArrayDeque<Map<String, Any?>>()
+    private val invoking = ThreadLocal<Invocation>()
+    private var sequence = 0L
+
+    /** One envelope around the registry entry, including admission/lease/worker waits. */
+    fun call(tasks: PhoneTasks?, caller: PhoneCaller?, tool: String, startedAt: Long, block: () -> ToolOutput): ToolOutput {
+        val state = tasks?.snapshot()
+        var idle: Map<String, Any?>? = null
+        val record = synchronized(lock) {
+            var current = tasks?.let { active[it] }
+            // A legacy begin() can roll an idle task over before the periodic idle listener fires.
+            if (current != null && current.inFlight == 0 && current.taskId != null && state?.active != true) {
+                current.ended = startedAt
+                idle = finish(tasks, current)
+                current = null
+            }
+            (current ?: Task("$process-${++sequence}", state?.takeIf { it.active }?.id,
+                caller?.takeIf { it.runLifecycle == 1 }?.sessionId,
+                caller?.takeIf { it.runLifecycle == 1 }?.runId, startedAt).also {
+                if (tasks != null) active[tasks] = it
+            }).also {
+                it.start = minOf(it.start, startedAt)
+                it.callCount++
+                it.inFlight++
+            }
+        }
+        if (idle != null) completed(checkNotNull(idle))
+        val invocation = Invocation(record)
+        val previous = invoking.get()
+        invoking.set(invocation)
+        var output: ToolOutput? = null
+        try {
+            return block().also { output = it }
+        } finally {
+            val now = clock()
+            val after = tasks?.snapshot()
+            val steps = if (tool == "run") readSteps(output?.text) else emptyList()
+            val snapshot = synchronized(lock) {
+                if (record.taskId == null && after?.active == true) record.taskId = after.id
+                if (after?.stopped == true && (record.taskId == null || after.id == record.taskId)) record.stopped = true
+                if (record.calls.size < MAX_CALLS) {
+                    val selected = steps.take(record.stepsLeft)
+                    record.stepsLeft -= selected.size
+                    record.calls += linkedMapOf(
+                        "call_id" to caller?.callId,
+                        "tool" to tool.takeIf { it in TOOLS }.orEmpty().ifEmpty { "unknown" },
+                        "start_ms" to startedAt, "end_ms" to now,
+                        "user_wait_ms" to if (record.waitsTruncated) null else overlap(record.waits, startedAt, now),
+                        "outcome" to when {
+                            record.stopped -> "stopped"
+                            invocation.denied -> "denied"
+                            output == null || output!!.isError -> "error"
+                            else -> "success"
+                        },
+                        "response_chars" to (output?.text?.length ?: 0),
+                        "has_image" to (output?.image != null && output?.imageMime != null),
+                        "steps" to selected,
+                        "steps_truncated" to (selected.size < steps.size),
+                    )
+                }
+                record.inFlight--
+                if (record.executing === invocation) record.executing = null
+                // A refusal before begin() has no native task. A stop can arrive inside the call.
+                if (after?.active != true && record.ended == null) record.ended = now
+                if (record.ended != null) record.ended = maxOf(record.ended!!, now)
+                finish(tasks, record)
+            }
+            if (previous == null) invoking.remove() else invoking.set(previous)
+            if (snapshot != null) completed(snapshot)
+        }
+    }
+
+    /** The registry selected this invocation, not another call queued for the same task. */
+    fun executing() {
+        val call = invoking.get() ?: return
+        synchronized(lock) { call.task.executing = call }
+    }
+
+    /** Called by the existing task-state listener, outside the task/registry locks. */
+    fun state(tasks: PhoneTasks, state: PhoneTasks.Snapshot) {
+        val now = clock()
+        val snapshot = synchronized(lock) {
+            val record = active[tasks] ?: return
+            if (record.taskId == null && state.active) record.taskId = state.id
+            if (record.taskId != state.id) return
+            if (state.paused && record.pause == null) {
+                record.pause = addWait(record, now, "pause")
+            } else if (!state.paused) {
+                record.pause?.end = now
+                record.pause = null
+            }
+            if (!state.active) {
+                record.stopped = record.stopped || state.stopped
+                record.ended = now
+            }
+            finish(tasks, record)
+        }
+        if (snapshot != null) completed(snapshot)
+    }
+
+    /** The delegated gate still owns the decision, presentation and cancellation. */
+    fun <T> wait(tasks: PhoneTasks, kind: String, denied: (T) -> Boolean = { false }, block: () -> T): T {
+        val start = clock()
+        val (wait, invocation) = synchronized(lock) {
+            val task = active[tasks]
+            task?.let { addWait(it, start, kind) } to task?.executing
+        }
+        try {
+            return block().also { result -> synchronized(lock) { if (denied(result)) invocation?.denied = true } }
+        } finally {
+            synchronized(lock) { wait?.end = clock() }
+        }
+    }
+
+    fun current(): List<Map<String, Any?>> = synchronized(lock) {
+        val now = clock()
+        recent.toList() + active.values.map { map(it, now, false) }
+    }
+
+    private fun addWait(task: Task, now: Long, kind: String): Wait? {
+        if (task.waits.size == MAX_WAITS) { task.waitsTruncated = true; return null }
+        return Wait(now, kind).also { task.waits += it }
+    }
+
+    // lock held; returned snapshots are independent of the mutable record.
+    private fun finish(tasks: PhoneTasks?, record: Task): Map<String, Any?>? {
+        val end = record.ended ?: return null
+        if (record.inFlight != 0) return null
+        if (tasks != null && active[tasks] === record) active.remove(tasks)
+        return map(record, end, true).also {
+            recent.addLast(it)
+            while (recent.size > PhoneTraceStore.MAX_TASKS) recent.removeFirst()
+        }
+    }
+
+    private fun map(task: Task, now: Long, done: Boolean): Map<String, Any?> = linkedMapOf(
+        "schema_version" to 1, "source" to "runtime_counter", "clock" to "android_elapsed_realtime",
+        "trace_id" to task.traceId, "task_id" to task.taskId,
+        "session_id" to task.session, "run_id" to task.run,
+        "start_ms" to task.start, "end_ms" to if (done) now else null, "completed" to done,
+        "call_count" to task.callCount, "calls_truncated" to (task.callCount > task.calls.size),
+        "waits_truncated" to task.waitsTruncated,
+        "user_wait_ms" to if (task.waitsTruncated) null else overlap(task.waits, task.start, now),
+        "user_waits" to task.waits.map { linkedMapOf("start_ms" to it.start, "end_ms" to (it.end ?: now), "kind" to it.kind) },
+        "calls" to task.calls.sortedWith(compareBy({ it["start_ms"] as Long }, { it["end_ms"] as Long })),
+    )
+
+    companion object {
+        const val MAX_CALLS = 1000
+        const val MAX_WAITS = 2000
+        const val MAX_STEPS_PER_TASK = 2000
+        private val TOOLS = setOf("apps", "open", "intent", "calendar_list", "notify", "clipboard", "screen", "collect",
+            "tap", "type", "scroll", "key", "tap_xy", "handoff", "android_shell", "diagnostics", "replay", "run", "task")
+        private val WAITED_FOR = setOf("expect", "expected", "condition", "stable", "settled", "timeout")
+
+        /** Only numeric timings and a fixed reason vocabulary cross this boundary, never resolved/text. */
+        internal fun readSteps(text: String?): List<Map<String, Any?>> {
+            if (text == null) return emptyList()
+            val root = try { Json.parse(text) as? Map<*, *> } catch (_: Json.JsonException) { null } ?: return emptyList()
+            val steps = root["steps"] as? List<*> ?: return emptyList()
+            return steps.take(MAX_STEPS_PER_TASK + 1).mapIndexedNotNull { index, value ->
+                val step = value as? Map<*, *> ?: return@mapIndexedNotNull null
+                val timings = linkedMapOf<String, Any?>("index" to index)
+                for (key in listOf("resolve_ms", "act_ms", "wait_ms")) {
+                    (step[key] as? Long)?.takeIf { it >= 0 }?.let { timings[key] = it }
+                }
+                (step["waited_for"] as? String)?.takeIf { it in WAITED_FOR }?.let { timings["waited_for"] = it }
+                timings.takeIf { it.size > 1 }
+            }
+        }
+
+        private fun overlap(waits: List<Wait>, start: Long, end: Long): Long {
+            var cursor = start
+            var total = 0L
+            for (wait in waits.sortedBy { it.start }) {
+                val a = maxOf(start, cursor, wait.start)
+                val b = minOf(end, wait.end ?: end)
+                if (b > a) { total += b - a; cursor = b }
+            }
+            return total
+        }
+    }
+}

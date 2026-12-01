@@ -37,6 +37,9 @@ import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillProblem
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillRuns
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillService
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneTaskTrace
+import io.github.ccch1mneyyy.dsh_app.phone.trace.PhoneTrace
+import io.github.ccch1mneyyy.dsh_app.phone.trace.PhoneTraceGate
+import io.github.ccch1mneyyy.dsh_app.phone.trace.PhoneTraceStore
 import io.github.ccch1mneyyy.dsh_app.runtime.RuntimeController
 import io.github.ccch1mneyyy.dsh_app.runtime.DshService
 import io.github.ccch1mneyyy.dsh_app.shortcuts.EntryActivity
@@ -65,6 +68,24 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     @Volatile private var companionRunEpoch = 0L
     private val companionSessions = CompanionEngineSessions()
     private val cleanupIo = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-cleanup").apply { isDaemon = true } }
+    private val traceIo = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-trace").apply { isDaemon = true } }
+    private val traceStore = PhoneTraceStore(
+        read = { app.getSharedPreferences("phone_trace", Context.MODE_PRIVATE).getString("tasks", null) },
+        commit = { value -> app.getSharedPreferences("phone_trace", Context.MODE_PRIVATE)
+            .edit().putString("tasks", value).commit() },
+    )
+    internal val trace = PhoneTrace(SystemClock::elapsedRealtime, { record -> traceIo.execute { traceStore.append(record) } })
+
+    /** Developer-only read on the plugin IO lane. Failed persistence never changes a phone action. */
+    internal fun traceRecords(): List<Map<String, Any?>> {
+        val saved = runCatching { traceStore.all() }.getOrDefault(emptyList())
+        val persisted = saved.map { it["trace_id"] }.toSet()
+        val records = linkedMapOf<Any?, Map<String, Any?>>()
+        for (record in saved + trace.current()) records[record["trace_id"]] = record
+        return records.values.toList().takeLast(PhoneTraceStore.MAX_TASKS).reversed().map {
+            it + mapOf("persisted" to (it["trace_id"] in persisted), "storage_error" to traceStore.failed)
+        }
+    }
 
     private val taskJournal = PhoneTaskJournal(
         read = { app.getSharedPreferences("phone_task_journal", Context.MODE_PRIVATE).getString("records", null) },
@@ -191,6 +212,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             if (Looper.myLooper() == Looper.getMainLooper()) cleanupIo.execute(action) else action()
         },
         journal = taskJournal,
+        trace = trace,
         backgroundCapacity = { background.parallelism().effectiveLimit },
         screenRecoveryReady = { isEnabled() && !isLocked() },
         prepareBackground = { task, owner -> background.prepareForTask(owner) { task.tasks.isCurrent(owner) } },
@@ -292,7 +314,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         // Her full-mode session asks the same way. It is the exact engine session id the
         // app registered, read live so forgetting her or leaving this host takes it back.
         fun companion() = bridged || sessionId in companionSessions
-        val gate = prompts.scoped(task, sessionId) { companion() || isEnabled() }
+        val gate = PhoneTraceGate(trace, task, prompts.scoped(task, sessionId) { companion() || isEnabled() })
         val observations = PhoneTaskObservations(task)
         val env = object : PhoneEnv by this@PhoneControl {
             override fun enabled(): Boolean = companion() || isEnabled()
@@ -317,6 +339,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     }
 
     private fun onSessionTask(task: PhoneTasks, state: PhoneTasks.Snapshot) {
+        trace.state(task, state)
         if (!state.active || state.paused || state.stopped) shell.cancel(state.id)
         preview.refresh()
         prompts.check()
@@ -696,6 +719,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     }
 
     private fun onTask(s: PhoneTasks.Snapshot) {
+        trace.state(tasks, s)
         if (!s.active || s.paused || s.stopped) shell.cancel(s.id)
         preview.refresh() // Clear local pixels before endTask can enter blocking release IPC.
         prompts.check()
@@ -1089,7 +1113,8 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         return km.isKeyguardLocked || !power.isInteractive
     }
 
-    override fun gate(): UserGate = prompts
+    private val tracedGate by lazy { PhoneTraceGate(trace, tasks, prompts) }
+    override fun gate(): UserGate = tracedGate
 
     /**
      * The background driver is registered per task: bring it up on first use (worker thread; may

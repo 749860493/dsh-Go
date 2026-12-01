@@ -1,0 +1,181 @@
+package io.github.ccch1mneyyy.dsh_app.phone.trace
+
+import io.github.ccch1mneyyy.dsh_app.phone.*
+import java.util.concurrent.atomic.AtomicLong
+import org.junit.Assert.*
+import org.junit.Test
+
+class PhoneTraceTest {
+    private val time = AtomicLong(100)
+    private val saved = mutableListOf<Map<String, Any?>>()
+    private val trace = PhoneTrace(time::get, saved::add, "00000000-0000-0000-0000-000000000001")
+    private val tasks = PhoneTasks(clock = time::get).also { task -> task.addListener { trace.state(task, it) } }
+    private val caller = PhoneCaller("session", "run", "call", 1)
+    private fun advance(ms: Long) { time.addAndGet(ms) }
+    private fun begin(task: PhoneTasks = tasks): PhoneTasks.Owner {
+        trace.executing()
+        return (task.begin() as PhoneTasks.Begin.Go).owner
+    }
+    @Suppress("UNCHECKED_CAST")
+    private fun calls(task: Map<String, Any?> = saved.single()) = task["calls"] as List<Map<String, Any?>>
+
+    @Test fun normalCallKeepsOnlyCountsAndPersistsWhenTaskEnds() {
+        val output = ToolOutput("private screen text", image = byteArrayOf(1, 2), imageMime = "image/png")
+        assertSame(output, trace.call(tasks, caller, "screen", time.get()) { begin(); advance(12); output })
+        assertTrue(saved.isEmpty())
+        advance(8)
+        tasks.endTask()
+        val task = saved.single()
+        val call = calls().single()
+        assertEquals(100L, task["start_ms"])
+        assertEquals(120L, task["end_ms"])
+        assertEquals(1L, task["task_id"])
+        assertEquals(112L, call["end_ms"])
+        assertEquals(0L, call["user_wait_ms"])
+        assertEquals("success", call["outcome"])
+        assertEquals(output.text.length, call["response_chars"])
+        assertEquals(true, call["has_image"])
+        assertFalse(Json.write(task).contains(output.text))
+    }
+
+    @Test fun confirmationUsesFakeClockAndPreservesTheOriginalDecision() {
+        val delegate = object : UserGate {
+            override fun confirm(request: ConfirmRequest): Decision { advance(45); return Decision.DENY }
+            override fun handoff(reason: String, timeoutMs: Long) = HandoffResult.CONTINUE
+            override fun status(text: String?) {}
+        }
+        val gate = PhoneTraceGate(trace, tasks, delegate)
+        trace.call(tasks, caller, "tap", time.get()) {
+            val owner = begin()
+            advance(5)
+            assertEquals(Decision.DENY, gate.confirm(ConfirmRequest("secret prompt", "secret app", "example.app", true, owner = owner)))
+            advance(7)
+            ToolOutput("secret refusal", isError = true)
+        }
+        tasks.endTask()
+        assertEquals(45L, calls().single()["user_wait_ms"])
+        assertEquals("denied", calls().single()["outcome"])
+        assertEquals(45L, saved.single()["user_wait_ms"])
+        assertFalse(Json.write(saved).contains("secret"))
+    }
+
+    @Test fun stoppingDuringACallFinishesAfterTheOriginalCallReturns() {
+        trace.call(tasks, caller, "tap", time.get()) {
+            begin()
+            advance(9)
+            tasks.stop("private reason")
+            assertTrue(saved.isEmpty())
+            advance(3)
+            ToolOutput("stopped", isError = true)
+        }
+        assertEquals(112L, saved.single()["end_ms"])
+        assertEquals("stopped", calls().single()["outcome"])
+        assertEquals(1, saved.size)
+        assertFalse(Json.write(saved).contains("private reason"))
+    }
+
+    @Test fun separateTaskObjectsCannotShareConfirmationTime() {
+        val other = PhoneTasks(clock = time::get, idSource = { 2 }).also { task -> task.addListener { trace.state(task, it) } }
+        trace.call(tasks, caller, "screen", time.get()) {
+            begin()
+            trace.call(other, caller.copy(sessionId = "other", callId = "other-call"), "screen", time.get()) {
+                begin(other)
+                trace.wait(tasks, "handoff") { advance(30) }
+                ToolOutput("other screen")
+            }
+            ToolOutput("first screen")
+        }
+        tasks.endTask(); other.endTask()
+        val a = saved.single { it["task_id"] == 1L }
+        val b = saved.single { it["task_id"] == 2L }
+        assertEquals(30L, calls(a).single()["user_wait_ms"])
+        assertEquals(0L, calls(b).single()["user_wait_ms"])
+        assertNotEquals(a["trace_id"], b["trace_id"])
+    }
+
+    @Test fun nestedUserWaitsAreCountedAsAUnion() {
+        trace.call(tasks, caller, "handoff", time.get()) {
+            begin()
+            trace.wait(tasks, "handoff") {
+                advance(10)
+                trace.wait(tasks, "confirm") { advance(20) }
+                advance(10)
+            }
+            ToolOutput("done")
+        }
+        tasks.endTask()
+        assertEquals(40L, calls().single()["user_wait_ms"])
+        assertEquals(40L, saved.single()["user_wait_ms"])
+    }
+
+    @Test fun rejectedAdmissionHasNoInventedNativeTask() {
+        trace.call(null, caller, "private unknown tool", time.get()) { advance(2); ToolOutput("refused", true) }
+        assertNull(saved.single()["task_id"])
+        assertEquals("unknown", calls().single()["tool"])
+        assertEquals("error", calls().single()["outcome"])
+        assertFalse(Json.write(saved).contains("private unknown"))
+    }
+
+    @Test fun exceptionsKeepTheirOriginalIdentityAndDoNotSaveTheMessage() {
+        val failure = IllegalStateException("private failure")
+        try {
+            trace.call(null, caller, "screen", time.get()) { advance(4); throw failure }
+            fail("expected failure")
+        } catch (actual: IllegalStateException) { assertSame(failure, actual) }
+        assertEquals("error", calls().single()["outcome"])
+        assertFalse(Json.write(saved).contains("private failure"))
+    }
+
+    @Test fun runtimeStepsDropResolvedSelectorsAndUnknownFields() {
+        trace.call(null, caller, "run", time.get()) {
+            advance(20)
+            ToolOutput("""{"outcome":"done","steps":[{"resolved":{"text":"secret selector"},"text":"private input","resolve_ms":2,"act_ms":3,"wait_ms":15,"waited_for":"expect"}]}""")
+        }
+        @Suppress("UNCHECKED_CAST") val steps = calls().single()["steps"] as List<Map<String, Any?>>
+        assertEquals(mapOf("index" to 0, "resolve_ms" to 2L, "act_ms" to 3L, "wait_ms" to 15L, "waited_for" to "expect"), steps.single())
+        assertFalse(Json.write(saved).contains("secret selector"))
+        assertFalse(Json.write(saved).contains("private input"))
+        assertTrue(PhoneTrace.readSteps("screen text").isEmpty())
+        assertTrue(PhoneTrace.readSteps("{}").isEmpty())
+    }
+
+    @Test fun callLimitIsVisibleInsteadOfReportingPartialDataAsComplete() {
+        repeat(PhoneTrace.MAX_CALLS + 1) {
+            trace.call(tasks, caller, "screen", time.get()) { begin(); advance(1); ToolOutput("screen") }
+        }
+        tasks.endTask()
+        assertEquals(PhoneTrace.MAX_CALLS + 1L, saved.single()["call_count"])
+        assertEquals(true, saved.single()["calls_truncated"])
+        assertEquals(PhoneTrace.MAX_CALLS, calls().size)
+    }
+
+    @Test fun legacyIdleRolloverDoesNotJoinTwoTasks() {
+        val legacy = PhoneTasks(clock = time::get, idleMs = 10).also { task -> task.addListener { trace.state(task, it) } }
+        trace.call(legacy, null, "screen", time.get()) { begin(legacy); ToolOutput("one") }
+        advance(11)
+        trace.call(legacy, null, "screen", time.get()) { begin(legacy); ToolOutput("two") }
+        legacy.endTask()
+        assertEquals(listOf(1L, 2L), saved.map { it["task_id"] })
+        assertEquals(listOf(1, 1), saved.map { calls(it).size })
+    }
+
+    @Test fun denialDoesNotSpreadToAnotherOverlappingCall() {
+        trace.call(tasks, caller, "tap", time.get()) {
+            begin()
+            trace.wait(tasks, "confirm", { it == Decision.DENY }) {
+                advance(10)
+                Decision.DENY
+            }
+            // Its admission overlaps the previous user's wait, but this is a different invocation.
+            trace.call(tasks, caller.copy(callId = "second"), "screen", 105) {
+                trace.executing()
+                advance(5)
+                ToolOutput("screen")
+            }
+            ToolOutput("denied", true)
+        }
+        tasks.endTask()
+        assertEquals("denied", calls().single { it["call_id"] == "call" }["outcome"])
+        assertEquals("success", calls().single { it["call_id"] == "second" }["outcome"])
+    }
+}
