@@ -698,7 +698,7 @@ class HostContentSearch implements SessionContentSearch {
   @override
   Future<({List<ContentHit> items, bool hasMore})> search(String query) => _search(query);
 
-  Future<_ContentPage> _search(String query, {void Function(_ContentPage)? onHostPage}) async {
+  Future<_ContentPage> _search(String query, {bool Function(_ContentPage)? acceptHostPage}) async {
     final rpcDisabled = _rpcUnsupported[client] == true || !client.supportsEndpoint('session/search');
     if (!rpcDisabled) {
       final _ContentPage page;
@@ -715,7 +715,7 @@ class HostContentSearch implements SessionContentSearch {
       if (supplement == null || page.hasMore || page.items.length >= _contentPageLimit || !_han.hasMatch(query)) {
         return page;
       }
-      onHostPage?.call(page);
+      if (acceptHostPage?.call(page) == false) return page;
       final _ContentPage? extra;
       try {
         extra = await supplement(query);
@@ -1020,12 +1020,22 @@ class SessionSearchController extends Notifier<SessionSearchState> {
       // The same deadline covers both searches. A slow optional supplement may
       // finish later, but the Host's successful page already belongs to this query.
       _ContentPage? hostPage;
+      var expired = false;
+      bool acceptHostPage(_ContentPage page) {
+        if (expired || !ref.mounted || generation != _generation) return false;
+        hostPage = page;
+        return true;
+      }
+
       final search = backend is HostContentSearch
-          ? backend._search(query, onHostPage: (page) => hostPage = page)
+          ? backend._search(query, acceptHostPage: acceptHostPage)
           : backend.search(query);
       final page = await search.timeout(
         timeout,
-        onTimeout: () => hostPage ?? (throw TimeoutException('Future not completed', timeout)),
+        onTimeout: () {
+          expired = true;
+          return hostPage ?? (throw TimeoutException('Future not completed', timeout));
+        },
       );
       if (!ref.mounted || generation != _generation) return;
       state = state.copyWith(content: ContentSearchStatus.ready, hits: page.items, hasMore: page.hasMore);
