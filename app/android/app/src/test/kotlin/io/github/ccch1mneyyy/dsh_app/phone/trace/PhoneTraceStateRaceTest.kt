@@ -92,4 +92,43 @@ class PhoneTraceStateRaceTest {
         assertEquals(103L, reload(row)["end_ms"])
     }
 
+    @Test fun anOlderUnpausedObservationCannotCloseANewerPauseAtAnEarlierTime() {
+        val time = AtomicLong(100)
+        val rows = mutableListOf<Map<String, Any?>>()
+        val trace = PhoneTrace(time::get, rows::add)
+        val listenerEntered = CountDownLatch(1)
+        val failure = AtomicReference<Throwable?>()
+        val tasks = PhoneTasks(time::get).also { t -> t.addListener { state ->
+            if (Thread.currentThread().name == "old-unpaused") listenerEntered.countDown()
+            trace.state(t, state)
+        } }
+        trace.call(tasks, null, "screen", 100) {
+            trace.bind((tasks.begin() as PhoneTasks.Begin.Go).owner)
+            ToolOutput("first")
+        }
+        var old: Thread? = null
+        time.set(115)
+        try {
+            trace.wait(tasks, "confirm", denied = { _: Unit ->
+                time.set(120)
+                old = thread(name = "old-unpaused", isDaemon = true) {
+                    try { tasks.waive() } catch (error: Throwable) { failure.set(error) }
+                }
+                await(listenerEntered)
+                blockedOnTrace(checkNotNull(old))
+                time.set(130)
+                tasks.setPaused(true)
+                false
+            }) { Unit }
+        } finally { old?.let(::join) }
+        failure.get()?.let { throw it }
+        time.set(140)
+        tasks.endTask()
+        val row = rows.single()
+        val waits = (row["user_waits"] as List<*>).map { it as Map<*, *> }
+        assertTrue(waits.all { (it["end_ms"] as Long) >= (it["start_ms"] as Long) })
+        assertEquals(true, row["waits_truncated"])
+        assertNull(row["user_wait_ms"])
+        assertEquals(true, reload(row)["waits_truncated"])
+    }
 }

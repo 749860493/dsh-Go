@@ -141,9 +141,9 @@ class PhoneTrace(
 
     /** Called by the existing task-state listener, outside the task/registry locks. */
     fun state(tasks: PhoneTasks, state: PhoneTasks.Snapshot) {
-        val now = clock()
-        val current = tasks.snapshot()
         val snapshot = synchronized(lock) {
+            val current = tasks.snapshot()
+            val now = clock()
             // Listener delivery is outside PhoneTasks' lock and may arrive out of order.
             if (state.id != current.id || state.lifecycle != current.lifecycle) return
             val record = active[tasks]?.takeIf { it.taskId == state.id }
