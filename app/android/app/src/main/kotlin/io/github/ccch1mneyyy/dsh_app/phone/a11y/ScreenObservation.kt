@@ -15,6 +15,13 @@ internal class ScreenObservation(
     private data class Window(val id: Int, val kind: WindowKind, val packageName: String?, val title: String?, val bounds: Box)
     private val windows = windows.map { Window(it.id, it.kind, it.packageName, it.title, it.bounds) }
 
+    /** Equality of observed state, including an unreadable state; not evidence of action success. */
+    fun sameState(previous: ScreenObservation): Boolean =
+        packageName == previous.packageName && windows == previous.windows && screen == previous.screen &&
+            keyboardShown == previous.keyboardShown && unavailable == previous.unavailable &&
+            incomplete == previous.incomplete && elements == previous.elements &&
+            hasSecretFields == previous.hasSecretFields
+
     fun comparableTo(previous: ScreenObservation): Boolean =
         !unavailable && !previous.unavailable && !incomplete && !previous.incomplete &&
             elements.isNotEmpty() && previous.elements.isNotEmpty()

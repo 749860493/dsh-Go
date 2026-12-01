@@ -47,6 +47,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
 import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
 import io.github.ccch1mneyyy.dsh_app.phone.VisualScope
 import io.github.ccch1mneyyy.dsh_app.phone.VisualTarget
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWaiter
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -742,22 +743,25 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 return ActionResult(false, Reasons.of("targetIdentityChanged"))
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
             val gen = abortGen
+            val before = clock.count
+            val previous = latest
             try { service.startActivity(intent) } catch (e: Exception) {
                 // l10n:keep agent screen result
                 return ActionResult(false, "打开「$name」失败：${e.message ?: e.javaClass.simpleName}")
             }
-            val deadline = SystemClock.uptimeMillis() + 6_000
-            var front: String? = null
-            while (SystemClock.uptimeMillis() < deadline && !cancelled(gen)) {
-                front = foregroundPackage()
-                if (front == packageName) break
-                clock.pause(150) { cancelled(gen) }
-            }
-            if (front == packageName) clock.settle(clock.count, 800, 400, 3_000) { cancelled(gen) }
-            val snap = if (front == packageName && availability().ok) {
-                val cap = settledCapture(null, gen)
+            val frontCapture = waitCapture(before, previous?.observation, gen, 800, 400,
+                timeoutMs = 6_000, expect = { it.packageName == packageName })
+            val front = frontCapture.packageName
+            val snap = if (!availability().ok) {
+                frontCapture.recycle()
+                null
+            } else {
+                val cap = if (front == packageName) {
+                    frontCapture.recycle()
+                    waitCapture(clock.count, previous?.observation, gen, 800, 400, unfinishedMs = 1_600)
+                } else frontCapture
                 try { toSnapshot(publish(cap, false)) } finally { cap.recycle() }
-            } else observeQuiet()
+            }
             // l10n:keep agent screen result
             return if (front == packageName) ActionResult(true, "已打开「$name」。", snap)
             // l10n:keep agent screen result
@@ -810,9 +814,10 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             var misses = 0
             val direction = if (el.horizontal) PhoneAction.Direction.RIGHT else PhoneAction.Direction.DOWN
             var lastBounds = el.bounds
-            while (true) {
+            var pending: Capture? = null
+            try { while (true) {
                 if (cancelled(gen) || !allowed()) { stop = "本任务已暂停或停止"; break } // l10n:keep agent result
-                val cap = capture()
+                val cap = pending?.also { pending = null } ?: capture()
                 try {
                     // Nothing readable in front: this says "cannot read" instead of blaming the list.
                     if (unavailable(cap)) {
@@ -885,10 +890,15 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     }
                     // l10n:keep agent screen result
                     if (!out.accepted) { stop = "系统没有接受滚动，无法确认是否到底"; break }
-                    clock.settle(before, 1_200, 350, 3_000) { cancelled(gen) }
-                    if (misses > 0) clock.pause(800) { cancelled(gen) } // lists that load more on demand
+                    val loading = if (misses > 0) 800L else 0L
+                    pending = waitCapture(before, observation(cap), gen, 1_200 + loading, 350 + loading,
+                        timeoutMs = 3_000 + loading, progress = { next ->
+                            val nextItems = ScreenFormat.followList(ScreenFormat.index(next.windows),
+                                el.fingerprint, lastBounds)?.itemTexts
+                            !nextItems.isNullOrEmpty() && nextItems != list.itemTexts
+                        })
                 } finally { cap.recycle() }
-            }
+            } } finally { pending?.recycle() }
             return CollectResult(items.list(), read, stop,
                 if (!sourceDenied && !cancelled(gen) && allowed()) observeQuiet() else null, readPackages.toSet())
         }
@@ -1204,9 +1214,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     private fun after(before: Long, previous: Snapshot?, gen: Long, message: String, scrolled: Boolean = false, previousImage: ImageObservation? = actionBeforeImage, ok: Boolean = true,
                       navigation: MarkorNavigation.Before? = null, navigationPost: ((SkillReplayPost) -> Unit)? = null): ActionResult {
         if (cancelled(gen)) throw InterruptedException()
-        clock.settle(before, 1_500, 300, 3_000) { cancelled(gen) }
-        if (cancelled(gen)) throw InterruptedException()
-        val cap = try { if (previousImage == null) settledCapture(previous, gen, typed = navigation != null) else capture(typed = navigation != null) } catch (e: InterruptedException) { throw e } catch (e: Exception) {
+        val cap = try {
+            waitCapture(before, previous?.observation, gen, 1_500, 300,
+                previousPoorTree = previous?.screen?.poorTree == true, typed = navigation != null,
+                unfinishedMs = if (previousImage == null) 1_600 else 0)
+        } catch (e: InterruptedException) { throw e } catch (e: Exception) {
             Log.w(TAG, "observation after an accepted action failed", e)
             // l10n:keep agent screen result
             return ActionResult(ok, "$message（没能读到新屏幕，无法追加验证；不要自动重试。）")
@@ -1307,24 +1319,49 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         return shot
     }
 
-    /**
-     * A capture after an action. Right after a transition the new window may have no root yet
-     * or an empty tree (Chrome, Settings sub-pages): retry a few times while that lasts.
-     */
-    private fun settledCapture(previous: Snapshot?, gen: Long, typed: Boolean = false): Capture {
-        var cap = capture(typed = typed)
-        var tries = 0
-        while (tries++ < 4 && !cancelled(gen) && looksUnfinished(cap, previous)) {
-            cap.recycle()
-            clock.pause(400) { cancelled(gen) }
-            cap = capture(typed = typed)
+    /** Retains only the final capture; intermediate observations never change published ids or focus. */
+    private fun waitCapture(
+        before: Long,
+        previous: ScreenObservation?,
+        gen: Long,
+        firstMs: Long,
+        quietMs: Long,
+        timeoutMs: Long = 3_000,
+        previousPoorTree: Boolean = false,
+        typed: Boolean = false,
+        unfinishedMs: Long = 0,
+        expect: ((Capture) -> Boolean)? = null,
+        progress: ((Capture) -> Boolean)? = null,
+    ): Capture {
+        var cap: Capture? = null
+        var progressed = false
+        try {
+            RuntimeWaiter(clock).await(
+                since = before, firstMs = firstMs, quietMs = quietMs, timeoutMs = timeoutMs,
+                cancelled = { cancelled(gen) },
+                read = {
+                    val next = capture(typed = typed)
+                    cap?.recycle()
+                    cap = next
+                    observation(next).also { current ->
+                        progressed = progress?.invoke(next) ?: (previous != null && !current.sameState(previous))
+                    }
+                },
+                ready = { !cap!!.partial && !cap!!.truncated && !looksUnfinished(cap!!, previousPoorTree) },
+                same = { a, b -> a.sameState(b) },
+                changed = { progressed },
+                expect = expect?.let { matches -> { _: ScreenObservation -> matches(cap!!) } }, unfinishedMs = unfinishedMs,
+            )
+            return cap!!
+        } catch (e: Throwable) {
+            cap?.recycle()
+            throw e
         }
-        return cap
     }
 
-    private fun looksUnfinished(cap: Capture, previous: Snapshot?): Boolean =
+    private fun looksUnfinished(cap: Capture, previousPoorTree: Boolean): Boolean =
         cap.hiddenWindowTitle == null &&
-            (cap.windows.isEmpty() || (ScreenFormat.textCount(cap.windows) < ScreenFormat.POOR_TREE && previous?.screen?.poorTree != true))
+            (cap.windows.isEmpty() || (ScreenFormat.textCount(cap.windows) < ScreenFormat.POOR_TREE && !previousPoorTree))
 
     /** Classifies metadata from the caller's successful refresh, without another platform read. */
     private fun isSecretField(node: AccessibilityNodeInfo): Boolean {
