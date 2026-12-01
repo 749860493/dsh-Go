@@ -117,6 +117,8 @@ class PhoneCore(
         val openedPackage: String? = null,
         /** All sources represented in a multi-page body, not only its final screen. */
         val readSources: Set<String> = emptySet(),
+        val targetSensitive: Boolean? = null,
+        val inputLabel: String? = null,
     )
 
     /** One invocation's plan; MAIN system launches are refreshed after resource admission. */
@@ -370,7 +372,7 @@ class PhoneCore(
         }
         val interrupted = if (outcome is SerialWorker.Outcome.Done) null else progress?.get()?.let {
             val result = PhonePlanResult(if (out.decision == "timeout") PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
-                it.currentStep, steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null) },
+                it.currentStep, steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null) },
                 message = out.text)
             Out("", error = true, summary = name, decision = out.decision, planResult = result)
         }
@@ -778,7 +780,8 @@ class PhoneCore(
                         error = true, decision = "refused:${readRefused.rule}")
                     return RuntimeDispatch(if (readRefused == null) runtimeOutcome(out) else PlanOutcome.DENIED,
                         actual, readRefused?.message ?: out.text, observed.waitMs, observed.waitedFor,
-                        waitEventCount = observed.waitEventCount, treeNodeVisits = observed.treeNodeVisits)
+                        waitEventCount = observed.waitEventCount, treeNodeVisits = observed.treeNodeVisits,
+                        targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null })
                 }
                 rememberStep(action, out)
                 val stop = interrupted() ?: observed.stop ?: refused.get()
@@ -791,7 +794,8 @@ class PhoneCore(
                 }, actual, stop?.message ?: readRefused?.message ?: out.text, observed.waitMs, observed.waitedFor,
                     if (action is PlanAction.Collect && readRefused == null && !sensitiveResult && !out.error) out.text else null,
                     if (readRefused == null && !sensitiveResult) observed.candidates else emptyList(),
-                    observed.waitEventCount, observed.treeNodeVisits)
+                    observed.waitEventCount, observed.treeNodeVisits,
+                    targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null && !sensitiveResult })
             }
         }
         val result = PhoneInterpreter(host, { state -> latestProgress = state; progress?.invoke(state) }).run(plan, ::remaining, legacy).let { raw ->
@@ -801,11 +805,11 @@ class PhoneCore(
             val it = if (finalSourceRefusal == null) raw else raw.copy(
                 outcome = if (raw.outcome == PlanOutcome.DONE) PlanOutcome.DENIED else raw.outcome,
                 message = finalSourceRefusal!!.message,
-                steps = raw.steps.map { step -> step.copy(output = null) })
+                steps = raw.steps.map { step -> step.copy(output = null, inputLabel = null) })
             when {
                 !legacy && !current(owner) -> it.copy(outcome = if (it.outcome == PlanOutcome.TIMEOUT) PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
                     stoppedAt = it.stoppedAt ?: latestProgress?.currentStep, screen = null, candidates = emptyList(),
-                    steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null) }, message = PhoneTasks.STOPPED_MESSAGE)
+                    steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null) }, message = PhoneTasks.STOPPED_MESSAGE)
                 latestShown != null -> it.copy(screen = latestShown!!.text)
                 else -> it
             }
@@ -1715,6 +1719,11 @@ class PhoneCore(
             app = app,
             summary = summary,
             decision = if (res.ok) decision else policyFailure.get()?.decision ?: "failed",
+            targetSensitive = target?.takeIf { res.ok }?.let {
+                SafetyRules.isSecretTarget(it) || SafetyRules.sensitiveWord(it.label, it.viewId) != null
+            },
+            inputLabel = target?.takeIf { res.ok && kind == WriteKind.TYPE && it.isEditable }
+                ?.inputLabel?.takeIf { it.isNotBlank() },
         )
     }
 

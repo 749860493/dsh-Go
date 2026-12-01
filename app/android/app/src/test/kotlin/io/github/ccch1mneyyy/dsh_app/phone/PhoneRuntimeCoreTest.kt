@@ -52,6 +52,8 @@ class PhoneRuntimeCoreTest {
             var collectPackage: String? = null
             var collectSources: Set<String> = emptySet()
             var afterCollect: () -> Unit = {}
+            var resolvedTarget: (TargetInfo) -> TargetInfo = { it }
+            var actionOk = true
             val waiting = RuntimeDriverWait()
             override fun availability() = Availability(available, "driver unavailable")
             override fun foregroundPackage() = packageName
@@ -108,7 +110,8 @@ class PhoneRuntimeCoreTest {
             override fun target(screenId: String, elementId: Int): TargetInfo? {
                 val frame = runtimeFrame(screenId) ?: return null
                 val el = frame.formatted.element(elementId) ?: return null
-                return TargetInfo(screenId, el.id, el.role, el.label, packageName, "Sample", el.password, el.secret, el.editable, el.viewId)
+                return resolvedTarget(TargetInfo(screenId, el.id, el.role, el.label, packageName, "Sample",
+                    el.password, el.secret, el.editable, el.viewId, el.label.takeIf { el.editable && it.isNotBlank() }))
             }
             override fun perform(action: PhoneAction): ActionResult {
                 waiting.current()?.request?.onBeforeDispatch?.let { it(runtimeBaseline()) }
@@ -117,7 +120,7 @@ class PhoneRuntimeCoreTest {
                 afterAction(action)
                 val snapshot = publish()
                 waiting.current()?.let(::settle)
-                return ActionResult(true, "${action.javaClass.simpleName} done", snapshot)
+                return ActionResult(actionOk, "${action.javaClass.simpleName} done", snapshot)
             }
             override fun open(target: PhoneAppIdentity): ActionResult {
                 waiting.current()?.request?.onBeforeDispatch?.let { it(runtimeBaseline()) }
@@ -216,11 +219,135 @@ class PhoneRuntimeCoreTest {
             assertEquals(listOf("sample.app", "sample.app"), result.steps.map { it.packageAfter })
             assertEquals(PlanCondition.Exists(PlanSelector.Literal(text = "继续")), result.steps.first().satisfiedExpect)
             assertNull(result.steps.last().satisfiedExpect)
-            for (key in listOf("waitEventCount", "treeNodeVisits", "packageAfter", "satisfiedExpect")) {
+            assertEquals(listOf(false, false), result.steps.map { it.targetSensitive })
+            for (key in listOf("waitEventCount", "treeNodeVisits", "packageAfter", "satisfiedExpect", "targetSensitive", "inputLabel")) {
                 assertFalse(Json.write(result.toJson()).contains(key))
                 assertFalse(f.lastOutput!!.text.contains(key))
             }
             assertEquals(3, f.main.reads)
+        }
+    }
+
+    @Test fun targetClassificationUsesTheActualGateTargetInsteadOfThePlanSelector() {
+        Fixture().use { f ->
+            f.main.resolvedTarget = { it.copy(label = "发送", viewId = "sample.app:id/send") }
+            f.run(tap("继续"))
+            val step = f.lastOutput!!.nativePlanResult!!.steps.single()
+            assertEquals(true, step.targetSensitive)
+            assertEquals("继续", step.resolved!!.text)
+            assertTrue(f.prompts.single().sentence.contains("发送"))
+            assertEquals(1, f.actions.size)
+            assertEquals(2, f.main.reads)
+        }
+    }
+
+    @Test fun anExistingWaiverDoesNotTurnASensitiveTargetIntoAnOrdinaryOne() {
+        Fixture().use { f ->
+            f.policies = PhonePolicies(confirmMode = ConfirmMode.ALWAYS)
+            f.main.resolvedTarget = { it.copy(viewId = "sample.app:id/send") }
+            f.run(tap("继续"))
+            assertEquals(true, f.lastOutput!!.nativePlanResult!!.steps.single().targetSensitive)
+            assertTrue(f.prompts.isEmpty())
+            assertEquals(1, f.actions.size)
+        }
+    }
+
+    @Test fun inputNamesComeFromTheDispatchedInputAndStayNative() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(input(text = "old private content"))
+            driver.resolvedTarget = { it.copy(inputLabel = "actual_native_name") }
+            val out = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to screen.name.lowercase(),
+                "steps" to listOf(mapOf("do" to "type", "text" to "new private content"))))
+            val step = out.nativePlanResult!!.steps.single()
+            assertEquals(PlanOutcome.DONE, out.nativePlanResult!!.outcome)
+            assertEquals("actual_native_name", step.inputLabel)
+            assertEquals(false, step.targetSensitive)
+            assertEquals("搜索", step.resolved!!.text)
+            assertFalse(Json.write(out.nativePlanResult!!.toJson()).contains("actual_native_name"))
+            assertFalse(out.text.contains("actual_native_name"))
+            assertEquals(2, driver.reads)
+            assertEquals(1, f.actions.size)
+        }
+    }
+
+    @Test fun aMissingInputNameNeverFallsBackToTheVisibleValue() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(input())
+            f.main.resolvedTarget = { it.copy(label = "old private content", inputLabel = null) }
+            f.run(mapOf("do" to "type", "text" to "new private content"))
+            assertNull(f.lastOutput!!.nativePlanResult!!.steps.single().inputLabel)
+            assertEquals(false, f.lastOutput!!.nativePlanResult!!.steps.single().targetSensitive)
+        }
+    }
+
+    @Test fun legacyNumberedTypeAlsoKeepsTheActualNativeInputName() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(input())
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+            val out = f.core.call(PhoneToolCatalog.TYPE,
+                mapOf("screen" to "s1", "id" to 1, "text" to "private input"))
+            val step = out.nativePlanResult!!.steps.single()
+            assertEquals(false, step.targetSensitive)
+            assertEquals("搜索", step.inputLabel)
+            assertFalse(out.text.contains("inputLabel"))
+            assertEquals(1, f.actions.size)
+        }
+    }
+
+    @Test fun failedAndUndispatchedStepsHaveNoTargetFacts() {
+        Fixture().use { f ->
+            f.answer = { Decision.DENY }
+            f.run(tap("继续"))
+            val step = f.lastOutput!!.nativePlanResult!!.steps.single()
+            assertNull(step.targetSensitive)
+            assertNull(step.inputLabel)
+            assertTrue(f.actions.isEmpty())
+        }
+        Fixture().use { f ->
+            f.main.actionOk = false
+            f.run(tap("继续"))
+            assertNull(f.lastOutput!!.nativePlanResult!!.steps.single().targetSensitive)
+            assertEquals(1, f.actions.size)
+        }
+        Fixture().use { f ->
+            f.run(tap("missing", "optional" to true), mapOf("do" to "read"))
+            val steps = f.lastOutput!!.nativePlanResult!!.steps
+            assertTrue(steps.first().skipped)
+            assertTrue(steps.all { it.targetSensitive == null && it.inputLabel == null })
+            assertTrue(f.actions.isEmpty())
+        }
+        Fixture().use { f ->
+            f.main.nodes = listOf(input())
+            f.afterAction = { throw IllegalStateException("receipt lost") }
+            f.run(mapOf("do" to "type", "text" to "private input"))
+            val step = f.lastOutput!!.nativePlanResult!!.steps.single()
+            assertFalse(step.completed)
+            assertNull(step.targetSensitive)
+            assertNull(step.inputLabel)
+        }
+    }
+
+    @Test fun anUnmetExpectationDoesNotEraseAcknowledgedTargetFacts() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(input())
+            f.run(mapOf("do" to "type", "text" to "private input",
+                "expect" to mapOf("exists" to mapOf("text" to "missing"))))
+            val result = f.lastOutput!!.nativePlanResult!!
+            assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+            assertEquals("搜索", result.steps.single().inputLabel)
+            assertEquals(false, result.steps.single().targetSensitive)
+            assertNull(result.steps.single().satisfiedExpect)
+        }
+    }
+
+    @Test fun finalReadRevocationClearsTheNativeInputName() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(input())
+            f.afterAction = { f.policies = f.policies.copy(denyPackages = listOf("sample.app")) }
+            f.run(mapOf("do" to "type", "text" to "private input"))
+            assertEquals(PlanOutcome.DENIED, f.lastOutput!!.nativePlanResult!!.outcome)
+            assertNull(f.lastOutput!!.nativePlanResult!!.steps.single().inputLabel)
         }
     }
 
