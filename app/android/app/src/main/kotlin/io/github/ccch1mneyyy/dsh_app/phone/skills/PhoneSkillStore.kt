@@ -178,9 +178,9 @@ internal class PhoneSkillStore(
         val body = checked(doc).render(old.status.state, source, from)
         val rest = old.copy(versions = old.versions.drop(1))
         val hash = guestHash(name)
-        if (old.body == null && hash != null) changedSkill()
+        if (hash != null && hash != old.body?.let(::skillFingerprint)) changedSkill()
         return saved(commit(rest.copy(body = body, script = version.script, updated = now(), versions = archive(rest),
-            status = old.status.copy(needsRelearn = false)), hash, scriptHash(old.script)))
+            status = old.status.copy(needsRelearn = false)), hash, scriptHash(old.script), stateBeforeCommit = true))
     }
 
     fun delete(name: String) {
@@ -260,7 +260,20 @@ internal class PhoneSkillStore(
         return (listOf(Version(at, old.body, old.script)) + old.versions).take(5)
     }
 
-    private fun occupied(name: String) = load(name)?.body != null || Files.exists(skillDir(name), NOFOLLOW_LINKS)
+    private fun occupied(name: String): Boolean {
+        val old = load(name)
+        if (old?.body != null) return true
+        val dir = skillDir(name)
+        // Reclaim only the exact derived mirror of this confirmed deletion.
+        if (old != null && Files.exists(dir, NOFOLLOW_LINKS)) {
+            val mirror = dir.resolve(".state.json")
+            if (Files.isRegularFile(mirror, NOFOLLOW_LINKS) && children(dir).singleOrNull() == mirror &&
+                fileHash(mirror) == skillFingerprint(stateMirror(old)))
+                Files.delete(mirror)
+            removeEmpty(dir)
+        }
+        return Files.exists(dir, NOFOLLOW_LINKS)
+    }
 
     private fun drafts(): List<PhoneSkillPending> {
         val path = pendingFile
@@ -309,10 +322,14 @@ internal class PhoneSkillStore(
             script(row["script"]), row["previous"] as String?, row["previousScript"] as String?, row["statusOnly"] == true)
     }
 
-    private fun commit(next: Record, previous: String?, previousScript: String? = null, statusOnly: Boolean = false): Record {
+    private fun commit(next: Record, previous: String?, previousScript: String? = null, statusOnly: Boolean = false,
+        stateBeforeCommit: Boolean = false): Record {
         val staged = next.copy(previous = previous, previousScript = previousScript, statusOnly = statusOnly)
+        // A restore retry must not choose another version after reporting a mirror failure.
+        if (stateBeforeCommit) projectState(staged)
         atomic(records.resolve(next.name + ".pending"), Json.write(staged.disk()))
         if (!publish(staged)) changedSkill()
+        if (!stateBeforeCommit) projectState(staged)
         return next
     }
 
@@ -324,7 +341,6 @@ internal class PhoneSkillStore(
             val dir = skills.resolve(record.name)
             if (Files.isDirectory(dir, NOFOLLOW_LINKS)) {
                 val md = dir.resolve("SKILL.md")
-                atomic(dir.resolve(".state.json"), stateMirror(record))
                 if (Files.isRegularFile(md, NOFOLLOW_LINKS) && fileHash(md) == record.previous &&
                     skillFingerprint(record.body!!) != record.previous) atomic(md, record.body)
             }
@@ -371,12 +387,9 @@ internal class PhoneSkillStore(
             if (Files.exists(dir, NOFOLLOW_LINKS)) {
                 Files.deleteIfExists(dir.resolve("SKILL.md"))
                 if (managesScript) Files.deleteIfExists(dir.resolve("script.json"))
-                Files.deleteIfExists(dir.resolve(".state.json"))
-                removeEmpty(dir)
             }
         } else {
             directory(dir)
-            atomic(dir.resolve(".state.json"), stateMirror(record))
             if (actual != desired) atomic(dir.resolve("SKILL.md"), record.body)
             if (managesScript) {
                 if (record.script == null) Files.deleteIfExists(dir.resolve("script.json"))
@@ -385,6 +398,18 @@ internal class PhoneSkillStore(
         }
         finish(record, pending)
         return true
+    }
+
+    /** Recovery never needs this derived sidecar; an archived restore may leave it absent. */
+    private fun projectState(record: Record) {
+        val dir = skills.resolve(record.name)
+        if (!Files.isDirectory(dir, NOFOLLOW_LINKS)) return
+        if (record.body == null) {
+            Files.deleteIfExists(dir.resolve(".state.json"))
+            removeEmpty(dir)
+        } else {
+            atomic(dir.resolve(".state.json"), stateMirror(record))
+        }
     }
 
     private fun stateMirror(record: Record) = Json.write(record.status.toMap().filterKeys { it != "lastAccepted" })
