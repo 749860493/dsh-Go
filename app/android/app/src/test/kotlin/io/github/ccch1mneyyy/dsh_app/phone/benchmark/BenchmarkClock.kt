@@ -57,8 +57,9 @@ internal class BenchmarkClock : RuntimeWaitClock {
     override fun stamp() = RuntimeWaitClock.Stamp(eventCount, lastEventAt)
 
     override fun awaitChange(since: Long, deadlineMs: Long, cancelled: () -> Boolean) {
-        while (!cancelled() && eventCount == since && now < deadlineMs) {
+        while (eventCount == since && now < deadlineMs && !cancelled()) {
             val next = minOf(events.peek()?.at ?: deadlineMs, deadlineMs)
+            // A silent frame update advances the device but does not wake the production waiter.
             waitFor(next - now)
         }
     }
