@@ -186,6 +186,8 @@ def main(argv=None):
     try:
         if args.output is not None:
             require(args.output.resolve() not in (args.before.resolve(), args.after.resolve()), "output_is_input")
+            if args.output.exists():
+                require(not any(args.output.samefile(path) for path in (args.before, args.after)), "output_is_input")
         before, after = load(args.before, args.scenario), load(args.after, args.scenario)
         result = render(compare(before, after), before.kind, args.format)
         if args.output is None:

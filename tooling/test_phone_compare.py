@@ -194,6 +194,13 @@ class PhoneCompareTest(unittest.TestCase):
             rejected = subprocess.run(command + ["--output", str(before)], capture_output=True, text=True)
             self.assertEqual((rejected.returncode, rejected.stderr), (2, "invalid: output_is_input\n"))
             self.assertEqual(before.read_bytes(), original)
+            linked = Path(directory) / "input-alias.tsv"
+            linked.hardlink_to(before)
+            after_original = after.read_bytes()
+            rejected = subprocess.run(command + ["--output", str(linked)], capture_output=True, text=True)
+            self.assertEqual((rejected.returncode, rejected.stderr), (2, "invalid: output_is_input\n"))
+            self.assertEqual(before.read_bytes(), original)
+            self.assertEqual(after.read_bytes(), after_original)
             after.write_text('{"secret":"do-not-echo"}', encoding="utf-8")
             preserved = output.read_bytes()
             rejected = subprocess.run(command + ["--output", str(output)], capture_output=True, text=True)
