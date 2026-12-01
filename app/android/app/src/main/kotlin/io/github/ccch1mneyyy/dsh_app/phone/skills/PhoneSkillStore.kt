@@ -264,10 +264,11 @@ internal class PhoneSkillStore(
         val old = load(name)
         if (old?.body != null) return true
         val dir = skillDir(name)
-        // A confirmed deletion may leave only its derived state mirror after recovery.
+        // Reclaim only the exact derived mirror of this confirmed deletion.
         if (old != null && Files.exists(dir, NOFOLLOW_LINKS)) {
             val mirror = dir.resolve(".state.json")
-            if (Files.isRegularFile(mirror, NOFOLLOW_LINKS) && children(dir).singleOrNull() == mirror)
+            if (Files.isRegularFile(mirror, NOFOLLOW_LINKS) && children(dir).singleOrNull() == mirror &&
+                fileHash(mirror) == skillFingerprint(stateMirror(old)))
                 Files.delete(mirror)
             removeEmpty(dir)
         }

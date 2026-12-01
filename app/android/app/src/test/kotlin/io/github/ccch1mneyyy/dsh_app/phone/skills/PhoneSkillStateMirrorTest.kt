@@ -197,6 +197,8 @@ class PhoneSkillStateMirrorTest {
 
     @Test fun pendingDeletionCanBeReusedAfterItsArchiveObstacleIsRemoved() {
         install()
+        store().record(document.name, "ok", needsRelearn = true)
+        store().setEnabled(document.name, false)
         val archive = File(root, "root/.dsh/skills/.archive")
         val outside = tmp.newFolder("outside")
         Files.createSymbolicLink(archive.toPath(), outside.toPath())
@@ -253,6 +255,35 @@ class PhoneSkillStateMirrorTest {
         }.code)
         assertTrue(Files.isSymbolicLink(mirror.toPath()))
         assertEquals("external target bytes", outside.readText())
+    }
+
+    @Test fun aRecreatedUnknownLoneMirrorIsPreservedWithoutAcceptingADraft() {
+        install()
+        store().delete(document.name)
+        assertFalse(guest("").exists())
+        assertTrue(guest("").mkdirs())
+        val external = "{\"state\":\"external\",\"uses\":41}"
+        val mirror = guest(".state.json").apply { writeText(external) }
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertEquals(external, mirror.readText())
+        assertTrue(store().list().drafts.isEmpty())
+    }
+
+    @Test fun aLoneMirrorWithOlderDifferentBytesIsPreserved() {
+        install()
+        val current = Json.parseStrict(guest(".state.json").readText()) as Map<*, *>
+        val legacy = Json.write(current.filterKeys { it != "needsRelearn" })
+        assertNotEquals(guest(".state.json").readText(), legacy)
+        store().delete(document.name)
+        assertTrue(guest("").mkdirs())
+        val mirror = guest(".state.json").apply { writeText(legacy) }
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertEquals(legacy, mirror.readText())
+        assertTrue(store().list().drafts.isEmpty())
     }
 
     @Test fun unmanagedEmptyDirectoriesAndDirectoryLinksAreNotReclaimed() {
