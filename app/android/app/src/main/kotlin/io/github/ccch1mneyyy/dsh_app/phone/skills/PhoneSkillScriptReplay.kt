@@ -43,6 +43,7 @@ internal class PhoneSkillScriptReplay(private val store: PhoneSkillStore) {
             private val script: PhoneSkillScript,
             private val appsChanged: Boolean,
         ) : Preparation {
+            val readStamp = PhoneSkillReadStamp(name, fingerprint)
             private var settled = false
             private var finished: Reply.Finished? = null
 
@@ -50,9 +51,15 @@ internal class PhoneSkillScriptReplay(private val store: PhoneSkillStore) {
                 finished?.let { return it }
                 check(!settled) { "This skill execution has already failed." }
                 val done = result.outcome == PlanOutcome.DONE
-                val completed = if (done) script.steps.size else {
-                    val stopped = requireNotNull(result.stoppedAt) { "Missing runtime stop position." }
+                val stopped = result.stoppedAt.takeUnless { done }
+                val completed = if (done) script.steps.size else if (stopped != null) {
                     (stopped - 1).also { require(it in script.steps.indices) { "Invalid runtime stop position." } }
+                } else {
+                    // A final read-policy refusal is outside any failed plan step. Keep only
+                    // the contiguous returned prefix; do not invent a failing instruction.
+                    result.steps.take(script.steps.size).withIndex().takeWhile { (index, step) ->
+                        step.step == index + 1 && step.completed
+                    }.count()
                 }
                 val outcome = when (result.outcome) {
                     PlanOutcome.DONE -> "ok"
@@ -61,8 +68,8 @@ internal class PhoneSkillScriptReplay(private val store: PhoneSkillStore) {
                 }
                 val needsRelearn = appsChanged && outcome == "miss"
                 val reply = Reply.Finished(result, script.steps.take(completed),
-                    if (done) null else script.steps[completed],
-                    if (done) emptyList() else script.steps.drop(completed + 1), needsRelearn)
+                    if (stopped == null) null else script.steps[completed],
+                    if (done) emptyList() else script.steps.drop(completed + if (stopped == null) 0 else 1), needsRelearn)
                 settled = true
                 return try {
                     record(outcome, needsRelearn)
@@ -71,6 +78,11 @@ internal class PhoneSkillScriptReplay(private val store: PhoneSkillStore) {
                     // An IO failure may follow a committed count. Never repeat either actions or accounting.
                     reply.copy(accountingUncertain = true)
                 }.also { finished = it }
+            }
+
+            /** Original runtime retired. Called on its worker; no old or replacement root is read. */
+            fun closeWithoutAccounting() {
+                settled = true
             }
 
             fun fail(failure: Exception): Nothing {
