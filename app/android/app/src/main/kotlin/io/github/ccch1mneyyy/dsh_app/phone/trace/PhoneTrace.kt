@@ -43,6 +43,8 @@ class PhoneTrace(
     private val pendingPauses = WeakHashMap<PhoneTasks, PendingPause>()
     private val draining = mutableSetOf<Task>()
     private val recent = ArrayDeque<Map<String, Any?>>()
+    private val pendingCompleted = ArrayDeque<Map<String, Any?>>()
+    private var publishing = false
     private val invoking = ThreadLocal<Invocation>()
     private var sequence = 0L
 
@@ -92,7 +94,7 @@ class PhoneTrace(
                 finish(tasks, record)
             }
             if (previous == null) invoking.remove() else invoking.set(previous)
-            if (snapshot != null) completed(snapshot)
+            if (snapshot != null) publishCompleted()
         }
     }
 
@@ -128,7 +130,7 @@ class PhoneTrace(
             record.executing = call
             call.task = record
         }
-        if (retired != null) completed(checkNotNull(retired))
+        if (retired != null) publishCompleted()
     }
 
     private fun newTask(call: Invocation): Task = Task("$process-${++sequence}", null,
@@ -174,7 +176,7 @@ class PhoneTrace(
             }
             finish(tasks, record)
         }
-        if (snapshot != null) completed(snapshot)
+        if (snapshot != null) publishCompleted()
     }
 
     /** The delegated gate still owns the decision, presentation and cancellation. */
@@ -215,6 +217,28 @@ class PhoneTrace(
         return map(record, end, true).also {
             recent.addLast(it)
             while (recent.size > PhoneTraceStore.MAX_TASKS) recent.removeFirst()
+            pendingCompleted.addLast(it)
+            while (pendingCompleted.size > PhoneTraceStore.MAX_TASKS) pendingCompleted.removeFirst()
+        }
+    }
+
+    /** Keep sealing order while the callback remains outside the task-state lock. */
+    private fun publishCompleted() {
+        synchronized(lock) {
+            if (publishing) return
+            publishing = true
+        }
+        try {
+            while (true) {
+                val next = synchronized(lock) {
+                    if (pendingCompleted.isEmpty()) { publishing = false; return }
+                    pendingCompleted.removeFirst()
+                }
+                completed(next)
+            }
+        } catch (error: Throwable) {
+            synchronized(lock) { publishing = false }
+            throw error
         }
     }
 

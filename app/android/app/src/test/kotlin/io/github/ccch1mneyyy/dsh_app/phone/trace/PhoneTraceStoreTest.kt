@@ -2,6 +2,10 @@ package io.github.ccch1mneyyy.dsh_app.phone.trace
 
 import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.ToolOutput
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -16,6 +20,44 @@ class PhoneTraceStoreTest {
         assertTrue((reloaded.first()["trace_id"] as String).endsWith("-6"))
         assertTrue((reloaded.last()["trace_id"] as String).endsWith("-55"))
         assertFalse(disk!!.contains("private"))
+    }
+
+    @Test fun delayedCompletionCannotEvictANewerTaskFromTheDiskRing() {
+        val now = AtomicLong(100)
+        var disk: String? = null
+        val store = PhoneTraceStore({ disk }, { disk = it; true })
+        val firstReady = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val failure = AtomicReference<Throwable?>()
+        val trace = PhoneTrace(now::get, { record ->
+            if ((record["trace_id"] as String).endsWith("-1")) {
+                firstReady.countDown()
+                check(releaseFirst.await(5, TimeUnit.SECONDS))
+            }
+            check(store.append(record))
+        }, "00000000-0000-0000-0000-000000000001")
+        val first = Thread {
+            try { trace.call(null, null, "screen", now.get()) { ToolOutput("first") } }
+            catch (error: Throwable) { failure.set(error) }
+        }.apply { isDaemon = true; start() }
+        try {
+            assertTrue(firstReady.await(5, TimeUnit.SECONDS))
+            repeat(50) {
+                val at = now.incrementAndGet()
+                trace.call(null, null, "screen", at) { ToolOutput("next") }
+            }
+        } finally {
+            releaseFirst.countDown()
+            first.join(5_000)
+        }
+        assertFalse(first.isAlive)
+        assertNull(failure.get())
+        val live = trace.current().map { it["trace_id"] }
+        val reloaded = PhoneTraceStore({ disk }, { true }).all().map { it["trace_id"] }
+        assertEquals(50, reloaded.size)
+        assertEquals(live, reloaded)
+        assertTrue((reloaded.first() as String).endsWith("-2"))
+        assertTrue((reloaded.last() as String).endsWith("-51"))
     }
 
     @Test fun failedCommitPreservesThePreviousDiskRingAndTheLiveRecord() {
