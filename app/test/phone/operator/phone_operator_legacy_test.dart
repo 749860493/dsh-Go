@@ -369,6 +369,25 @@ void main() {
     expect(h.calls.single.$2['id'], 2);
   });
 
+  test('optional targetless type skips only a known absence of focus', () async {
+    final unfocused = page('s1', '  [1] 按钮 Next', 1);
+    final partial = '$unfocused\n提示：部分窗口或元素读不到，当前观测不完整。';
+    final multiple = page('s1', '  [1] 输入框 One "a" 已聚焦\n  [2] 输入框 Two "b" 已聚焦', 2);
+    for (final (screen, optional, outcome) in [
+      (unfocused, true, PhoneOperatorOutcome.skipped),
+      (unfocused, false, PhoneOperatorOutcome.unknown),
+      (partial, true, PhoneOperatorOutcome.unknown),
+      (multiple, true, PhoneOperatorOutcome.unknown),
+      (cart, true, PhoneOperatorOutcome.done),
+    ]) {
+      final h = Harness([PhoneOperatorToolOutput(updated)]);
+      final result = await h.run(jsonEncode({'do': 'type', 'text': 'demo', 'optional': optional}), screen);
+      expect(result.outcome, outcome);
+      expect(h.calls.map((call) => call.$1), outcome == PhoneOperatorOutcome.done ? ['type'] : isEmpty);
+      if (outcome == PhoneOperatorOutcome.done) expect(h.calls.single.$2['id'], 1);
+    }
+  });
+
   test('type resolves the focused input, preserves raw input, and checks its actual readback', () async {
     final after = page('s2', '  [1] 输入框 搜索 "新词" 已聚焦', 1);
     final h = Harness([PhoneOperatorToolOutput(after)]);

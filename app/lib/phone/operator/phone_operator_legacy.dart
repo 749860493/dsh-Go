@@ -184,6 +184,9 @@ class PhoneOperatorLegacy {
         }
       } else if (step.action == 'type') {
         final focused = before.elements.where((e) => e.role == '输入框' && e.focused).toList();
+        if (focused.isEmpty && !before.partial && json['optional'] == true) {
+          return PhoneOperatorStepResult(PhoneOperatorOutcome.skipped, current);
+        }
         if (focused.length != 1) throw _unsupported;
         target = focused.single;
       }
