@@ -82,6 +82,73 @@ void main() {
     messenger.setMockMethodCallHandler(channel, null);
   });
 
+  test('only the current native ordinary tap can release the next buffered action without an expectation', () async {
+    final actions = <String>[], rules = <String>[];
+    var action = 'tap';
+    Object? classification;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'operatorStep') return true;
+      final step = (call.arguments['arguments']['steps'] as List).single as Map;
+      actions.add(step['do'] as String);
+      return {
+        'text': '完成 1 步',
+        'isError': false,
+        'postScreenConfirmed': true,
+        'targetSensitive': ?classification,
+        'planResult': {
+          'outcome': 'done',
+          'stopped_at': null,
+          'candidates': <Object?>[],
+          'screen': page('s${actions.length + 1}', '详情'),
+          'steps': [
+            {
+              'step': 1,
+              'do': step['do'],
+              'resolved': {'text': '继续'},
+              'skipped': false,
+            },
+          ],
+        },
+      };
+    });
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () => MockClient((request) async {
+        rules.add((jsonDecode(request.body)['messages'] as List).first['content'] as String);
+        final first = action == 'tap'
+            ? {
+                'do': 'tap',
+                'on': {'text': '继续'},
+              }
+            : {'do': 'type', 'text': '内容', 'submit': true};
+        return response('${jsonEncode(first)}\n{"do":"key","key":"back"}\n{"handoff":"后续步骤已收到"}\n');
+      }),
+    )..attach();
+    for (final (kind, risk, capability, allowed) in [
+      ('tap', false, true, true),
+      ('tap', true, true, false),
+      ('tap', null, true, false),
+      ('tap', 'false', true, false),
+      ('tap', false, 'true', false),
+      ('type', false, true, false),
+    ]) {
+      action = kind;
+      classification = risk;
+      actions.clear();
+      final result = await push('operatorStart', {
+        ...start('classification'),
+        'supportsRun': true,
+        'runResultVersion': 1,
+        'supportsTargetSensitivity': capability,
+      }) as Map;
+      expect(actions, allowed ? [kind, 'key'] : [kind], reason: '$kind/$risk/$capability');
+      expect(result['text'], contains(allowed ? '后续步骤已收到' : 'unknown'));
+      expect(rules.last.contains('每次 tap 都要带 expect'), capability != true);
+    }
+    expect(rules, hasLength(6));
+  });
+
   test('registers once, reuses the native initial screen and returns the evidence from a streamed action', () async {
     var requests = 0;
     bridge = PhoneOperatorBridge(

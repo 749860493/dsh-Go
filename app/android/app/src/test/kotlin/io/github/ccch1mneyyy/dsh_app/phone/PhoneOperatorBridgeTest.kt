@@ -159,6 +159,23 @@ class PhoneOperatorBridgeTest {
         assertEquals("done", toolResult(reply.get(3, TimeUnit.SECONDS)).text)
     }
 
+    @Test fun onlyAnAcknowledgedSingleTapPublishesItsNativeTargetClassification() {
+        fun output(vararg steps: PlanStepResult, outcome: PlanOutcome = PlanOutcome.DONE): ToolOutput =
+            ToolOutput("opaque").also { it.nativePlanResult = PhonePlanResult(outcome, null, steps = steps.toList()) }
+        val ordinary = PlanStepResult(1, "tap", targetSensitive = false)
+        for (risk in listOf(false, true)) {
+            val actual = output(ordinary.copy(targetSensitive = risk))
+            assertEquals(risk, PhoneOperatorBridge.output(actual, "run")["targetSensitive"])
+            assertFalse(PhoneOperatorBridge.output(actual).containsKey("targetSensitive"))
+            assertFalse(Json.write(actual.nativePlanResult!!.toJson()).contains("targetSensitive"))
+        }
+        for (other in listOf(output(ordinary.copy(targetSensitive = null)), output(ordinary.copy(skipped = true)),
+            output(ordinary.copy(completed = false)), output(ordinary.copy(action = "type")),
+            output(ordinary, ordinary), output(ordinary, outcome = PlanOutcome.EXPECT_FAILED))) {
+            assertFalse(PhoneOperatorBridge.output(other, "run").containsKey("targetSensitive"))
+        }
+    }
+
     @Test fun theOperatorAdvertisesTypedSingletonPlansAndRejectsBatchActionsBeforeAnyWrite() {
         val (_, reply) = startRun()
         val id = invocation()
@@ -171,6 +188,7 @@ class PhoneOperatorBridgeTest {
         assertEquals(true, start.get()["supportsRun"])
         assertEquals(1, start.get()["runResultVersion"])
         assertEquals(true, start.get()["supportsPrelaunch"])
+        assertEquals(true, start.get()["supportsTargetSensitivity"])
         finish(ToolOutput("done"))
         assertFalse(toolResult(reply.get(3, TimeUnit.SECONDS)).isError)
     }
