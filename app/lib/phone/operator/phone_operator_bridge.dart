@@ -50,11 +50,13 @@ class PhoneOperatorBridge {
         taskId = args['taskId'],
         goal = args['goal'],
         hint = args['hint'],
+        background = args.containsKey('background') ? args['background'] : false,
         milliseconds = args['deadlineRemainingMs'];
     if (session is! String ||
         taskId is! int ||
         taskId <= 0 ||
         goal is! String ||
+        background is! bool ||
         (hint != null && hint is! String) ||
         milliseconds is! int) {
       throw const FormatException('invalid operator start');
@@ -104,7 +106,7 @@ class PhoneOperatorBridge {
           );
         },
       );
-      final start = await legacy.initial(initial, task);
+      final start = await legacy.initial(initial, task, background: background);
       if (start.screen.text.isNotEmpty) observation = start.screen.text;
       if (task.isCancelled) return stoppedHandoff();
       if (start.outcome != PhoneOperatorOutcome.done) {

@@ -21,13 +21,13 @@ class PhoneOperatorBridgeTest {
     private var beforeConfirm: () -> Unit = {}
     private val worker = SerialWorker("operator-test")
     private val pool = Executors.newSingleThreadExecutor()
-    private val driver = object : PhoneDriver {
-        override val screen = PhoneScreen.MAIN
+    private inner class Driver(override val screen: PhoneScreen) : PhoneDriver {
         override fun availability() = Availability(true)
         override fun foregroundPackage() = "example.app"
         override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
             reads.incrementAndGet()
-            return ScreenSnapshot("s1", "屏幕 s1 · Example\n[1] 公开屏幕", "Example", "example.app")
+            val id = "${screen.prefix}1"
+            return ScreenSnapshot(id, "屏幕 $id · Example\n[1] 公开屏幕", "Example", "example.app")
         }
         override fun target(screenId: String, elementId: Int) =
             TargetInfo(screenId, elementId, "button", "Example", "example.app", "Example", false, false, false)
@@ -37,11 +37,12 @@ class PhoneOperatorBridgeTest {
                 "屏幕 s2 · Example\n（与 s1 相同，编号不变）", "Example", "example.app"))
         override fun open(target: PhoneAppIdentity) = error("unused")
     }
+    private val drivers = PhoneScreen.entries.associateWith(::Driver)
     private val env = object : PhoneEnv {
         override fun enabled() = true
         override fun policies() = PhonePolicies()
         override fun isLocked() = false
-        override fun driver(screen: PhoneScreen) = driver
+        override fun driver(screen: PhoneScreen) = drivers.getValue(screen)
         override fun a11yState() = A11yState.CONNECTED
         override fun gate() = object : UserGate {
             override fun confirm(request: ConfirmRequest): Decision { confirms.incrementAndGet(); beforeConfirm(); return decision }
@@ -96,6 +97,7 @@ class PhoneOperatorBridgeTest {
         val (_, reply) = startRun()
         val id = invocation()
         assertEquals("session", start.get()["sessionId"])
+        assertEquals(false, start.get()["background"])
         assertEquals("屏幕 s1 · Example\n[1] 公开屏幕", (start.get()["initialOutput"] as Map<*, *>)["text"])
         val owner = sessions.all().single { it.sessionId == "session" }.tasks.activeOwner()!!
         assertEquals(owner.taskId, start.get()["taskId"])
@@ -112,6 +114,25 @@ class PhoneOperatorBridgeTest {
         val out = toolResult(reply.get(3, TimeUnit.SECONDS))
         assertEquals("result", out.text)
         assertFalse(out.isError)
+    }
+
+    @Test fun taskStartsWithTheCurrentOwnersLastBackgroundObservation() {
+        val screen = sessions.run(sessions.admit(caller), PhoneToolCatalog.SCREEN,
+            mapOf("background" to true, "image" to false))
+        assertFalse(screen.text, screen.isError)
+        assertTrue(screen.text.contains("屏幕 b1"))
+        val task = sessions.all().single { it.sessionId == caller.sessionId }
+        val owner = checkNotNull(task.tasks.activeOwner())
+        assertEquals(PhoneScreen.BACKGROUND, task.core.lastObservedScreen())
+
+        val (_, reply) = startRun()
+        invocation()
+        assertEquals(owner.taskId, start.get()["taskId"])
+        assertEquals(true, start.get()["background"])
+        assertEquals(screen.text, (start.get()["initialOutput"] as Map<*, *>)["text"])
+        assertEquals(2, reads.get())
+        finish(ToolOutput("done"))
+        assertEquals("done", toolResult(reply.get(3, TimeUnit.SECONDS)).text)
     }
 
     @Test fun pendingMainStartCannotReachAReRegisteredClientForTheSameEngine() {

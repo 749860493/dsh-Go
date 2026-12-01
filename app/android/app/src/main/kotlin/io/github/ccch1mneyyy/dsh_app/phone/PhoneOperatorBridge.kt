@@ -85,7 +85,8 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
     private inner class Run(val client: Client, val caller: PhoneCaller, val sessions: PhoneTaskSessions,
                             val first: PhoneTaskSessions.Admission, val goal: String) {
         val id = UUID.randomUUID().toString()
-        private val task = checkNotNull(first.task).tasks
+        private val record = checkNotNull(first.task)
+        private val task = record.tasks
         private val deadline = sessions.deadlineMs(first)
         private val lock = Object()
         private var terminal: (() -> ToolOutput)? = null
@@ -182,7 +183,8 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                 changed(task.snapshot())
                 // Even a cancelled first admission must enter run once to discharge its pending count.
                 synchronized(lock) { if (terminal == null) activeName = "screen" }
-                val initial = sessions.run(first, PhoneToolCatalog.SCREEN, mapOf("image" to false))
+                val background = record.core.lastObservedScreen() == PhoneScreen.BACKGROUND
+                val initial = sessions.run(first, PhoneToolCatalog.SCREEN, mapOf("background" to background, "image" to false))
                 val owner: PhoneTasks.Owner?
                 synchronized(lock) {
                     active = null
@@ -195,7 +197,8 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                         return handoff(stopped())
                     if (remaining() == 0L) return handoff(timeout())
                     val request = mutableMapOf<String, Any?>("invocation" to id, "sessionId" to caller.sessionId,
-                        "taskId" to owner.taskId, "goal" to goal, "initialOutput" to output(initial), "deadlineRemainingMs" to remaining(),
+                        "taskId" to owner.taskId, "goal" to goal, "initialOutput" to output(initial),
+                        "background" to background, "deadlineRemainingMs" to remaining(),
                         "supportsRun" to ("run" in PhoneToolCatalog.names))
                     if (hint != null) request["hint"] = hint
                     started = true

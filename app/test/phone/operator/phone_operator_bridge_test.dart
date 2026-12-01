@@ -25,6 +25,7 @@ Map<String, Object?> start(String id, {int budget = 10000}) => {
   'invocation': id,
   'sessionId': 'session-$id',
   'taskId': 73,
+  'background': false,
   'goal': '查看详情',
   'initialOutput': {'text': page('s1', '列表'), 'isError': false},
   'deadlineRemainingMs': budget,
@@ -97,7 +98,8 @@ void main() {
         return response('{"do":"key","key":"back"}\n{"done":true,"evidence":["[1] 文本 详情"]}\n');
       }),
     )..attach();
-    final result = await push('operatorStart', start('one')) as Map;
+    // Older native bridges always supplied a main-screen observation without a route field.
+    final result = await push('operatorStart', start('one')..remove('background')) as Map;
     expect(result['isError'], false);
     expect(result['text'], contains('证据：\n  [1] 文本 详情'));
     expect(requests, 1);
@@ -120,6 +122,67 @@ void main() {
       expect(calls.map((c) => c.method), ['operatorReady']);
     },
   );
+
+  for (final initial in ['屏幕 b1 · 后台屏 · 空闲，用 open 打开应用', '屏幕 b2 · 后台屏 · 现在没有应用界面。可以用 open 重新打开应用。']) {
+    test('an incomplete background observation stays on its native route: $initial', () async {
+      var requests = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'operatorStep') {
+          final background = call.arguments['arguments']['background'] == true;
+          return {'text': background ? initial : page('s2', '前台页面'), 'isError': false};
+        }
+        return true;
+      });
+      bridge = PhoneOperatorBridge(
+        requestLog: log,
+        loadModel: (_) async => model,
+        clientFactory: () => MockClient((_) async {
+          requests++;
+          return response('{"done":true,"evidence":["[1] 文本 前台页面"]}\n');
+        }),
+      )..attach();
+      final result = await push('operatorStart', {
+        ...start('background'),
+        'background': true,
+        'initialOutput': {'text': initial, 'isError': false},
+      }) as Map;
+      expect(requests, 0);
+      final reads = calls.where((call) => call.method == 'operatorStep').toList();
+      expect(reads, hasLength(1));
+      expect(reads.single.arguments['name'], 'screen');
+      expect(reads.single.arguments['arguments'], {'image': false, 'background': true});
+      expect(result['text'], contains(initial));
+      expect(result['text'], isNot(contains('前台页面')));
+    });
+  }
+
+  test('a background delta gets one same-route full read before the model can finish', () async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method == 'operatorStep') {
+        final background = call.arguments['arguments']['background'] == true;
+        return {'text': page(background ? 'b2' : 's2', background ? '后台详情' : '前台页面'), 'isError': false};
+      }
+      return true;
+    });
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () => MockClient((request) async {
+        final body = jsonDecode(request.body) as Map;
+        expect((body['messages'] as List).last['content'], contains('屏幕 b2'));
+        return response('{"done":true,"evidence":["[1] 文本 后台详情"]}\n');
+      }),
+    )..attach();
+    final result = await push('operatorStart', {
+      ...start('background-delta'),
+      'background': true,
+      'initialOutput': {'text': '屏幕 b1 · 后台屏 · 仅变化', 'isError': false},
+    }) as Map;
+    expect(result['text'], contains('证据：\n  [1] 文本 后台详情'));
+    expect(calls.where((call) => call.method == 'operatorStep'), hasLength(1));
+  });
 
   test('each physical model request is associated with the native task, including zero and absent usage', () async {
     var count = 0;

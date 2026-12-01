@@ -27,10 +27,14 @@ class PhoneOperatorLegacy {
   late final Duration Function() _now;
   final Future<void> Function(Duration) _sleep;
 
-  Future<PhoneOperatorStepResult> initial(PhoneOperatorToolOutput output, PhoneOperatorCancellation task) async {
-    final missing = PhoneOperatorScreen('');
-    if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, missing);
-    return _observe(output, task, missing, fromRead: false);
+  Future<PhoneOperatorStepResult> initial(
+    PhoneOperatorToolOutput output,
+    PhoneOperatorCancellation task, {
+    bool background = false,
+  }) async {
+    final last = PhoneOperatorScreen(output.text);
+    if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, last);
+    return _observe(output, task, last, fromRead: false, background: background);
   }
 
   // l10n:keep-begin native tool replies and model-facing results
