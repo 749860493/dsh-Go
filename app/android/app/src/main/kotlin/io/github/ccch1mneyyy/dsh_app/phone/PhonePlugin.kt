@@ -84,7 +84,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
         control.background.restoreKeptChannel()
         methods = MethodChannel(binding.binaryMessenger, "dsh/phone").also { it.setMethodCallHandler(this) }
         companionScreen = CompanionScreenBridge(appContext, control, binding.binaryMessenger)
-        traceChannel = PhoneTraceChannel(binding.binaryMessenger, main, io, control::traceRecords)
+        traceChannel = PhoneTraceChannel(binding.binaryMessenger, main, control.traceIo, control::traceRecords)
         events = EventChannel(binding.binaryMessenger, "dsh/phone/events").also { it.setStreamHandler(this) }
         previewEvents = EventChannel(binding.binaryMessenger, "dsh/phone/preview").also { channel ->
             channel.setStreamHandler(object : EventChannel.StreamHandler {

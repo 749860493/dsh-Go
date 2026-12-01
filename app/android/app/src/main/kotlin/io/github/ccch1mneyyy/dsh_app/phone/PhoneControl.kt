@@ -68,7 +68,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
     @Volatile private var companionRunEpoch = 0L
     private val companionSessions = CompanionEngineSessions()
     private val cleanupIo = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-cleanup").apply { isDaemon = true } }
-    private val traceIo = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-trace").apply { isDaemon = true } }
+    internal val traceIo = Executors.newSingleThreadExecutor { r -> Thread(r, "dsh-phone-trace").apply { isDaemon = true } }
     private val traceStore = PhoneTraceStore(
         read = { app.getSharedPreferences("phone_trace", Context.MODE_PRIVATE).getString("tasks", null) },
         commit = { value -> app.getSharedPreferences("phone_trace", Context.MODE_PRIVATE)
