@@ -77,6 +77,14 @@ void main() {
     expect(reasoningNeedsTranslation('The button says 登录 here.', 'en'), isFalse);
   });
 
+  test('a Chinese summary does not hide an English reasoning paragraph', () {
+    const english = 'I will check how the settings are saved.';
+    const chinese = '先梳理设置的保存流程，再确认每个步骤使用的语言和配置是否正确。';
+    expect(reasoningNeedsTranslation('$english\n\n$chinese', 'zh-CN'), isTrue);
+    expect(reasoningNeedsTranslation('$chinese\n$english', 'zh'), isTrue);
+    expect(reasoningNeedsTranslation('$chinese\n\n`ProviderScope.containerOf`', 'zh'), isFalse);
+  });
+
   test('math notation in Chinese reasoning is not a foreign script', () {
     for (final text in ['设 θ 为入射角，先算 sin θ 的值。', '学习率 α 取 0.001，耗时 300µs。', '在 ℝ 上取连续函数。']) {
       expect(reasoningNeedsTranslation(text, 'zh'), isFalse, reason: text);
