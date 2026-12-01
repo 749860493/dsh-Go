@@ -348,11 +348,14 @@ final class _PhoneOperatorWire {
         _usage(value['usage']);
         final delta = value['delta'];
         if (delta is! Map) throw const PhoneOperatorModelError('invalid_response');
-        if (delta['stop_reason'] case final String reason) _stopReason = reason;
-      case 'message_stop':
-        if (_stopReason != 'end_turn' && _stopReason != 'stop_sequence') {
-          throw const PhoneOperatorModelError('incomplete');
+        final reason = delta['stop_reason'];
+        if (reason != null) {
+          if (reason is! String) throw const PhoneOperatorModelError('invalid_response');
+          if (reason != 'end_turn' && reason != 'stop_sequence') throw const PhoneOperatorModelError('incomplete');
+          _stopReason = reason;
         }
+      case 'message_stop':
+        if (_stopReason == null) throw const PhoneOperatorModelError('incomplete');
         complete = true;
     }
     return null;
@@ -373,14 +376,16 @@ final class _PhoneOperatorWire {
     if (delta['refusal'] case final String refusal when refusal.isNotEmpty) {
       throw const PhoneOperatorModelError('refused');
     }
+    // The last choice can contain both a final text delta and its finish reason.
+    final content = delta['content'];
+    final text = content == null ? null : _text(content);
     final reason = choice['finish_reason'];
     if (reason != null) {
       if (reason is! String) throw const PhoneOperatorModelError('invalid_response');
       if (reason != 'stop') throw const PhoneOperatorModelError('incomplete');
       _stopReason = reason;
     }
-    final content = delta['content'];
-    return content == null ? null : _text(content);
+    return text;
   }
 
   String? _responses(Map<String, Object?> value) {
@@ -408,7 +413,9 @@ final class _PhoneOperatorWire {
   }
 
   String _text(Object? value) {
-    if (value is! String) throw const PhoneOperatorModelError('invalid_response');
+    if (value is! String || _stopReason != null && value.isNotEmpty) {
+      throw const PhoneOperatorModelError('invalid_response');
+    }
     return value;
   }
 }

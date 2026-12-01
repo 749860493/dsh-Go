@@ -118,6 +118,55 @@ void main() {
     await expectLater(_stream(client, ProviderApi.anthropicMessages).toList(), throwsA(isA<PhoneOperatorModelError>()));
   });
 
+  test('a provider stop reason cannot be reversed or followed by more plan text', () async {
+    const first = '{"do":"read"}\n', lateStep = '{"do":"key","key":"back"}\n';
+    Map<String, Object?> messageText(String text) => {
+      'type': 'content_block_delta',
+      'delta': {'type': 'text_delta', 'text': text},
+    };
+    Map<String, Object?> messageReason(String reason) => {
+      'type': 'message_delta',
+      'delta': {'stop_reason': reason},
+    };
+    const messageEnd = {'type': 'message_stop'};
+    Map<String, Object?> chat(String text, [String? reason]) => {
+      'choices': [
+        {
+          'delta': {'content': text},
+          'finish_reason': reason,
+        },
+      ],
+    };
+    for (final (protocol, records, code) in [
+      (
+        ProviderApi.anthropicMessages,
+        [messageText(first), messageReason('max_tokens'), messageText(lateStep), messageEnd],
+        'incomplete',
+      ),
+      (
+        ProviderApi.anthropicMessages,
+        [messageText(first), messageReason('max_tokens'), messageReason('end_turn'), messageEnd],
+        'incomplete',
+      ),
+      (
+        ProviderApi.anthropicMessages,
+        [messageText(first), messageReason('end_turn'), messageText(lateStep), messageEnd],
+        'invalid_response',
+      ),
+      (ProviderApi.openaiCompletions, [chat(first, 'stop'), chat(lateStep), '[DONE]'], 'invalid_response'),
+    ]) {
+      final client = _Client(Future.value(_events(records)));
+      await expectLater(
+        _stream(client, protocol),
+        emitsInOrder([
+          first,
+          emitsError(isA<PhoneOperatorModelError>().having((e) => e.code, 'code', code)),
+          emitsDone,
+        ]),
+      );
+    }
+  });
+
   test('a quiet EOF never means a successful model response', () async {
     for (final protocol in ProviderApi.values) {
       final client = _Client(Future.value(http.StreamedResponse(const Stream.empty(), 200)));
