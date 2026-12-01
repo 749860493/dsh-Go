@@ -1,0 +1,89 @@
+import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../l10n/l10n.dart';
+import '../../phone/operator/phone_operator_session_model.dart';
+import '../../phone/operator/phone_operator_settings.dart';
+import '../common/app_sheet.dart';
+import '../common/list_page_row.dart';
+import '../theme/app_icons.dart';
+
+final _localModels = FutureProvider.autoDispose<List<ModelInfo>>(listPhoneOperatorModels);
+
+class PhoneOperatorModelPicker extends ConsumerWidget {
+  const PhoneOperatorModelPicker({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final l10n = context.l10n;
+    final preference = ref.watch(phoneOperatorModelPreferenceProvider);
+    final selected = preference.value;
+    return ListPageRow(
+      icon: AppIcons.model,
+      title: l10n.viewModelSelect,
+      subtitle: [selected?.model ?? l10n.engineFieldFollowChat, l10n.botsEffortOff].join(l10n.viewListSeparator),
+      onTap: preference.isLoading ? null : () => _pick(context, ref, selected),
+    );
+  }
+
+  Future<void> _pick(BuildContext context, WidgetRef ref, ModelSelection? current) async {
+    final picked = await showAppSheet<({ModelSelection? model})>(
+      context,
+      builder: (sheet) => Consumer(
+        builder: (context, ref, _) {
+          final l10n = context.l10n;
+          final models = ref.watch(_localModels);
+          Widget option(String title, ModelSelection? model) {
+            final selected = current?.provider == model?.provider && current?.model == model?.model;
+            return ListPageRow(
+              title: title,
+              subtitle: model?.provider,
+              chevron: false,
+              trailing: selected ? const Icon(AppIcons.selected) : null,
+              onTap: () => Navigator.pop(sheet, (model: model)),
+            );
+          }
+
+          return SafeArea(
+            top: false,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                SheetHeader(l10n.viewModelSelect),
+                Flexible(
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      option(l10n.engineFieldFollowChat, null),
+                      ...models.when(
+                        loading: () => const [Center(child: CircularProgressIndicator())],
+                        error: (_, _) => [
+                          ListPageRow(title: l10n.viewModelLoadFailed, onTap: () => ref.invalidate(_localModels)),
+                        ],
+                        data: (items) => [
+                          if (items.isEmpty) ListPageRow(title: l10n.viewModelNone, chevron: false),
+                          for (final item in items)
+                            option(item.name, ModelSelection(provider: item.provider, model: item.id)),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      ),
+    );
+    if (picked == null || !context.mounted) return;
+    if (picked.model?.provider == current?.provider && picked.model?.model == current?.model) return;
+    try {
+      await ref.read(phoneOperatorModelPreferenceProvider.notifier).select(picked.model);
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(context.l10n.phoneActionFailedLater)));
+      }
+    }
+  }
+}

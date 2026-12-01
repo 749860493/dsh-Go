@@ -2,9 +2,11 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../l10n/l10n.dart';
+import '../phone/operator/phone_operator_credentials.dart';
 import 'read_list_cache.dart';
 import 'read_list_identity.dart';
 import 'read_list_epoch.dart';
@@ -637,8 +639,18 @@ class ProviderActions {
       if (backend.isLocal) {
         try {
           await _ref.read(settingsProvider.notifier).saveProviderKey(id, draft.apiKey);
+          if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+            await const PhoneOperatorCredentialStore().save(
+              id,
+              api: draft.api,
+              baseUrl: draft.baseUrl,
+              keyRef: keyRef,
+              key: draft.apiKey,
+              headers: draft.headers ?? existing?.headers ?? const {},
+            );
+          }
         } catch (_) {
-          // Only the self-heal copy is missing; the engine has the key.
+          // The engine has the key; its optional local copy/binding is missing.
         }
       }
     }
@@ -686,6 +698,9 @@ class ProviderActions {
     if (backend.isLocal) {
       try {
         await _ref.read(settingsProvider.notifier).removeProviderKey(provider.id);
+        if (!kIsWeb && defaultTargetPlatform == TargetPlatform.android) {
+          await const PhoneOperatorCredentialStore().delete(provider.id);
+        }
       } catch (_) {}
     }
     _ref
