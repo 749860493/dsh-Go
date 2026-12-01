@@ -255,6 +255,21 @@ class PhoneEvalTest(unittest.TestCase):
             with self.assertRaisesRegex(ev.Invalid, "writer_locked"): ev.record(path, self.start(), self.cases)
             self.assertEqual(path.read_bytes(), before)
 
+    def test_counter_batch_validates_every_event_before_appending(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "runs.jsonl"
+            start = self.start(mode="device")
+            ev.record(path, start, self.cases)
+            before = path.read_bytes()
+            counters = [self.event(start, 1, "metric", name="model_calls", value=2, source="runtime_counter"),
+                        self.event(start, 2, "metric", name="input_tokens", value=True, source="runtime_counter")]
+            with self.assertRaisesRegex(ev.Invalid, "invalid_metric_value"):
+                ev.record_many(path, counters, self.cases)
+            self.assertEqual(path.read_bytes(), before)
+            counters[1]["value"] = 42
+            ev.record_many(path, counters, self.cases)
+            self.assertEqual(ev.read_events(path), [start] + counters)
+
     def test_torn_log_and_oversized_line_are_rejected(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "runs.jsonl"

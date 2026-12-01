@@ -177,6 +177,10 @@ def read_events(path):
 
 
 def record(path, event, cases):
+    record_many(path, [event], cases)
+
+
+def record_many(path, additions, cases):
     # One lock covers validation and append; no overwrite or stale-lock auto-recovery.
     lock = path.with_name(path.name + ".lock")
     try:
@@ -185,9 +189,11 @@ def record(path, event, cases):
         raise Invalid("writer_locked") from None
     try:
         events = read_events(path)
-        validate(events + [event], cases)
-        data = json.dumps(event, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8") + b"\n"
-        require(len(data) - 1 <= MAX_LINE, "invalid_line_size")
+        validate(events + additions, cases)
+        lines = [json.dumps(event, ensure_ascii=True, separators=(",", ":"), allow_nan=False).encode("utf-8")
+                 for event in additions]
+        require(all(0 < len(line) <= MAX_LINE for line in lines), "invalid_line_size")
+        data = b"".join(line + b"\n" for line in lines)
         require((path.stat().st_size if path.exists() else 0) + len(data) <= MAX_FILE, "log_too_large")
         out = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
         with os.fdopen(out, "ab") as stream:
