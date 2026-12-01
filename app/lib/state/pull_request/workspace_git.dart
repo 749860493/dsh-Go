@@ -184,12 +184,12 @@ Map<String, String> parseGitConfig(String config) => _parseGitConfig(config).val
   final header = RegExp(r'^\[\s*([A-Za-z0-9.-]+)(?:\s+"((?:[^"\\]|\\.)*)")?\s*\]');
   final entry = RegExp(r'^([A-Za-z][A-Za-z0-9-]*)\s*=\s*(.*)$');
   for (final raw in config.split('\n')) {
-    final line = raw.trim();
+    var line = raw.trim();
     if (line.isEmpty || line.startsWith('#') || line.startsWith(';')) continue;
     if (header.firstMatch(line) case final match?) {
       final sub = match.group(2)?.replaceAll(r'\"', '"').replaceAll(r'\\', r'\');
       section = '${match.group(1)!.toLowerCase()}${sub == null ? '' : '.$sub'}';
-      continue;
+      line = line.substring(match.end).trimLeft();
     }
     if (section == null) continue;
     final pair = entry.firstMatch(line);
