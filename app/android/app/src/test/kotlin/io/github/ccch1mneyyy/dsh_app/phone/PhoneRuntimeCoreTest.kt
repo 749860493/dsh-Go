@@ -678,11 +678,47 @@ class PhoneRuntimeCoreTest {
 
     @Test fun userInterjectionsRemainVisibleWithTheShortRunResult() {
         Fixture().use { f ->
-            f.afterAction = { f.tasks.interject("先停在这里核对") }
+            val notes = listOf("先停在这里核对\n\"逐字检查\"", "重复", "重复")
+            f.afterAction = { notes.forEach(f.tasks::interject) }
             val result = f.run(tap("继续"))
             assertEquals("done", result["outcome"])
-            assertTrue(f.lastOutput!!.text.contains("先停在这里核对"))
+            assertEquals(notes, f.lastOutput!!.nativeInterjections)
+            assertEquals("完成 1 步\n" + notes.joinToString("\n") { "用户插话：「$it」" } +
+                "\n\n${f.main.latest!!.snapshot.text}", f.lastOutput!!.text)
             assertFalse(f.lastOutput!!.text.contains("resolve_ms"))
+            f.afterAction = {}
+            f.run(tap("继续"))
+            assertTrue(f.lastOutput!!.nativeInterjections.isEmpty())
+        }
+    }
+
+    @Test fun singleActionsKeepTheSameTextAndReturnOnlyTheirDrainedInterjections() {
+        Fixture().use { f ->
+            val notes = listOf("line one\nline two", "「quoted」", "「quoted」")
+            f.afterAction = { notes.forEach(f.tasks::interject) }
+            val out = f.core.call(PhoneToolCatalog.TAP, mapOf("text" to "继续"))
+            assertFalse(out.isError)
+            assertEquals(notes, out.nativeInterjections)
+            assertEquals(notes.joinToString("") { "用户插话：「$it」\n\n" } +
+                "Tap done\n\n${f.main.latest!!.snapshot.text}", out.text)
+            f.afterAction = {}
+            assertTrue(f.core.call(PhoneToolCatalog.TAP, mapOf("text" to "继续")).nativeInterjections.isEmpty())
+        }
+    }
+
+    @Test fun preparationRefusalReturnsTheSameBatchWithoutDrainingOnCheapRejection() {
+        Fixture().use { f ->
+            val owner = (f.tasks.begin() as PhoneTasks.Begin.Go).owner
+            val notes = listOf("check this\nfirst", "same", "same")
+            notes.forEach(f.tasks::interject)
+            assertTrue(checkNotNull(f.core.rejection("unknown-tool")).nativeInterjections.isEmpty())
+            val args = mapOf("steps" to emptyList<Any>())
+            val refused = f.core.prepareCall(PhoneToolCatalog.RUN, args, owner) as Either.Left
+            assertTrue(refused.value.isError)
+            assertEquals(notes, refused.value.nativeInterjections)
+            assertEquals(0, f.main.reads + f.background.reads)
+            val next = f.core.prepareCall(PhoneToolCatalog.RUN, args, owner) as Either.Left
+            assertTrue(next.value.nativeInterjections.isEmpty())
         }
     }
 

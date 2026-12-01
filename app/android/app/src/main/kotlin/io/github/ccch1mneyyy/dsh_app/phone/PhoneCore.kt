@@ -409,6 +409,7 @@ class PhoneCore(
         val image = out.screen?.image
         return ToolOutput(text, out.error, image, if (image != null) out.screen.imageMime else null).also {
             it.nativePlanResult = out.planResult
+            it.nativeInterjections = interjections
             if (name == PhoneToolCatalog.OPEN) it.openedPackage = out.openedPackage
             if (!out.error && owner != null && current(owner)) it.focusObservation = out.screen?.focus
         }
