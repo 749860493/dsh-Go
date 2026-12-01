@@ -377,6 +377,58 @@ class PhoneEvalTest(unittest.TestCase):
                 ev.import_runtime(path, export, start["run_id"], self.cases)
             self.assertEqual(path.read_bytes(), before)
 
+    @unittest.skipIf(sys.platform == "win32", "requires POSIX file-size limits")
+    def test_import_file_size_failure_preserves_log_and_allows_full_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path, export = Path(directory) / "runs.jsonl", Path(directory) / "runtime.json"
+            start = self.start(mode="device"); ev.record(path, start, self.cases)
+            before = path.read_bytes()
+            export.write_text(json.dumps(self.runtime_export()))
+            expected = Path(directory) / "expected.jsonl"
+            expected.write_bytes(before)
+            ev.import_runtime(expected, export, start["run_id"], self.cases)
+            complete = expected.read_bytes()
+            # The kernel permits exactly one complete counter line, then rejects the write.
+            limit = complete.index(b"\n", len(before)) + 1
+            script = ("import resource, runpy, signal, sys\n"
+                      "signal.signal(signal.SIGXFSZ, signal.SIG_IGN)\n"
+                      "limit = int(sys.argv[1])\n"
+                      "resource.setrlimit(resource.RLIMIT_FSIZE, (limit, limit))\n"
+                      "sys.argv = sys.argv[2:]\n"
+                      "runpy.run_path(sys.argv[0], run_name='__main__')\n")
+            reply = subprocess.run([sys.executable, "-c", script, str(limit), str(Path(ev.__file__)),
+                                    "import-runtime", str(path), str(export), "--run-id", start["run_id"]],
+                                   text=True, capture_output=True)
+            self.assertEqual(reply.returncode, 2, reply.stderr)
+            self.assertEqual(json.loads(reply.stderr), {"error": "file_io_failed"})
+            self.assertEqual(path.read_bytes(), before)
+            self.assertEqual(set(Path(directory).iterdir()), {path, export, expected})
+            ev.import_runtime(path, export, start["run_id"], self.cases)
+            self.assertEqual(path.read_bytes(), complete)
+            self.assertEqual(len(ev.read_events(path)), 5)
+
+    def test_sync_and_replace_failures_preserve_existing_or_absent_log(self):
+        for operation in ("fsync", "replace"):
+            for existing in (False, True):
+                with self.subTest(operation=operation, existing=existing), tempfile.TemporaryDirectory() as directory:
+                    path, export = Path(directory) / "runs.jsonl", Path(directory) / "runtime.json"
+                    start = self.start(mode="device")
+                    if existing:
+                        ev.record(path, start, self.cases)
+                        export.write_text(json.dumps(self.runtime_export()))
+                        write = lambda: ev.import_runtime(path, export, start["run_id"], self.cases)
+                    else:
+                        write = lambda: ev.record(path, start, self.cases)
+                    before = path.read_bytes() if existing else None
+                    files = set(Path(directory).iterdir())
+                    with mock.patch.object(ev.os, operation, side_effect=OSError("injected storage failure")):
+                        with self.assertRaises(OSError):
+                            write()
+                    self.assertEqual(path.read_bytes() if path.exists() else None, before)
+                    self.assertEqual(set(Path(directory).iterdir()), files)
+                    write()
+                    self.assertEqual(len(ev.read_events(path)), 5 if existing else 1)
+
     def test_import_revalidates_after_a_concurrent_writer(self):
         with tempfile.TemporaryDirectory() as directory:
             path, export = Path(directory) / "runs.jsonl", Path(directory) / "runtime.json"

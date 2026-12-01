@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import statistics
 import sys
+import tempfile
 import uuid
 
 DEFAULT_CASES = Path(__file__).resolve().parents[1] / "docs/phone-eval/cases.json"
@@ -185,8 +186,9 @@ def record(path, event, cases):
 
 
 def record_many(path, additions, cases):
-    # One lock covers validation and append; no overwrite or stale-lock auto-recovery.
+    # One lock covers validation and atomic replacement; no stale-lock auto-recovery.
     lock = path.with_name(path.name + ".lock")
+    staged = None
     try:
         fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
     except FileExistsError:
@@ -198,15 +200,26 @@ def record_many(path, additions, cases):
                  for event in additions]
         require(all(0 < len(line) <= MAX_LINE for line in lines), "invalid_line_size")
         data = b"".join(line + b"\n" for line in lines)
-        require((path.stat().st_size if path.exists() else 0) + len(data) <= MAX_FILE, "log_too_large")
-        out = os.open(path, os.O_APPEND | os.O_CREAT | os.O_WRONLY, 0o600)
-        with os.fdopen(out, "ab") as stream:
-            stream.write(data)
+        previous = path.read_bytes() if path.exists() else b""
+        require(len(previous) + len(data) <= MAX_FILE, "log_too_large")
+        # Keep history byte-for-byte. A short write or failed flush only damages the staging file.
+        with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, prefix="." + path.name + ".",
+                                         suffix=".tmp", delete=False) as stream:
+            staged = Path(stream.name)
+            payload = previous + data
+            if stream.write(payload) != len(payload):
+                raise OSError("short_write")
             stream.flush()
             os.fsync(stream.fileno())
+        os.replace(staged, path)  # The only commit point, after the complete file is closed.
+        staged = None
     finally:
-        os.close(fd)
-        lock.unlink()
+        try:
+            if staged is not None:
+                staged.unlink(missing_ok=True)
+        finally:
+            os.close(fd)
+            lock.unlink()
 
 
 def load_runtime_counters(path):

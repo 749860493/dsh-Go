@@ -93,7 +93,7 @@ python3 tooling/phone_eval.py summary /local/work/runs.jsonl
 python3 -m unittest discover -s tooling -p 'test_phone_eval.py' -v
 ```
 
-Paths are not part of events. Recording holds one exclusive `.lock` while validating existing history and the new event, then appends and flushes/fsyncs. It never rewrites history, repairs malformed lines, or automatically removes an existing lock. After a crash, the operator must establish that no writer remains before handling the stale lock and preserve the original log. Read-only validation/summary can encounter a partial tail during concurrent writing: stop writing and retry rather than ignoring the line.
+Paths are not part of events. Recording holds one exclusive `.lock` while validating existing history and new events. It writes the original bytes and complete batch to a temporary file in the same directory, flushes/fsyncs and closes it, then commits with one `os.replace`. A write, sync or replacement failure before that commit leaves the original log unchanged; an absent log remains absent. It never repairs malformed lines or automatically removes an existing lock. After an interruption leaves a lock or temporary file, the operator must establish that no writer remains and preserve the original log before handling them. Validation/summary reads a complete old or new log; existing incomplete tails are still rejected.
 
 ### Importing counters from a phone task trace
 
@@ -126,7 +126,7 @@ Version 1 exports have these top-level fields:
 
 `calls_truncated` indicates that native tool details reached their retention limit. `waits_truncated` indicates incomplete wait evidence, including a retention limit, discarded observations received out of order, or an unobserved start. Affected durations remain unknown instead of presenting a retained prefix as complete timing. These flags do not change independently established model usage; the importer still reads only the four counters.
 
-Import shares the recorder's exclusive lock and validates the complete batch before writing. Duplicate imports, existing counters with the same names, ended evaluations, simulated runs and ordering changes caused by a concurrent writer to the same run are rejected without replacing or adding to old values. Validation failure leaves no partial batch. Successful import only confirms that counters were recorded; runs without independent verification remain `incomplete` or `inconclusive`.
+Import shares the recorder's exclusive lock, validates the complete batch and commits with the same atomic replacement. Duplicate imports, existing counters with the same names, ended evaluations, simulated runs and ordering changes caused by a concurrent writer to the same run are rejected without replacing or adding to old values. Validation or file-writing failures before commit leave no partial batch, so the complete import can be retried after the storage failure is resolved. If the process is interrupted after commit, the complete batch may already exist: validate the log first; duplicate import is still rejected. Successful import only confirms that counters were recorded; runs without independent verification remain `incomplete` or `inconclusive`.
 
 `example-simulated.jsonl` contains three **simulated** runs: a pass, a false completion and an incomplete run. It is not device evidence:
 
