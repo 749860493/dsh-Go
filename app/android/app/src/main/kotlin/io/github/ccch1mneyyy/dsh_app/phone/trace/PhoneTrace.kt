@@ -140,7 +140,13 @@ class PhoneTrace(
             if (state.id != current.id || state.lifecycle != current.lifecycle) return
             val record = active[tasks]?.takeIf { it.taskId == state.id }
             if (record == null) {
-                var pending = pendingPauses[tasks]?.takeIf { it.taskId == state.id && it.lifecycle == state.lifecycle }
+                val previous = pendingPauses[tasks]?.takeIf { it.taskId == state.id }
+                // End/stop advances lifecycle, but still closes this task's observed pause.
+                if (previous != null && !state.active) {
+                    observePause(previous.waits, false, now)
+                    return
+                }
+                var pending = previous?.takeIf { it.lifecycle == state.lifecycle }
                 if (pending == null && (state.paused || state.paused != current.paused)) {
                     pending = PendingPause(state.id, state.lifecycle).also { pendingPauses[tasks] = it }
                 }

@@ -256,4 +256,19 @@ class PhoneTraceTest {
         assertNull(saved.single()["user_wait_ms"])
         assertNull(calls().single()["user_wait_ms"])
     }
+
+    @Test fun stoppingBeforeBindingClosesTheObservedPause() {
+        trace.call(tasks, caller, "screen", time.get()) {
+            val owner = (tasks.begin() as PhoneTasks.Begin.Go).owner
+            advance(10); tasks.setPaused(true)
+            advance(10); tasks.stop("stopped")
+            advance(5); trace.bind(owner)
+            advance(75)
+            ToolOutput("stopped", true)
+        }
+        assertEquals(10L, saved.single()["user_wait_ms"])
+        assertEquals(10L, calls().single()["user_wait_ms"])
+        assertEquals(false, saved.single()["waits_truncated"])
+        assertEquals("stopped", calls().single()["outcome"])
+    }
 }
