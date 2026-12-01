@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
 import 'package:dsh_app/state/artifacts.dart';
 import 'package:dsh_app/ui/share/share_export.dart';
@@ -27,9 +26,6 @@ class _Album extends FilesChannel {
   }
 }
 
-// Follow the image page's save action starting with its captured bytes.
-Future<String> _save(ShareExporter exporter, Uint8List png) async => exporter.save(await exporter.write(png));
-
 void main() {
   late Directory cache;
   late DateTime now;
@@ -48,35 +44,28 @@ void main() {
       expect(await file.readAsBytes(), _red);
       return 'album/first.png';
     });
-    expect(await _save(out, _red), 'album/first.png');
+    expect(await out.save(_red), 'album/first.png');
   });
 
   test('two saves within a second deliver their own pixels to delayed album readers', () async {
     final entered = Completer<File>();
     final release = Completer<void>();
-    final first = _save(
-      exporter((file) async {
-        entered.complete(file);
-        await release.future;
-        expect(await file.readAsBytes(), _red);
-        return 'album/first.png';
-      }),
-      _red,
-    );
+    final first = exporter((file) async {
+      entered.complete(file);
+      await release.future;
+      expect(await file.readAsBytes(), _red);
+      return 'album/first.png';
+    }).save(_red);
     final a = await entered.future;
     late File b;
     try {
-      expect(
-        await _save(
-          exporter((file) async {
-            b = file;
-            expect(await file.readAsBytes(), _blue);
-            return 'album/second.png';
-          }),
-          _blue,
-        ),
-        'album/second.png',
-      );
+      final second = exporter((file) async {
+        b = file;
+        expect(await file.readAsBytes(), _blue);
+        return 'album/second.png';
+      });
+      expect(await second.save(_blue), 'album/second.png');
+      expect(await b.parent.exists(), isFalse);
       expect(await a.exists(), isTrue);
     } finally {
       release.complete();
@@ -96,7 +85,7 @@ void main() {
       expect(await file.readAsBytes(), _red);
       return 'album/first.png';
     });
-    final saving = _save(out, _red);
+    final saving = out.save(_red);
     final source = await entered.future;
     try {
       // Keep the sort deterministic on filesystems with coarse timestamps.
@@ -121,7 +110,7 @@ void main() {
         expect(await source.readAsBytes(), _red);
         throw failure;
       });
-      await expectLater(_save(out, _red), throwsA(same(failure)));
+      await expectLater(out.save(_red), throwsA(same(failure)));
       expect(await source.parent.exists(), isFalse);
     });
   }
