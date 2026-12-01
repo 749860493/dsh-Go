@@ -249,6 +249,7 @@ Future<void> approveBuildsAndRetry(BuildContext context, PluginInstallJob job) a
           final theme = Theme.of(dialog);
           return AlertDialog(
             title: Text(l10n.pluginsAllowBuildScripts),
+            scrollable: true,
             content: Column(
               mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.start,
