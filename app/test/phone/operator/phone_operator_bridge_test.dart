@@ -259,6 +259,7 @@ void main() {
             _ => current,
           },
           'isError': scenario == 'refused',
+          if (scenario == 'refused') 'readRestricted': true,
           'image': Uint8List.fromList([2, 5, 9]),
           'imageMime': 'image/jpeg',
         };
@@ -537,6 +538,38 @@ void main() {
     }
     expect(result['text'], isNot(contains('仅变化')));
     expect(calls.where((c) => c.method == 'operatorStep').map((c) => c.arguments['name']), ['screen']);
+  });
+
+  test('a restricted initial follow-up never falls back to the former screen, including during cancellation', () async {
+    for (final cancel in [false, true]) {
+      final reading = Completer<void>();
+      final receipt = Completer<Map<String, Object>>();
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'operatorStep') {
+          reading.complete();
+          return receipt.future;
+        }
+        return true;
+      });
+      bridge = PhoneOperatorBridge(
+        requestLog: log,
+        loadModel: (_) async => model,
+        clientFactory: () => fail('a refused screen cannot start a model request'),
+      )..attach();
+      final id = 'filtered-$cancel';
+      final active = push('operatorStart', {
+        ...start(id),
+        'initialOutput': {'text': '屏幕 s1 · earlier-private-info', 'isError': false},
+      });
+      await reading.future;
+      if (cancel) await push('operatorCancel', {'invocation': id});
+      receipt.complete({'text': '没有读取这个屏幕的内容。', 'isError': true, 'readRestricted': true});
+      final response = await active as Map;
+      expect(response['text'], isNot(contains('earlier-private-info')));
+      if (!cancel) expect(response['text'], contains('没有读取这个屏幕的内容'));
+      bridge.dispose();
+    }
   });
 
   test(

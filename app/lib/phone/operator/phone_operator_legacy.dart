@@ -17,6 +17,8 @@ class PhoneOperatorToolOutput {
     this.planResult,
     this.userInterjected = false,
     this.postScreenConfirmed = false,
+    this.readRestricted = false,
+    this.screenBodyOffset,
     this.targetSensitive,
   });
   final String text;
@@ -24,8 +26,9 @@ class PhoneOperatorToolOutput {
   final Uint8List? image;
   final String? imageMime;
   final Map<Object?, Object?>? planResult;
-  final bool userInterjected, postScreenConfirmed;
+  final bool userInterjected, postScreenConfirmed, readRestricted;
   final bool? targetSensitive;
+  final int? screenBodyOffset;
 }
 
 /// The callback executes one existing native tool under the enclosing task's owner.
@@ -76,11 +79,10 @@ class PhoneOperatorLegacy {
     final frame = notice || output.isError ? null : _Frame.parse(output.text, fromRead: true);
     final sameRoute = frame != null && frame.id.startsWith('b') == background;
     final observed = sameRoute ? frame : PhoneOperatorScreen('');
-    const refused = '没有读取这个屏幕的内容。';
-    // PhoneCore.screen prefixes every policy replacement, including an image-only refusal.
+    // A quoted refusal can appear inside a real interjection on an ordinary failed read.
     final restricted =
-        _protectedScreen(output.text) ||
-        output.isError && (output.text.startsWith(refused) || notice && output.text.contains('」\n\n$refused'));
+        output.readRestricted ||
+        !output.isError && _protectedScreen(output.text.substring(output.screenBodyOffset ?? 0));
     if (notice || output.isError || restricted) {
       return (
         observation: PhoneOperatorStepResult(
@@ -116,7 +118,7 @@ class PhoneOperatorLegacy {
     bool background = false,
   }) async {
     final last = PhoneOperatorScreen(output.text);
-    if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, last);
+    if (task.isCancelled && !output.readRestricted) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, last);
     return _observe(output, task, last, fromRead: false, background: background);
   }
 
@@ -130,7 +132,18 @@ class PhoneOperatorLegacy {
     bool redactReceipt = false,
     String? interjection,
   }) async {
-    final frame = _Frame.parse(output.text, fromRead: fromRead);
+    if (output.readRestricted) {
+      // A confirmed native disclosure restriction also applies if the parent stopped during this read.
+      return PhoneOperatorStepResult(
+        task.isCancelled || output.text.startsWith('用户插话：「')
+            ? PhoneOperatorOutcome.stopped
+            : PhoneOperatorOutcome.denied,
+        PhoneOperatorScreen(''),
+        detail: output.text,
+        withholdCollected: true,
+      );
+    }
+    final frame = fromRead && output.isError ? null : _Frame.parse(output.text, fromRead: fromRead);
     if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, frame ?? last);
     // SafetyGate can replace an entire screen with a short native refusal, including after a successful action.
     if (output.text.startsWith('用户插话：「')) {
@@ -282,7 +295,9 @@ class PhoneOperatorLegacy {
         );
       }
       if (observed.outcome != PhoneOperatorOutcome.done) {
-        return PhoneOperatorStepResult(observed.outcome, observed.screen, detail: observed.detail, data: data);
+        return observed.withholdCollected
+            ? observed
+            : PhoneOperatorStepResult(observed.outcome, observed.screen, detail: observed.detail, data: data);
       }
       final risk = json['submit'] == true || step.action == 'tap' && target?.risky == true;
       PhoneOperatorStepResult timedOut() => PhoneOperatorStepResult(
@@ -313,7 +328,9 @@ class PhoneOperatorLegacy {
         if (_now() - started > timeout) return timedOut();
         observed = await _read(task, screen, background: frame.id.startsWith('b'));
         if (observed.outcome != PhoneOperatorOutcome.done) {
-          return PhoneOperatorStepResult(observed.outcome, observed.screen, detail: observed.detail, data: data);
+          return observed.withholdCollected
+              ? observed
+              : PhoneOperatorStepResult(observed.outcome, observed.screen, detail: observed.detail, data: data);
         }
       }
     } on _StepStop catch (error) {

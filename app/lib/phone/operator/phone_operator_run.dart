@@ -149,6 +149,7 @@ Future<PhoneOperatorStepResult> _runOne(
         done && row!['skipped'] != true && step.action != 'read' && step.action != 'wait' && !reply.postScreenConfirmed;
     if (digest || (needsPostRead && (raw == null || after != null))) {
       final read = await native._read(task, current, background: before.id.startsWith('b'));
+      if (read.withholdCollected) return read;
       if (read.outcome == PhoneOperatorOutcome.sensitive ||
           read.outcome == PhoneOperatorOutcome.denied ||
           read.outcome == PhoneOperatorOutcome.stopped) {
