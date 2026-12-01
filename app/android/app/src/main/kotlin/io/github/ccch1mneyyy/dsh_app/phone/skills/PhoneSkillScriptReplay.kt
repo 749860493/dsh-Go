@@ -1,9 +1,9 @@
 package io.github.ccch1mneyyy.dsh_app.phone.skills
 
-/** Binds once and delegates the whole plan. The runtime owns actions, policy checks and stopping. */
+/** Reads the accepted script and delegates once. The runtime owns actions, policy checks and stopping. */
 internal class PhoneSkillScriptReplay(
+    private val store: PhoneSkillStore,
     private val runtime: Runtime,
-    private val record: (outcome: String, needsRelearn: Boolean) -> Unit,
 ) {
     fun interface Runtime {
         fun run(plan: Map<String, Any?>): RunResult
@@ -23,19 +23,29 @@ internal class PhoneSkillScriptReplay(
     }
 
     enum class Stop { EXPECT_FAILED, NOT_FOUND, AMBIGUOUS, DENIED, SENSITIVE, STOPPED, TIMEOUT }
-    enum class NotStartedReason { SUSPENDED, MISSING_PARAMETERS, INVALID_PARAMETERS }
+    enum class NotStartedReason { SUSPENDED, NO_SCRIPT, INVALID_SCRIPT, MISSING_PARAMETERS, INVALID_PARAMETERS }
 
     sealed interface Reply {
-        data class NotStarted(val reason: NotStartedReason, val missing: List<String> = emptyList()) : Reply
+        data class NotStarted(val reason: NotStartedReason, val missing: List<String> = emptyList(),
+            val fallbackBody: String? = null) : Reply
         /** Templates retain parameter references; actual values are only passed to the runtime. */
         data class Finished(val result: RunResult, val completed: List<Map<String, Any?>>,
             val failed: Map<String, Any?>?, val remaining: List<Map<String, Any?>>,
             val needsRelearn: Boolean, val accountingUncertain: Boolean = false) : Reply
     }
 
-    fun replay(script: PhoneSkillScript, values: Map<String, String>, enabled: Boolean,
+    fun replay(name: String, values: Map<String, String>,
         currentApps: List<PhoneSkillScript.App> = emptyList()): Reply {
-        if (!enabled) return Reply.NotStarted(NotStartedReason.SUSPENDED)
+        val saved = store.get(name)
+        if (saved.status.state == "suspended") return Reply.NotStarted(NotStartedReason.SUSPENDED)
+        val source = saved.script ?: return Reply.NotStarted(NotStartedReason.NO_SCRIPT, fallbackBody = saved.body)
+        val script = try { PhoneSkillScript.parse(source) } catch (_: IllegalArgumentException) {
+            return Reply.NotStarted(NotStartedReason.INVALID_SCRIPT)
+        }
+        val fingerprint = saved.readFingerprint
+        fun record(outcome: String, needsRelearn: Boolean) {
+            store.record(name, outcome, expectedReadFingerprint = fingerprint, needsRelearn = needsRelearn)
+        }
         val missing = script.parameters.map { it.name }.filter { it !in values }
         if (missing.isNotEmpty()) return Reply.NotStarted(NotStartedReason.MISSING_PARAMETERS, missing)
         val plan = try { script.bind(values) } catch (_: IllegalArgumentException) {
