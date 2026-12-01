@@ -312,6 +312,15 @@ class L2sMigrationTest {
         }
     }
 
+    @Test fun aRenamedBackingThatNamesAnotherGroupStaysReadable() {
+        val alternate = store.resolve(".l2s.a0001.0001")
+        assertSurvivingBackingKeepsNames { backing ->
+            Files.move(backing, File(root, "root/survivor").toPath())
+            link("root/survivor", "root/.l2s/${alternate.fileName}")
+        }
+        assertEquals("recoverable", String(Files.readAllBytes(alternate), Charsets.UTF_8))
+    }
+
     private fun assertSurvivingBackingKeepsNames(damage: (Path) -> Unit) {
         file("root/a", "recoverable")
         link("root/a", "root/b")
