@@ -111,6 +111,61 @@ class PhoneSkillStateMirrorTest {
         assertEquals("unowned fixture bytes", unowned.readText())
     }
 
+    @Test fun deletedNameCanBeReusedDirectlyAfterTheMirrorObstacleIsMoved() {
+        install()
+        val unowned = collide()
+        ioFailure { store().delete(document.name) }
+        val preserved = File(tmp.root, "preserved-mirror")
+        Files.move(unowned.parentFile.toPath(), preserved.toPath())
+        val listing = store().list()
+        assertTrue(listing.skills.isEmpty())
+        assertEquals(listOf(document.name), listing.archived)
+        val draft = store().putDraft(document.copy(display = "Reused name"), from)
+        store().accept(draft.id)
+        assertEquals("Reused name", store().get(document.name).document.display)
+        assertEquals("unowned fixture bytes", File(preserved, "keep.txt").readText())
+    }
+
+    @Test fun archivedNamesStayOccupiedWhileUnknownFilesRemain() {
+        install()
+        val unowned = collide()
+        ioFailure { store().delete(document.name) }
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertEquals("unowned fixture bytes", unowned.readText())
+        Files.move(unowned.parentFile.toPath(), File(tmp.root, "preserved-mirror").toPath())
+        for (file in listOf("notes.txt", "SKILL.md")) {
+            val external = guest(file).apply { writeText("external $file bytes") }
+            assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+                store().putDraft(document, from)
+            }.code)
+            assertEquals("external $file bytes", external.readText())
+            Files.delete(external.toPath())
+        }
+    }
+
+    @Test fun unmanagedEmptyDirectoriesAndDirectoryLinksAreNotReclaimed() {
+        store()
+        val dir = guest("")
+        assertTrue(dir.mkdirs())
+        assertEquals("changed", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertTrue(dir.isDirectory)
+        Files.delete(dir.toPath())
+        install()
+        store().delete(document.name)
+        val outside = tmp.newFolder("outside")
+        Files.createSymbolicLink(dir.toPath(), outside.toPath())
+        assertEquals("invalid", assertThrows(PhoneSkillProblem::class.java) {
+            store().putDraft(document, from)
+        }.code)
+        assertTrue(Files.isSymbolicLink(dir.toPath()))
+        assertTrue(outside.isDirectory)
+        assertTrue(outside.list()!!.isEmpty())
+    }
+
     @Test fun anOlderPendingStatusCommitsBeforeReportingItsRemainingMirrorFailure() {
         val original = install()
         val suspended = original.status.enable(false)
