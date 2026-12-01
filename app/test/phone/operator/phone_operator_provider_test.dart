@@ -37,11 +37,11 @@ class _Preference extends PhoneOperatorModelPreference {
 }
 
 class _Mux extends Fake implements DshMux {
-  final changes = StreamController<DshConnectionState>.broadcast(sync: true);
+  final changes = StreamController<DshConnectionState>.broadcast();
   @override
   DshConnectionState state = DshConnectionState.idle;
   @override
-  MuxGeneration? get generation => null;
+  MuxGeneration? generation;
   @override
   Stream<DshConnectionState> get states => changes.stream;
 }
@@ -49,9 +49,17 @@ class _Mux extends Fake implements DshMux {
 class _LocalClient extends Fake implements DshClient {
   @override
   final _Mux mux = _Mux();
-  final updates = StreamController<HostEvent>.broadcast(sync: true);
+  final updates = StreamController<HostEvent>.broadcast();
   @override
   Stream<HostEvent> get hostEvents => updates.stream;
+
+  void welcome(int number) {
+    // DshMux publishes the generation, connection state and host ready event in this order.
+    mux.generation = MuxGeneration(number, 'local', 'home');
+    mux.state = DshConnectionState.connected;
+    mux.changes.add(mux.state);
+    updates.add(const HostReadyEvent('local', 'home'));
+  }
 }
 
 void main() {
@@ -59,6 +67,7 @@ void main() {
 
   test(
     'remote chat selection leaves the local operator ready; local provider edits and connection loss revoke it',
+    // LocalConnectionController can publish its HTTP connection before the event stream's first welcome.
     () async {
       final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
       final registrations = <bool>[];
@@ -81,6 +90,15 @@ void main() {
         await container.read(phoneOperatorModelPreferenceProvider.future);
         container.listen(phoneOperatorBridgeProvider, (_, _) {});
         await container.pump();
+        expect(registrations, isEmpty);
+        client.mux.state = DshConnectionState.connecting;
+        client.mux.changes.add(client.mux.state);
+        await Future<void>.delayed(Duration.zero);
+        await container.pump();
+        expect(registrations, isEmpty);
+        client.welcome(1);
+        await Future<void>.delayed(Duration.zero);
+        await container.pump();
         expect(registrations, [true]);
         const receipt = PhoneOperatorRequestReceipt(
           requestId: 'local/1',
@@ -98,12 +116,19 @@ void main() {
         await container.pump();
         expect(registrations, [true]);
         client.updates.add(const SettingsUpdatedEvent('llm-deepseek', 2));
+        await Future<void>.delayed(Duration.zero);
         await container.pump();
         expect(registrations, [true, false, true]);
+        client.mux.generation = null;
         client.mux.state = DshConnectionState.reconnecting;
         client.mux.changes.add(client.mux.state);
+        await Future<void>.delayed(Duration.zero);
         await container.pump();
         expect(registrations, [true, false, true, false]);
+        client.welcome(2);
+        await Future<void>.delayed(Duration.zero);
+        await container.pump();
+        expect(registrations, [true, false, true, false, true]);
         final log = container.read(phoneOperatorRequestLogProvider);
         expect(log.take(191), isEmpty);
         expect(log.take(192), [receipt]);

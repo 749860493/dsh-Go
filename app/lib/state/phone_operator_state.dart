@@ -24,11 +24,6 @@ final phoneOperatorBridgeProvider = Provider<void>((ref) {
   if (local.isLoading || local.hasError || local.value == null) return;
   final client = local.value!.client;
   final generation = client.mux.generation;
-  bool usable(DshConnectionState state) =>
-      state != DshConnectionState.closed &&
-      state != DshConnectionState.unauthorized &&
-      state != DshConnectionState.reconnecting;
-  final wasUsable = usable(client.mux.state);
   PhoneOperatorBridge? bridge;
   void invalidate() {
     if (!ref.mounted) return;
@@ -36,11 +31,12 @@ final phoneOperatorBridgeProvider = Provider<void>((ref) {
     ref.invalidateSelf();
   }
 
-  final states = client.mux.states.listen((state) {
-    if (!identical(generation, client.mux.generation) || usable(state) != wasUsable) invalidate();
+  final states = client.mux.states.listen((_) {
+    if (!identical(generation, client.mux.generation)) invalidate();
   });
   ref.onDispose(() => unawaited(states.cancel()));
-  if (!wasUsable) return;
+  // The local HTTP client may be published before the first mux welcome establishes its generation.
+  if (generation == null) return;
   ref.watch(settingsProvider.select((s) => (s.apiKey, s.customProviderIds)));
   final preference = ref.watch(phoneOperatorModelPreferenceProvider);
   if (preference.isLoading || preference.hasError) return;
