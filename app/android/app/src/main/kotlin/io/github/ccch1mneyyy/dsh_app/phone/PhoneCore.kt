@@ -711,7 +711,7 @@ class PhoneCore(
                 val readRefused = readRefusal(out.screen, policy)
                 if (legacy) {
                     val shown = out.copy(screen = latestShown)
-                    lastOut = if (readRefused == null) shown else shown.copy(text = readRefused.message,
+                    lastOut = if (readRefused == null) shown else shown.copy(text = if (out.error) out.text else readRefused.message,
                         error = true, decision = "refused:${readRefused.rule}")
                     return RuntimeDispatch(if (readRefused == null) runtimeOutcome(out) else PlanOutcome.DENIED,
                         actual, readRefused?.message ?: out.text, observed.waitMs, observed.waitedFor,
