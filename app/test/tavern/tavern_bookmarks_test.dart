@@ -234,5 +234,7 @@ void main() {
     expect(find.byType(TavernBookmarksPage), findsNothing);
     expect(_line(3), findsOneWidget);
     expect(prefs.getString(key), saved);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
   });
 }
