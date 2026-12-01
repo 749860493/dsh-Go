@@ -2,6 +2,8 @@
 
 [中文](benchmark.md) · [Evaluation workflow](README.en.md)
 
+This document preserves the historical single-request benchmark. Its commands and report names refer to checkout `b4870a01768e46016852cb8c54b162a70755e24e`. The four historical resources are not regenerated with newer Core code. See the [same-task request strategy comparison](plan-benchmark.en.md) for the separately named current-Core baselines, regression entry points and batched plans.
+
 These JVM benchmarks feed deterministic device screens, accessibility events and scripted model requests through production `PhoneCore`. The 25 scenarios cover search, forms, toggles, paging, ads, slow navigation, continuous events, duplicate labels, keyboards, denied confirmations, handoffs, collection, background routing and text fallback boundaries. The default uses the baseline wait policy. See the [25-scenario wait comparison](wait-benchmark.en.md) for the production-waiter results. Neither establishes real-device speed or success rates.
 
 ## Running and reviewing the baseline

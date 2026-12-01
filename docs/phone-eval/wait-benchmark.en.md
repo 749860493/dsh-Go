@@ -2,6 +2,8 @@
 
 [中文](wait-benchmark.md) · [Scenarios and counter definitions](benchmark.en.md) · [Comparison tool](compare.en.md)
 
+This page is a historical result fixed at `b4870a01768e46016852cb8c54b162a70755e24e`; the commands below refer to that checkout. Core later changed its launch-wait entry point, so current regressions use separately named resources while these four historical tables remain byte-identical. See the [request strategy comparison](plan-benchmark.en.md) for current single-request and batched plans; changes across production versions are not attributed to the same optimization.
+
 The same 25 scenarios, model scripts, device event queues and goal assertions run with the baseline wait adapter and production `RuntimeWaiter`. Model requests, dispatches, confirmations, handoffs, user time, pure OCR boundary calls and output characters are identical per scenario. Shorter waits come with more captures; collection keeps the same total duration. All results use synthetic inputs and virtual time.
 
 ## Source and reproduction
