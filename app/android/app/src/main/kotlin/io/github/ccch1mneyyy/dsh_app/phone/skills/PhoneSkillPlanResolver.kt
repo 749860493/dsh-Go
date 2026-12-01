@@ -18,11 +18,17 @@ internal object PhoneSkillPlanResolver {
     }
 
     fun resolve(name: String, params: Map<String, Any?>, owner: PhoneTasks.Owner,
-                runs: PhoneSkillRuns, worker: Worker, onPrepared: ((PhonePlan) -> Unit)? = null): Either<String, PhonePlan> {
+                runs: PhoneSkillRuns, worker: Worker, onPrepared: ((PhonePlan) -> Unit)? = null): Either<String, PhonePlan> =
+        resolve(name, params, owner, runs, worker, { emptyList() }, onPrepared)
+
+    fun resolve(name: String, params: Map<String, Any?>, owner: PhoneTasks.Owner,
+                runs: PhoneSkillRuns, worker: Worker,
+                currentApps: (Set<String>) -> List<PhoneSkillScript.App>,
+                onPrepared: ((PhonePlan) -> Unit)?): Either<String, PhonePlan> {
         val invocation = PlanInvocation()
         try {
             return worker.prepare { store ->
-                when (val ready = PhoneSkillScriptReplay(store).prepare(name, params)) {
+                when (val ready = PhoneSkillScriptReplay(store).prepare(name, params, currentApps)) {
                     is PhoneSkillScriptReplay.Preparation.NotStarted -> Either.Left(ready.message)
                     is PhoneSkillScriptReplay.Preparation.Ready -> {
                         var use: PhoneSkillRuns.ScriptUse? = null
