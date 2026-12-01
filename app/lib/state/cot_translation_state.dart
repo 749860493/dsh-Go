@@ -67,8 +67,21 @@ bool reasoningNeedsTranslation(String text, String target) {
   if (words > cjk) return true;
   if (words < 2) return false;
 
-  // In a mostly Chinese block, an English passage can still be worth translating.
-  // Only prose supplies this extra offer. Code keeps the whole-block policy above.
+  // In a mostly Chinese block, only English prose supplies an extra offer.
+  var lines = _reasoningProseLines(text);
+  if (text.contains(r'$$') || text.contains(r'\[')) {
+    // Display formulas can span lines. Exclude code first so quoted delimiters
+    // cannot turn the English paragraph between two examples into a formula.
+    lines = LineSplitter.split(lines.join('\n').replaceAll(_reasoningDisplayMath, '\n'));
+  }
+  return lines.any(
+    (line) =>
+        _reasoningLatinPhrase.hasMatch(line) &&
+        _reasoningLatinWords.allMatches(line).length > _reasoningHan.allMatches(line).length,
+  );
+}
+
+Iterable<String> _reasoningProseLines(String text) sync* {
   String? fence;
   for (final line in LineSplitter.split(text)) {
     final marker = _reasoningFence.firstMatch(line);
@@ -82,13 +95,8 @@ bool reasoningNeedsTranslation(String text, String target) {
       continue;
     }
     if (fence != null) continue;
-    final prose = line.replaceAll(_reasoningCodeSpan, ' ');
-    if (_reasoningLatinPhrase.hasMatch(prose) &&
-        _reasoningLatinWords.allMatches(prose).length > _reasoningHan.allMatches(prose).length) {
-      return true;
-    }
+    yield line.replaceAll(_reasoningCodeSpan, ' ');
   }
-  return false;
 }
 
 final _reasoningHan = RegExp(r'\p{Script=Han}', unicode: true);
@@ -97,6 +105,7 @@ final _reasoningLatinWords = RegExp(r'\p{Script=Latin}+', unicode: true);
 final _reasoningLatinPhrase = RegExp(r'\p{Script=Latin}[ \t]+\p{Script=Latin}{2}', unicode: true);
 final _reasoningFence = RegExp(r'^ {0,3}(`{3,}|~{3,})');
 final _reasoningCodeSpan = RegExp(r'(`+).*?\1');
+final _reasoningDisplayMath = RegExp(r'(?<!\\)(?:\$\$.*?(?<!\\)\$\$|\\\[.*?(?<!\\)\\\])', dotAll: true);
 // A lone Greek letter (θ, α) or a letterlike symbol (µ, ℝ) is notation, not a
 // language; Greek words still are.
 final _reasoningOtherLetters = RegExp(
