@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:dsh_app/l10n/gen/app_localizations.dart';
 import 'package:dsh_app/ui/phone/phone_trace_self_check_panel.dart';
+import 'package:dsh_app/ui/theme/app_theme.dart';
 
 import 'phone_trace_self_check_test.dart' show report;
 
@@ -17,6 +18,7 @@ void main() {
   Future<void> mount(WidgetTester tester) async {
     await tester.pumpWidget(
       MaterialApp(
+        theme: buildLightTheme(),
         locale: const Locale('en'),
         localizationsDelegates: L10n.localizationsDelegates,
         supportedLocales: L10n.supportedLocales,
