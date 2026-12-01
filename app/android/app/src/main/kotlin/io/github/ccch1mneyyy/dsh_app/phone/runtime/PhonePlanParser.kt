@@ -9,11 +9,13 @@ class PlanParseException(val path: String, reason: String) : IllegalArgumentExce
 /** Model input only. No driver calls, schema coercion or execution-time validation. */
 object PhonePlanParser {
     const val MAX_STEPS = 30
-    const val MAX_TEXT_CHARS = 16_000
+    const val MAX_TEXT_CHARS = 2_000
+    const val MAX_BACKGROUND_TEXT_CHARS = 500
     const val MAX_SELECTOR_CHARS = 300
     const val MAX_TOTAL_TEXT_CHARS = 65_536
     const val MAX_DEPTH = 8
     const val MAX_CONDITION_ITEMS = 30
+    const val MAX_CONDITIONS = 256
     const val MAX_TIMEOUT_MS = 60_000L
     private val screenId = Regex("[sb][1-9][0-9]*")
 
@@ -29,6 +31,7 @@ object PhonePlanParser {
 
     private class Reader {
         private var textChars = 0
+        private var conditionCount = 0
         private var screen = PhoneScreen.MAIN
 
         fun parse(value: Any?): PhonePlan {
@@ -39,7 +42,7 @@ object PhonePlanParser {
                 else -> fail("plan.screen", "expected main or background")
             }
             val steps = array(plan["steps"], "plan.steps", MAX_STEPS)
-                .mapIndexed { index, step -> step(step, "plan.steps[$index]") }
+                .mapIndexed { index, item -> step(item, "plan.steps[$index]") }
             return PhonePlan(steps, screen)
         }
 
@@ -65,8 +68,12 @@ object PhonePlanParser {
                         else OpenTarget.Url(string(raw["url"], "$path.url", 2048)))
                 }
                 "tap" -> PlanAction.Tap(selector(raw["on"], "$path.on"), bool(raw, "long", path))
-                "type" -> PlanAction.Type(string(raw["text"], "$path.text", MAX_TEXT_CHARS, empty = true),
-                    optionalSelector(raw, path), bool(raw, "submit", path))
+                "type" -> {
+                    val max = if (screen == PhoneScreen.BACKGROUND) MAX_BACKGROUND_TEXT_CHARS else MAX_TEXT_CHARS
+                    val text = string(raw["text"], "$path.text", max, empty = true)
+                    if (screen == PhoneScreen.BACKGROUND && '\u0000' in text) fail("$path.text", "background input cannot contain NUL")
+                    PlanAction.Type(text, optionalSelector(raw, path), bool(raw, "submit", path))
+                }
                 "scroll" -> PlanAction.Scroll(when (string(raw["dir"], "$path.dir", 8)) {
                     "up" -> PhoneAction.Direction.UP
                     "down" -> PhoneAction.Direction.DOWN
@@ -119,6 +126,7 @@ object PhonePlanParser {
 
         private fun condition(value: Any?, path: String, depth: Int = 1): PlanCondition {
             if (depth > MAX_DEPTH) fail(path, "condition nested too deeply")
+            if (++conditionCount > MAX_CONDITIONS) fail(path, "too many conditions")
             val raw = obj(value, path, setOf("exists", "gone", "app", "changed", "text_equals", "any", "all"))
             if (raw.size != 1) fail(path, "condition needs exactly one operator")
             val (name, argument) = raw.entries.single()
@@ -133,7 +141,7 @@ object PhonePlanParser {
                 "text_equals" -> {
                     val text = obj(argument, "$path.text_equals", setOf("on", "text"))
                     PlanCondition.TextEquals(selector(text["on"], "$path.text_equals.on"),
-                        string(text["text"], "$path.text_equals.text", MAX_SELECTOR_CHARS, empty = true))
+                        string(text["text"], "$path.text_equals.text", MAX_TEXT_CHARS, empty = true))
                 }
                 else -> {
                     val conditions = array(argument, "$path.$name", MAX_CONDITION_ITEMS)

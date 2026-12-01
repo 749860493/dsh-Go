@@ -23,12 +23,17 @@ data class PlanStepResult(
     val waitMs: Long = 0,
     val waitedFor: WaitedFor = WaitedFor.NONE,
     val skipped: Boolean = false,
+    /** Collection output only; ordinary action messages must not copy input text here. */
+    val output: String? = null,
 ) {
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "step" to step, "do" to action, "resolved" to resolved?.toJson(),
         "resolve_ms" to resolveMs, "act_ms" to actMs, "wait_ms" to waitMs, "waited_for" to waitedFor.wire,
         "skipped" to skipped,
-    ).apply { if (textParameter != null) put("text_parameter", textParameter) }
+    ).apply {
+        if (textParameter != null) put("text_parameter", textParameter)
+        if (output != null) put("output", output)
+    }
 }
 
 data class PhonePlanResult(
@@ -38,11 +43,13 @@ data class PhonePlanResult(
     /** Same privacy-filtered screen text as the single-step tools. */
     val screen: String? = null,
     val steps: List<PlanStepResult> = emptyList(),
+    /** Existing action/refusal explanation; does not imply the action was retried. */
+    val message: String? = null,
 ) {
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "outcome" to outcome.wire, "stopped_at" to stoppedAt, "candidates" to candidates.map { it.toJson() },
         "screen" to screen, "steps" to steps.map { it.toJson() },
-    )
+    ).apply { if (message != null) put("message", message) }
 }
 
 fun PlanSelector.toJson(): Map<String, Any?> = when (this) {
