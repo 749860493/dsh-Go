@@ -82,7 +82,7 @@ class PhoneTraceStore(private val read: () -> String?, private val commit: (Stri
                     "steps" to steps.map { step ->
                         val item = step as? Map<*, *> ?: error("trace step")
                         linkedMapOf<String, Any?>("index" to number(item, "index")).apply {
-                            for (key in listOf("resolve_ms", "act_ms", "wait_ms")) if (item.containsKey(key)) put(key, number(item, key))
+                            for (key in listOf("resolve_ms", "act_ms", "wait_ms")) if (item.containsKey(key)) put(key, number(item, key, nullable = key != "resolve_ms"))
                             if (item.containsKey("waited_for")) put("waited_for", choice(item, "waited_for",
                                 setOf("expect", "expected", "condition", "stable", "settled", "timeout", "none")))
                         }

@@ -86,6 +86,30 @@ class PhoneTraceStoreTest {
         assertFalse(Json.write(value).contains("screen_text"))
     }
 
+    @Test fun unknownInterruptedStepTimingsSurviveReloads() {
+        var row: Map<String, Any?>? = null
+        PhoneTrace({ 110L }, { row = it }).call(null, null, "run", 100) { ToolOutput("stopped", true) }
+        val task = checkNotNull(row)
+        @Suppress("UNCHECKED_CAST")
+        val call = (task["calls"] as List<Map<String, Any?>>).single()
+        val step = mapOf("index" to 0L, "resolve_ms" to 2L, "act_ms" to null,
+            "wait_ms" to null, "waited_for" to "none")
+        val partial = task + ("calls" to listOf(call + ("steps" to listOf(step))))
+        var disk: String? = null
+        val store = PhoneTraceStore({ disk }, { disk = it; true })
+        assertTrue(store.append(partial))
+        val reloaded = PhoneTraceStore({ disk }, { true }).all().single()
+        @Suppress("UNCHECKED_CAST")
+        val restoredCall = (reloaded["calls"] as List<Map<String, Any?>>).single()
+        @Suppress("UNCHECKED_CAST")
+        val restoredStep = (restoredCall["steps"] as List<Map<String, Any?>>).single()
+        assertEquals(2L, restoredStep["resolve_ms"])
+        for (key in listOf("act_ms", "wait_ms")) {
+            assertTrue(restoredStep.containsKey(key))
+            assertNull(restoredStep[key])
+        }
+    }
+
     @Test fun corruptStorageIsReportedWithoutReplacingIt() {
         var writes = 0
         val store = PhoneTraceStore({ "broken" }, { writes++; true })
