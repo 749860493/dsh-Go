@@ -1285,14 +1285,21 @@ class PhoneCore(
      * committed. This also covers post-action and stale-refresh frames, not just screen(). */
     private fun returnedScreen(driver: PhoneDriver, snapshot: ScreenSnapshot, owner: PhoneTasks.Owner,
                                policy: PhonePolicies = env.policies()): ScreenSnapshot {
+        val readable = !snapshot.secure && safety.checkReadSources(policy,
+            snapshot.readPackages + listOfNotNull(snapshot.packageName)) == null
+        val frame = if (readable) driver.runtimeFrame(snapshot.id) else null
+        return publishReturnedScreen(driver, snapshot, owner, policy, frame)
+    }
+
+    private fun publishReturnedScreen(driver: PhoneDriver, snapshot: ScreenSnapshot, owner: PhoneTasks.Owner,
+                                     policy: PhonePolicies, frame: RuntimeFrame?): ScreenSnapshot {
         val shown = safety.filterScreen(snapshot, policy)
         if (!current(owner)) throw InterruptedException()
         if (shown === snapshot) driver.acceptVisualObservation(shown.id)
         val readable = !snapshot.secure && safety.checkReadSources(policy,
             snapshot.readPackages + listOfNotNull(snapshot.packageName)) == null
-        val frame = if (readable) driver.runtimeFrame(shown.id) else null
         synchronized(runtimeFrames) {
-            if (frame == null) runtimeFrames.remove(driver.screen)
+            if (!readable || frame == null) runtimeFrames.remove(driver.screen)
             else runtimeFrames[driver.screen] = SeenFrame(owner, frame.copy(snapshot = shown))
         }
         observedScreen = owner to driver.screen
@@ -1372,32 +1379,28 @@ class PhoneCore(
                 addAll(snap.readPackages)
             }
         }
+        // Finish metadata access before freezing the one policy used for this whole batch.
+        // A final page alone cannot authorize the earlier pages represented in its body.
+        val collectedFrame = collectedScreen?.let { driver.runtimeFrame(it.id) }
         val readPolicy = env.policies()
+        fun publish(snapshot: ScreenSnapshot) = publishReturnedScreen(driver, snapshot, owner, readPolicy, collectedFrame)
         safety.checkReadSources(readPolicy, sources)?.let { readRefusal.compareAndSet(null, it) }
         readRefusal.get()?.let {
             return Out(it.message, error = true, app = pkg, summary = summary, decision = "refused:${it.rule}",
-                screen = if (runtime) collectedScreen?.let { snapshot -> returnedScreen(driver, snapshot, owner, readPolicy) } else null)
+                screen = if (runtime) collectedScreen?.let(::publish) else null)
         }
         if (collectedScreen?.secure == true) {
-            val shown = if (runtime) returnedScreen(driver, collectedScreen, owner, readPolicy) else safety.filterScreen(collectedScreen, readPolicy)
+            val shown = if (runtime) publish(collectedScreen) else safety.filterScreen(collectedScreen, readPolicy)
             return Out(shown.text, error = true, app = pkg, summary = summary,
                 decision = if (runtime) "refused:secure" else "refused:read", screen = shown.takeIf { runtime })
         }
         r.rejection?.let { rejection ->
             return Out(r.stopReason, error = true,
-                screen = collectedScreen?.let { returnedScreen(driver, it, owner, readPolicy) },
+                screen = collectedScreen?.let(::publish),
                 app = pkg, summary = summary,
                 decision = if (rejection == CollectRejection.UNAVAILABLE) "unavailable" else "refused:collect")
         }
-        val screen = collectedScreen?.let { returnedScreen(driver, it, owner, readPolicy) }
-        // Metadata publication may run after the first policy snapshot. Earlier pages still
-        // belong to this body even when the last observation comes from another application.
-        val finalPolicy = env.policies()
-        val finalScreen = screen?.let { safety.filterScreen(it, finalPolicy) }
-        safety.checkReadSources(finalPolicy, sources)?.let {
-            return Out(it.message, error = true, screen = finalScreen, app = pkg, summary = summary,
-                decision = "refused:${it.rule}", readSources = sources.filterNotNull().toSet())
-        }
+        val finalScreen = collectedScreen?.let(::publish)
         val text = buildString {
             // l10n:keep agent tool result
             append("收集到 ${r.items.size} 条（翻了 ${r.pages} 页，停下原因：${r.stopReason}）：\n")
