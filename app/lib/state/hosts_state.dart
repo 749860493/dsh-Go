@@ -95,10 +95,11 @@ final secretStoreProvider = Provider<SecretStore>((ref) => SecureSecretStore());
 // ── Saved SSH hosts ──────────────────────────────────────────────────────────
 
 class HostsState {
-  const HostsState({this.ssh = const [], this.loaded = false});
+  const HostsState({this.ssh = const [], this.loaded = false, this.readError});
 
   final List<SshHostConfig> ssh;
   final bool loaded;
+  final AsyncError<Never>? readError;
 
   SshHostConfig? sshById(String id) {
     for (final h in ssh) {
@@ -129,9 +130,12 @@ class HostsController extends Notifier<HostsState> {
     final String? raw;
     try {
       raw = (await SharedPreferences.getInstance()).getString(prefsKey);
-    } catch (_) {
-      // An unreadable store may still contain hosts. Never write from an empty guess.
-      if (owner.mounted) _loadAttempt = null;
+    } catch (error, stack) {
+      // An unreadable store may still contain hosts. Keep that distinct from a missing host.
+      if (owner.mounted) {
+        _loadAttempt = null;
+        state = HostsState(readError: AsyncError(error, stack));
+      }
       return;
     }
 

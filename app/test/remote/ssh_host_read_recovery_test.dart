@@ -56,7 +56,19 @@ void main() {
     expect(connection.isLoading, isFalse);
   });
 
-  for (final entry in ['native shortcut', 'web shortcut', 'host list']) {
+  test('retrying the SSH connection reads recovered metadata before looking up a link', () async {
+    final host = HostRef.ssh(_host.id);
+    final container = ProviderContainer(overrides: [hostLinkProvider.overrideWith((ref, host) => null)]);
+    addTearDown(container.dispose);
+    store.unavailable = true;
+    await container.read(hostsProvider.notifier).ready;
+    store.unavailable = false;
+    container.read(remoteConnectionProvider(host).notifier).retry();
+    await Future<void>.delayed(Duration.zero);
+    expect(container.read(hostsProvider).sshById(_host.id)?.name, _host.name);
+  });
+
+  for (final entry in ['native shortcut', 'web shortcut', 'host list', 'retry from the host list']) {
     testWidgets('$entry re-reads saved hosts after a failed initial load without editing', (tester) async {
       for (final name in ['dsh/shortcuts', 'dsh/share']) {
         final channel = MethodChannel(name);
@@ -84,13 +96,25 @@ void main() {
       await container.read(hostsProvider.notifier).ready;
       expect(container.read(hostsProvider).loaded, isFalse);
       store.unavailable = false;
+      final retryInPlace = entry == 'retry from the host list';
+      if (retryInPlace) {
+        // Keep only this preferences key unreadable while the rest of the page loads.
+        await (await SharedPreferences.getInstance()).setInt(HostsController.prefsKey, 1);
+      }
       page.value = switch (entry) {
         'native shortcut' => const SystemEntryHost(),
         'web shortcut' => const WebEntryHost(),
         _ => const RemoteScreen(),
       };
       await pumpFrames(tester);
-      if (entry != 'host list') {
+      if (retryInPlace) {
+        final prefs = await SharedPreferences.getInstance();
+        await prefs.setString(HostsController.prefsKey, jsonEncode([_host.toJson()]));
+        final retry = find.byKey(const ValueKey('retry-ssh-host-list'));
+        await tester.ensureVisible(retry);
+        await tester.tap(retry);
+        await pumpFrames(tester);
+      } else if (entry.endsWith('shortcut')) {
         await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
           'dsh/shortcuts',
           const StandardMethodCodec().encodeMethodCall(
