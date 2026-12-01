@@ -370,7 +370,7 @@ internal object PhoneSkillScriptCompiler {
     private fun privateFingerprints(value: String): List<ValueFingerprint> {
         val normalized = Normalizer.normalize(value, Normalizer.Form.NFKC)
         val plain = listOf(value, value.trim(), normalized, normalized.trim()).filter(String::isNotEmpty).distinct()
-        return (plain.map(::fingerprint) + plain.flatMap { input ->
+        return (plain.map { fingerprint(fold(it)).copy(folded = true) } + plain.flatMap { input ->
             val encoded = URLEncoder.encode(input, Charsets.UTF_8.name())
             if (encoded == input) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
                 .map { fingerprint(fold(it)).copy(folded = true) }
