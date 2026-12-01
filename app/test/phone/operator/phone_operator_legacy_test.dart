@@ -79,7 +79,7 @@ void main() {
       );
       expect(result.completed, isFalse);
       expect(result.reason, contains('unknown'));
-      expect(result.collected, [rows]);
+      expect(result.collected, [receipt]);
       expect(result.screen.text, withScreen ? updated : cart);
       expect(calls, ['collect', 'screen']);
     }
@@ -87,6 +87,7 @@ void main() {
 
   test('cancelling after a collection poll preserves data and the latest observation', () async {
     const rows = '1. 第一页条目\n2. 第二页条目';
+    const receipt = '收集到 2 条（翻了 2 页，停下原因：已到列表末尾）：\n$rows';
     final task = PhoneOperatorCancellation();
     final pendingRead = Completer<PhoneOperatorToolOutput>();
     final asked = Completer<void>();
@@ -95,7 +96,7 @@ void main() {
       call: (name, args) {
         calls.add(name);
         if (name == 'collect') {
-          return Future.value(PhoneOperatorToolOutput('收集到 2 条（翻了 2 页，停下原因：已到列表末尾）：\n$rows\n\n$cart'));
+          return Future.value(PhoneOperatorToolOutput('$receipt\n\n$cart'));
         }
         asked.complete();
         return pendingRead.future;
@@ -112,7 +113,7 @@ void main() {
     scheduleMicrotask(task.cancel);
     final result = await pending;
     expect(result.outcome, PhoneOperatorOutcome.stopped);
-    expect(result.data, rows);
+    expect(result.data, receipt);
     expect(result.screen.text, updated);
     expect(calls, ['collect', 'screen']);
   });
@@ -429,15 +430,44 @@ void main() {
     );
   });
 
-  test('a successful collect returns its rows as data separated from the current screen', () async {
-    final h = Harness([PhoneOperatorToolOutput('收集到 2 条（翻了 2 页，停下原因：已到列表末尾）：\n1. 第一页条目\n2. 第二页条目\n\n$updated')]);
-    final r = await h.run('{"do":"collect","on":{"role":"list"},"max_pages":3}');
-    expect(r.outcome, PhoneOperatorOutcome.done);
-    expect(h.calls.single.$1, 'collect');
-    expect(h.calls.single.$2, {'screen': 's1', 'list': 4, 'max_pages': 3});
-    expect(r.data, '1. 第一页条目\n2. 第二页条目');
-    expect(r.screen.text, updated);
-  });
+  test(
+    'a successful collect preserves its native stop reason and rows as data, separate from screen evidence',
+    () async {
+      const header = '收集到 2 条（翻了 3 页，停下原因：没有读到更多条目，可能已经到底）：';
+      const receipt = '$header\n1. 第一页条目\n2. 第二页条目';
+      final h = Harness([PhoneOperatorToolOutput('$receipt\n\n$updated')]);
+      final inputs = <Map<String, Object?>>[];
+      final result = await runPhoneOperator(
+        goal: '返回采集停止原因和条目',
+        initialScreen: PhoneOperatorScreen(cart),
+        execute: h.legacy.execute,
+        cancellation: h.cancel,
+        maxSteps: 4,
+        timeBudget: const Duration(seconds: 2),
+        request: (_, context, _) {
+          inputs.add(jsonDecode(context) as Map<String, Object?>);
+          return Stream.value(
+            inputs.length == 1
+                ? '{"do":"collect","on":{"role":"list"},"max_pages":3}\n'
+                : '${jsonEncode({
+                    'done': true,
+                    'evidence': [header],
+                  })}\n',
+          );
+        },
+      );
+      expect(h.calls.single.$1, 'collect');
+      expect(h.calls.single.$2, {'screen': 's1', 'list': 4, 'max_pages': 3});
+      expect(inputs.last['collected_data'], [receipt]);
+      expect(result.collected, [receipt]);
+      expect(result.message, contains('采集数据（资料）：\n$receipt'));
+      expect(result.completed, isFalse);
+      expect(result.evidence, isEmpty);
+      expect(result.steps.single, contains('→ done'));
+      expect(result.screen.text, updated);
+    },
+  );
+
   test('postcondition re-resolves an original observed id by its unique literal on the post-screen', () async {
     final h = Harness([PhoneOperatorToolOutput(updated)]);
     final r = await h.run('{"do":"key","key":"back","expect":{"gone":{"screen":"s1","id":3}}}');
@@ -456,11 +486,12 @@ void main() {
   test('a completed collection survives a user interjection in the same native receipt', () async {
     const words = '用户插话：「先停一下」\n\n用户插话：「把已有结果给我」';
     const rows = '1. 第一页条目\n2. 结束符号」';
-    final h = Harness([PhoneOperatorToolOutput('$words\n\n收集到 2 条（翻了 2 页，停下原因：已到列表末尾）：\n$rows\n\n$updated')]);
+    const receipt = '收集到 2 条（翻了 2 页，停下原因：已到列表末尾）：\n$rows';
+    final h = Harness([PhoneOperatorToolOutput('$words\n\n$receipt\n\n$updated')]);
     final r = await h.run('{"do":"collect","on":{"role":"list"}}');
     expect(r.outcome, PhoneOperatorOutcome.stopped);
     expect(r.detail, words);
-    expect(r.data, rows);
+    expect(r.data, receipt);
     expect(r.screen.text, updated);
     expect(h.calls.map((call) => call.$1), ['collect']);
   });
