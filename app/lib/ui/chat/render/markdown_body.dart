@@ -606,7 +606,7 @@ class MarkdownBody extends StatefulWidget {
   /// bold as their delimiter arrives, so columns do not change on completion.
   static String _prepareMarkdown(String text, {required bool repairBareViews, bool streaming = false}) {
     final repaired = repairBareViews ? fenceBareDshUiViews(text) : text;
-    return prepareTables(normalizeMath(repaired, streaming: streaming));
+    return prepareTables(normalizeMath(normalizeWindowsMarkdownPaths(repaired), streaming: streaming));
   }
 
   static InlineSpan _inlineCodeBuilder(BuildContext context, String code, TextStyle style, InlineCodeStyle codeStyle) =>

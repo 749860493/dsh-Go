@@ -1,4 +1,5 @@
 import 'package:dsh_app/ui/chat/render/markdown_body.dart';
+import 'package:dsh_app/ui/chat/render/markdown_prepare.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:gpt_markdown/plusparse/plusparse.dart';
 
@@ -45,6 +46,29 @@ void main() {
       ('https://example.test/a(1).png', 'a.b'),
       ('E:/work/a(1).png', null),
     ]);
+  });
+
+  test('a printed link in literal content stays intact alongside a real link', () {
+    const example = r'![sample](D:\work\.cache\a.png)';
+    const image = r'![real](E:\work\.tmp\b.png)';
+    for (final literal in [
+      '- ```md\n\n  $example\n  ```',
+      '<pre>\n\n$example\n</pre>',
+      '<code>$example</code>',
+      '[website](https://example.test "sample $example")',
+      '[website](https://example.test\n"sample $example")',
+      r'\['
+          '\n$example\n'
+          r'\]',
+    ]) {
+      final cache = StreamingMarkdownPreparation(MarkdownBody.prepareSource);
+      final raw = '$literal\n\n$image';
+      for (var end = 1; end <= raw.length; end++) {
+        final prefix = raw.substring(0, end);
+        expect(cache.prepare(prefix), MarkdownBody.prepareSource(prefix), reason: prefix);
+      }
+      expect(cache.prepare(raw), '$literal\n\n![real](E:/work/.tmp/b.png)');
+    }
   });
 
   test('streaming holds an unfinished image and uses its full path once closed', () {

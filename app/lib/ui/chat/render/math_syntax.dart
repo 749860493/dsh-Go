@@ -14,6 +14,8 @@
 //   literal dollar.
 
 import 'package:flutter/foundation.dart';
+import 'package:gpt_markdown/plusparse/html_tags.dart' as html;
+import 'package:gpt_markdown/plusparse/scanner.dart' show listMarkerAt, unquoted;
 
 /// Info string of the fence that stands in for a display formula still
 /// streaming in (its closing `$$` / `\]` has not arrived): the code builder
@@ -31,7 +33,14 @@ String normalizeMath(String source, {bool streaming = false}) {
   final bracket = streaming ? source.lastIndexOf(r'\[') : -1;
   // One `$` pairs with nothing; a streaming `\[` may still need its pending fence.
   if (bracket < 0 && (dollar < 0 || source.indexOf(r'$') == dollar)) return source;
-  return _MathScanner(source, streaming).run(bracket > dollar ? bracket : dollar);
+  return _MarkdownScanner(source, streaming).run(bracket > dollar ? bracket : dollar);
+}
+
+/// Protects drive-absolute Markdown destinations from CommonMark punctuation
+/// unescaping. The scan shares the maths preparer's code-span and fence rules.
+String normalizeWindowsMarkdownPaths(String source) {
+  if (!source.contains(r':\') || !source.contains(']')) return source;
+  return _MarkdownScanner(source, false).run(source.length - 1, windowsPaths: true);
 }
 
 /// Whether the `$` at [open] starts inline maths, and where its closing `$`
@@ -75,8 +84,8 @@ bool _readsAsPrices(String body) {
   return !body.contains(RegExp(r'[\\^_{}=+<>]'));
 }
 
-class _MathScanner {
-  _MathScanner(this.text, this.streaming);
+class _MarkdownScanner {
+  _MarkdownScanner(this.text, this.streaming);
 
   final String text;
   final bool streaming;
@@ -84,7 +93,7 @@ class _MathScanner {
 
   int get _n => text.length;
 
-  String run(int lastOpener) {
+  String run(int lastOpener, {bool windowsPaths = false}) {
     var i = 0;
     // Keep unchanged spans in the source until a delimiter really changes.
     var copiedTo = 0;
@@ -105,7 +114,13 @@ class _MathScanner {
           atLineStart = true;
           continue;
         }
-        final opens = _Fence.open(line);
+        if (windowsPaths && _indentedCode.hasMatch(line)) {
+          i = lineEnd < _n ? lineEnd + 1 : _n;
+          atLineStart = true;
+          continue;
+        }
+        final listItem = windowsPaths ? listMarkerAt(unquoted(line)) : null;
+        final opens = _Fence.open(listItem?.content ?? line);
         if (opens != null) {
           fence = opens;
           i = lineEnd < _n ? lineEnd + 1 : _n;
@@ -125,8 +140,46 @@ class _MathScanner {
         i = end;
         continue;
       }
+      if (windowsPaths && c == 0x3C) {
+        if (text.startsWith('<!--', i)) {
+          final end = text.indexOf('-->', i + 4);
+          i = end < 0 ? _n : end + 3;
+          continue;
+        }
+        final tag = html.htmlTagAt(text, i);
+        if (tag != null) {
+          final syntax = html.MarkdownHtml.defaults[tag.name];
+          i = tag.end;
+          if (!tag.closing && !tag.isVoid && syntax != null && html.htmlContentIsRaw(syntax)) {
+            i = html.matchingCloseTag(text, tag.name, i, nested: false)?.end ?? _n;
+          }
+          continue;
+        }
+      }
+      if (windowsPaths && c == _openBracket) {
+        final link = _markdownTargetAt(i, lineStart);
+        if (link != null) {
+          if (link.windows && !link.multiline) {
+            _out
+              ..write(text.substring(copiedTo, link.start))
+              ..write(text.substring(link.start, link.end).replaceAll(r'\', '/'));
+            copiedTo = link.end;
+          }
+          // Also skip a non-Windows link's destination and quoted title.
+          if (link.multiline) lineStart = text.lastIndexOf('\n', link.next - 1) + 1;
+          i = link.next;
+          continue;
+        }
+      }
       if (c == _backslash && i + 1 < _n) {
         final next = text.codeUnitAt(i + 1);
+        if (windowsPaths && (next == _openBracket || next == 0x28)) {
+          final end = text.indexOf(next == _openBracket ? r'\]' : r'\)', i + 2);
+          if (end >= 0) {
+            i = end + 2;
+            continue;
+          }
+        }
         if (next == _openBracket && streaming && !text.contains(r'\]', i + 2)) {
           _out.write(text.substring(copiedTo, i));
           _pending(i, 2, lineStart);
@@ -140,6 +193,10 @@ class _MathScanner {
         if (i + 1 < _n && text.codeUnitAt(i + 1) == _dollar) {
           final end = _displayCloser(i + 2);
           if (end != -1) {
+            if (windowsPaths) {
+              i = end + 2;
+              continue;
+            }
             _out
               ..write(text.substring(copiedTo, i))
               ..write(r'\[')
@@ -159,6 +216,10 @@ class _MathScanner {
         }
         final end = inlineDollarCloser(text, i);
         if (end != -1) {
+          if (windowsPaths) {
+            i = end + 1;
+            continue;
+          }
           _out
             ..write(text.substring(copiedTo, i))
             ..write(r'\(')
@@ -174,6 +235,55 @@ class _MathScanner {
     if (copiedTo == 0) return text;
     _out.write(text.substring(copiedTo));
     return _out.toString();
+  }
+
+  // Protect quoted titles, including a title on a continuation line. Only
+  // complete, single-line Windows targets are rewritten by the caller.
+  ({int start, int end, int next, bool windows, bool multiline})? _markdownTargetAt(int at, int lineStart) {
+    final label = _linkStart.matchAsPrefix(text, at);
+    if (label == null) return null;
+    final definition = label[2] == ':';
+    if (definition) {
+      final name = label[1]!;
+      if (name.trim().isEmpty ||
+          name.startsWith('^') ||
+          name.length > 999 ||
+          !_definitionIndent.hasMatch(text.substring(lineStart, at))) {
+        return null;
+      }
+    }
+    final angle = label[3] != null;
+    final start = label.end;
+    final windows = _windowsDrive.matchAsPrefix(text, start) != null;
+    var end = start;
+    var depth = 0;
+    while (end < _n) {
+      final c = text.codeUnitAt(end);
+      if (c == _newline || c == 0x0D) break;
+      if (!windows && c == _backslash && end + 1 < _n) {
+        end += 2;
+        continue;
+      }
+      if (angle) {
+        if (c == 0x3C || c == 0x3E) break;
+      } else {
+        if (c <= 0x20 || (c == 0x29 && depth == 0)) break;
+        if (c == 0x28) depth++;
+        if (c == 0x29) depth--;
+      }
+      end++;
+    }
+    if (depth != 0 || (angle && !text.startsWith('>', end))) return null;
+    final after = angle ? end + 1 : end;
+    final tail = (definition ? _definitionEnd : _linkEnd).matchAsPrefix(text, after);
+    if (tail == null) return null;
+    return (
+      start: start,
+      end: end,
+      next: tail.end,
+      windows: windows,
+      multiline: label[0]!.contains('\n') || tail[0]!.contains('\n'),
+    );
   }
 
   int _lineEnd(int from) {
@@ -295,6 +405,22 @@ class _Fence {
     return run.codeUnitAt(0) == char && run.length >= length;
   }
 }
+
+final _linkStart = RegExp(r'\[((?:\\[^\r\n]|[^\[\]\\\r\n])*)\]([(:])[ \t]*(?:\r?\n[ \t]*)?(<)?');
+final _indentedCode = RegExp(r'^(?: {0,3}>[ \t]?)*(?: {4}| {0,3}\t)');
+final _definitionIndent = RegExp(r'^(?: {0,3}>[ \t]?)* {0,3}$');
+final _windowsDrive = RegExp(r'[A-Za-z]:\\');
+const _optionalTitle =
+    r'''(?:(?:[ \t]*\r?\n[ \t]*|[ \t]+)(?:"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|\((?:\\.|[^()\\])*\)))?[ \t]*''';
+final _linkEnd = RegExp(
+  '$_optionalTitle'
+  r'\)',
+);
+final _definitionEnd = RegExp(
+  '$_optionalTitle'
+  r'(?=\r?$)',
+  multiLine: true,
+);
 
 const _dollar = 0x24;
 const _backslash = 0x5C;
