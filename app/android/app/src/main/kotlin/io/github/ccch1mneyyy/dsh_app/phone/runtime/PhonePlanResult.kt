@@ -16,6 +16,11 @@ data class LocalActionResult(
     val label: String,
     val outcome: PlanOutcome? = null,
     val closed: Boolean? = null,
+    /** Present only for a verified close during the parent step's wait. */
+    val resolved: PlanSelector.Literal? = null,
+    val packageName: String? = null,
+    /** Zero-based position of the actual auxiliary dispatch in the task trace. */
+    val traceIndex: Int? = null,
 )
 
 data class PlanStepResult(

@@ -61,7 +61,11 @@ class PhoneLocalDismissTest {
         var launches = 0
         var collections = 0
         var collectSources = setOf("sample.app")
+        var dismissalPackage: String? = "sample.app"
+        val recorded = mutableListOf<PhonePlanResult>()
         var last: ToolOutput? = null
+        var toolCalls = 0
+        var outputChars = 0
         val driver = Driver()
 
         inner class Driver : PhoneDriver {
@@ -69,6 +73,7 @@ class PhoneLocalDismissTest {
             var nodes = listOf(button("Continue"))
             var latest: RuntimeFrame? = null
             var counter = 0
+            var captures = 0
             val waiting = RuntimeDriverWait()
             val waitLimits = mutableListOf<Long>()
             var defaultWaitMs = 1000L
@@ -76,6 +81,7 @@ class PhoneLocalDismissTest {
             override fun availability() = Availability(true)
             override fun foregroundPackage() = "sample.app"
             private fun capture(id: String = "s${++counter}"): RuntimeFrame {
+                captures++
                 val root = UiNode(bounds = bounds, children = nodes)
                 val windows = listOf(UiWindow(1, WindowKind.APP, "sample.app", null, bounds, root))
                 fun visits(node: UiNode): Long = 1 + node.children.sumOf(::visits)
@@ -138,13 +144,16 @@ class PhoneLocalDismissTest {
 
             override fun target(screenId: String, elementId: Int): TargetInfo? {
                 val element = runtimeFrame(screenId)?.formatted?.element(elementId) ?: return null
-                return TargetInfo(screenId, elementId, element.role, element.label, "sample.app", "Sample",
-                    element.password, element.secret, element.editable, element.viewId)
+                return TargetInfo(screenId, elementId, element.role, element.label,
+                    if (element.label == "Skip") dismissalPackage else "sample.app", "Sample",
+                    element.password, element.secret, element.editable, element.viewId,
+                    inputLabel = element.label.takeIf { element.editable })
             }
 
             override fun perform(action: PhoneAction): ActionResult {
                 val label = when (action) {
                     is PhoneAction.Tap -> checkNotNull(target(action.screenId, action.elementId)).label
+                    is PhoneAction.Type -> checkNotNull(target(action.screenId, action.elementId)).label
                     else -> error("Unexpected action $action")
                 }
                 val before = runtimeBaseline()
@@ -177,6 +186,8 @@ class PhoneLocalDismissTest {
             override fun policies() = policyRead?.invoke() ?: policies
             override fun isLocked() = false
             override fun nowMs() = clock.nowMs()
+            override fun recordPlanRun(owner: PhoneTasks.Owner, plan: PhonePlan, result: PhonePlanResult,
+                                       traceStart: Int?, traceEnd: Int?) { recorded += result }
             override fun driver(screen: PhoneScreen) = driver
             override fun driver(screen: PhoneScreen, owner: PhoneTasks.Owner) = ledger.bind(driver, owner)
             override fun gate() = object : UserGate {
@@ -209,13 +220,124 @@ class PhoneLocalDismissTest {
 
         fun run(step: Map<String, Any?>): PhonePlanResult = call(PhoneToolCatalog.RUN,
             mapOf("steps" to listOf(step))).nativePlanResult!!
-        fun call(name: String, args: Map<String, Any?>) = core.call(name, args).also { last = it }
+        fun call(name: String, args: Map<String, Any?>) = core.call(name, args).also {
+            toolCalls++; outputChars += it.text.length; last = it
+        }
         override fun close() = worker.shutdown()
     }
 
     private fun exists(text: String) = mapOf("exists" to mapOf("text" to text))
     private fun tap(expect: Map<String, Any?> = exists("Ready"), timeoutMs: Long = 1000) = mapOf(
         "do" to "tap", "on" to mapOf("text" to "Continue"), "expect" to expect, "timeout_ms" to timeoutMs)
+
+    private fun closedSkip(traceIndex: Int) = LocalActionResult("Skip", PlanOutcome.DONE, true,
+        PlanSelector.Literal(text = "Skip", viewId = "sample.app:id/skip", role = "button"), "sample.app", traceIndex)
+
+    @Test fun verifiedDismissalRecordsTheActualTargetAndDispatchInsideItsParentStep() {
+        Fixture().use { f ->
+            val result = f.run(tap())
+            val action = result.steps.single().localActions.single()
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(PlanSelector.Literal(text = "Skip", viewId = "sample.app:id/skip", role = "button"), action.resolved)
+            assertEquals("sample.app", action.packageName)
+            assertEquals(1, action.traceIndex)
+            assertEquals(listOf(1), result.steps.map { it.step })
+            assertEquals(result, f.recorded.single())
+            assertFalse(result.toJson().toString().contains("sample.app:id/skip"))
+        }
+    }
+
+    @Test fun aDismissalWithAnUnknownTargetPackageDoesNotBorrowTheForegroundIdentity() {
+        Fixture().use { f ->
+            f.dismissalPackage = null
+            val action = f.run(tap()).steps.single().localActions.single()
+            assertEquals(true, action.closed)
+            assertNotNull(action.resolved)
+            assertNull(action.packageName)
+            assertEquals(1, action.traceIndex)
+        }
+    }
+
+    @Test fun auxiliaryDismissalKeepsTheOriginalTargetClassificationAndInputName() {
+        Fixture().use { f ->
+            f.driver.nodes = listOf(UiNode(ref = 7, className = "android.widget.EditText", hint = "Query",
+                editable = true, bounds = Box(0, 10, 300, 50)))
+            val result = f.run(mapOf("do" to "type", "on" to mapOf("role" to "input"),
+                "text" to "private search", "expect" to exists("Ready")))
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(false, result.steps.single().targetSensitive)
+            assertEquals("Query", result.steps.single().inputLabel)
+            assertEquals("type", result.steps.single().action)
+            assertEquals(1, result.steps.single().localActions.size)
+        }
+    }
+
+    @Test fun revokingTheDismissedOverlayOnlyClearsItsRawLocator() {
+        Fixture().use { f ->
+            f.dismissalPackage = "overlay.app"
+            f.afterTap = { label ->
+                f.driver.nodes = if (label == "Continue") popup() else page()
+                if (label == "Ready") f.policies = f.policies.copy(denyPackages = listOf("overlay.app"))
+            }
+            val out = f.call(PhoneToolCatalog.RUN, mapOf("steps" to listOf(tap(),
+                mapOf("do" to "tap", "on" to mapOf("text" to "Ready")))))
+            val result = checkNotNull(out.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(listOf("Continue", "Skip", "Ready"), f.tapped)
+            val action = result.steps.first().localActions.single()
+            assertEquals(true, action.closed)
+            assertEquals("overlay.app", action.packageName)
+            assertEquals(1, action.traceIndex)
+            assertNull(action.resolved)
+            assertNull(f.recorded.single().steps.first().localActions.single().resolved)
+        }
+    }
+
+    @Test fun refusingAnAuxiliaryCloseKeepsTheSuccessfulOpenReceipt() {
+        Fixture().use { f ->
+            f.answer = { Decision.DENY }
+            val out = f.call(PhoneToolCatalog.OPEN, mapOf("app" to "sample.app"))
+            assertTrue(out.isError)
+            assertEquals(1, f.launches)
+            assertTrue(f.tapped.isEmpty())
+            assertTrue(out.text, out.text.contains("opened"))
+            val action = out.nativePlanResult!!.steps.single().localActions.single()
+            assertNull(action.closed)
+            assertNull(action.resolved)
+            assertNull(action.packageName)
+            assertNull(action.traceIndex)
+        }
+    }
+
+    @Test fun localDismissalAvoidsOneCallerRoundTripForTheSameDelayedPopup() {
+        fun execute(automatic: Boolean): List<Long> = Fixture().use { f ->
+            f.policies = f.policies.copy(autoDismissEnabled = automatic)
+            f.afterTap = { label ->
+                f.driver.nodes = listOf(button("Loading"))
+                f.clock.after(if (label == "Continue") 40 else 70) {
+                    f.driver.nodes = if (label == "Continue") popup() else page()
+                }
+            }
+            val start = f.clock.nowMs()
+            val first = f.run(tap())
+            if (!automatic) {
+                assertEquals(PlanOutcome.EXPECT_FAILED, first.outcome)
+                assertFalse(f.call(PhoneToolCatalog.TAP, mapOf("text" to "Skip")).isError)
+            } else assertEquals(PlanOutcome.DONE, first.outcome)
+            assertEquals(listOf("Continue", "Skip"), f.tapped)
+            assertTrue(f.last!!.text.contains("Ready"))
+            listOf(f.toolCalls.toLong(), f.actions.size.toLong(), f.driver.captures.toLong(),
+                f.clock.nowMs() - start, f.outputChars.toLong())
+        }
+        val before = execute(false)
+        val after = execute(true)
+        assertEquals(2L, before[0])
+        assertEquals(1L, after[0])
+        assertEquals(before[1], after[1])
+        assertEquals(1170L, before[3])
+        assertEquals(110L, after[3])
+        println("local-dismiss counters [tool_calls, dispatches, captures, virtual_ms, output_chars]: $before -> $after")
+    }
 
     @Test fun dismissalCompletesTheOriginalExpectationWithoutAddingAUserStep() {
         Fixture().use { f ->
@@ -228,7 +350,7 @@ class PhoneLocalDismissTest {
             assertEquals("tap", step.action)
             assertEquals(WaitedFor.EXPECT, step.waitedFor)
             assertEquals(PlanCondition.Exists(PlanSelector.Literal(text = "Ready")), step.satisfiedExpect)
-            assertEquals(listOf(LocalActionResult("Skip", PlanOutcome.DONE, true)), step.localActions)
+            assertEquals(listOf(closedSkip(1)), step.localActions)
             assertTrue(f.last!!.text.contains("Skip"))
             assertTrue(f.last!!.text.contains("1 步"))
             assertFalse(f.last!!.text.contains("localActions"))
@@ -364,7 +486,7 @@ class PhoneLocalDismissTest {
             val step = result.steps.single()
             assertEquals(3600L, step.waitMs)
             assertEquals(WaitedFor.EXPECT, step.waitedFor)
-            assertEquals(listOf(LocalActionResult("Skip", PlanOutcome.DONE, true)), step.localActions)
+            assertEquals(listOf(closedSkip(1)), step.localActions)
         }
     }
 
@@ -453,7 +575,11 @@ class PhoneLocalDismissTest {
             assertTrue(after.formatted.hidden > 0)
             assertTrue(f.driver.nodes.any { it.text == "Skip" })
             assertFalse(after.formatted.elements.any { it.label == "Skip" })
-            assertNull(result.steps.single().localActions.single().closed)
+            val action = result.steps.single().localActions.single()
+            assertNull(action.closed)
+            assertNull(action.resolved)
+            assertNull(action.packageName)
+            assertNull(action.traceIndex)
             assertFalse(f.last!!.text.contains("本机关了"))
         }
     }
@@ -598,7 +724,7 @@ class PhoneLocalDismissTest {
             assertEquals(PlanOutcome.DONE, result.outcome)
             assertEquals(listOf("Skip"), f.tapped)
             assertEquals(action, result.steps.single().action)
-            assertEquals(listOf(LocalActionResult("Skip", PlanOutcome.DONE, true)), result.steps.single().localActions)
+            assertEquals(listOf(closedSkip(0)), result.steps.single().localActions)
         }
     }
 

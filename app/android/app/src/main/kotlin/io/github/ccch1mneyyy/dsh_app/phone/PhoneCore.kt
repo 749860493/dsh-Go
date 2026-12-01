@@ -120,6 +120,8 @@ class PhoneCore(
         val targetSensitive: Boolean? = null,
         val inputLabel: String? = null,
         val inputPackage: String? = null,
+        val targetPackage: String? = null,
+        val traceIndex: Int? = null,
         /** One collection batch and its attached screen were authorized together. */
         val readPolicy: PhonePolicies? = null,
     )
@@ -384,13 +386,18 @@ class PhoneCore(
         } ?: completed
         val interrupted = if (outcome is SerialWorker.Outcome.Done) null else progress.get()?.let {
             val result = PhonePlanResult(if (out.decision == "timeout") PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
-                it.currentStep, steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null) },
+                it.currentStep, steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null,
+                    localActions = step.localActions.map { action -> action.copy(resolved = null) }) },
                 message = out.text)
             val local = localActionSummary(result.steps.flatMap { step -> step.localActions })
             out.copy(text = if (name == PhoneToolCatalog.RUN) "" else
                 listOf(out.text, local).filter { it.isNotEmpty() }.joinToString("\n"), planResult = result)
         }
-        val terminal = interrupted ?: out
+        val terminal = (interrupted ?: out).let { value ->
+            if (owner != null && !current(owner) && value.planResult != null) value.copy(planResult = value.planResult.copy(
+                steps = value.planResult.steps.map { step -> step.copy(
+                    localActions = step.localActions.map { action -> action.copy(resolved = null) }) })) else value
+        }
         return try { output(name, owner, terminal) } finally {
             completion?.closeOnce(terminal.planResult ?: PhonePlanResult(runtimeOutcome(terminal), stoppedAt = 1))
         }
@@ -667,6 +674,7 @@ class PhoneCore(
         }
         val collectedSources = mutableSetOf<String>()
         val inputSources = mutableSetOf<String>()
+        val localSources = mutableSetOf<String>()
         var returnedCollectionPolicy: PhonePolicies? = null
         var finalSourceRefusal: SafetyGate.Verdict.Refuse? = null
         var opened = false
@@ -800,7 +808,8 @@ class PhoneCore(
                         message = if (next.outcome == PlanOutcome.DONE) initial.message else next.message,
                         output = initial.output.takeIf { next.outcome == PlanOutcome.DONE },
                         waitEventCount = add(result.waitEventCount, next.waitEventCount),
-                        treeNodeVisits = add(result.treeNodeVisits, next.treeNodeVisits), localActions = actions.toList())
+                        treeNodeVisits = add(result.treeNodeVisits, next.treeNodeVisits), localActions = actions.toList(),
+                        targetSensitive = initial.targetSensitive, inputLabel = initial.inputLabel)
                 }
                 fun remainingWait() = wait.timeoutMs?.let { (it - result.waitMs).coerceAtLeast(0) }
                 fun nextWait(automatic: Boolean) = wait.copy(timeoutMs = remainingWait(), onBeforeDispatch = null,
@@ -852,7 +861,16 @@ class PhoneCore(
                         else if (after.formatted.elements.any { localKey(it) == key }) false
                         else if (after.complete && after.formatted.hidden == 0 &&
                             after.snapshot.packageName == frame.snapshot.packageName) true else null
-                    actions[actions.lastIndex] = LocalActionResult(target.label, dispatched.outcome, closed)
+                    if (closed == true) {
+                        localSources += frame.snapshot.readPackages
+                        frame.snapshot.packageName?.let(localSources::add)
+                        observed.value.targetPackage?.let(localSources::add)
+                    }
+                    actions[actions.lastIndex] = LocalActionResult(target.label, dispatched.outcome, closed,
+                        resolved = if (closed == true) PhoneSelector.bind(PlanSelector.Id(frame.snapshot.id, target.id),
+                            frame.snapshot.id, frame.formatted) else null,
+                        packageName = observed.value.targetPackage.takeIf { closed == true },
+                        traceIndex = observed.value.traceIndex.takeIf { closed == true })
                     localCheckpoint(actions)
                     log.add("local-dismiss", observed.value.app, localActionSummary(listOf(actions.last())),
                         observed.value.decision ?: dispatched.outcome.wire)
@@ -949,7 +967,7 @@ class PhoneCore(
                 val inputReadable = safety.checkReadSources(policy, inputSources) == null
                 if (legacy) {
                     val shown = out.copy(screen = latestShown)
-                    lastOut = if (readRefused == null) shown else shown.copy(text = if (out.error) out.text else readRefused.message,
+                    lastOut = if (readRefused == null || call.name == PhoneToolCatalog.OPEN) shown else shown.copy(text = if (out.error) out.text else readRefused.message,
                         error = true, decision = "refused:${readRefused.rule}")
                     val initial = RuntimeDispatch(if (readRefused == null) runtimeOutcome(out) else PlanOutcome.DENIED,
                         actual, readRefused?.message ?: out.text, observed.waitMs, observed.waitedFor,
@@ -959,7 +977,9 @@ class PhoneCore(
                         yieldedForLocalAction = observed.yieldedForLocalAction)
                     val completed = completeLocalWait(driver, initial, request, attempted, refused)
                     if (completed.localActions.isNotEmpty() || completed.outcome != initial.outcome) lastOut = checkNotNull(lastOut).copy(
-                        text = listOf(if (completed.outcome == PlanOutcome.DONE) out.text else completed.message.orEmpty(),
+                        text = listOf(if (completed.outcome == PlanOutcome.DONE) out.text
+                            else if (call.name == PhoneToolCatalog.OPEN) listOf(out.text, completed.message.orEmpty()).distinct().joinToString("\n")
+                            else completed.message.orEmpty(),
                             localActionSummary(completed.localActions)).filter { it.isNotEmpty() }.joinToString("\n"),
                         error = completed.outcome != PlanOutcome.DONE, screen = latestShown,
                         openedPackage = latestShown?.packageName.takeIf { call.name == PhoneToolCatalog.OPEN && completed.outcome == PlanOutcome.DONE })
@@ -991,9 +1011,13 @@ class PhoneCore(
             val policy = returnedCollectionPolicy ?: env.policies()
             val inputReadable = latestShown?.secure != true && readRefusal(latestShown, policy) == null &&
                 safety.checkReadSources(policy, inputSources) == null
+            val localReadable = current(owner) && latestShown?.secure != true && readRefusal(latestShown, policy) == null &&
+                safety.checkReadSources(policy, localSources) == null
             finalFrame(null, policy)
             finalSourceRefusal = safety.checkReadSources(policy, collectedSources)
-            val traced = raw.copy(steps = localSteps(raw.steps))
+            val traced = raw.copy(steps = localSteps(raw.steps).map { step ->
+                if (localReadable) step else step.copy(localActions = step.localActions.map { it.copy(resolved = null) })
+            })
             val readable = if (inputReadable) traced else traced.copy(steps = traced.steps.map { it.copy(inputLabel = null) })
             val it = if (finalSourceRefusal == null) readable else readable.copy(
                 outcome = if (raw.outcome == PlanOutcome.DONE) PlanOutcome.DENIED else raw.outcome,
@@ -1930,6 +1954,8 @@ class PhoneCore(
             inputLabel = target?.takeIf { res.ok && kind == WriteKind.TYPE && it.isEditable }
                 ?.inputLabel?.takeIf { it.isNotBlank() },
             inputPackage = pkg.takeIf { res.ok && kind == WriteKind.TYPE },
+            targetPackage = target?.packageName.takeIf { res.ok && localDismiss },
+            traceIndex = ticket?.index.takeIf { res.ok && localDismiss },
         )
     }
 
