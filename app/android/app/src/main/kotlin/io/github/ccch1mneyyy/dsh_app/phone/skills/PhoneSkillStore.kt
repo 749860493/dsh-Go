@@ -164,7 +164,7 @@ internal class PhoneSkillStore(
         val body = checked(doc).render(old.status.state, source, from)
         val rest = old.copy(versions = old.versions.drop(1))
         val hash = guestHash(name)
-        if (old.body == null && hash != null) changedSkill()
+        if (hash != null && hash != old.body?.let(::skillFingerprint)) changedSkill()
         return saved(commit(rest.copy(body = body, updated = now(), versions = archive(rest)), hash))
     }
 
