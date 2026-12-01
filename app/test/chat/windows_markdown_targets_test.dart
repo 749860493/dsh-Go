@@ -71,6 +71,31 @@ void main() {
     }
   });
 
+  test('literal fence closers leave examples alone and restore the actual image after the fence', () {
+    const example = r'![sample](D:\example\.tmp\shot.png)';
+    const real = r'![file](E:\project\.tmp\a.png)';
+    for (final literal in ['> ```', '    ```']) {
+      final input = '```md\n$literal\n$example\n```\n\n$real';
+      final blocks = Plusparse.parse(MarkdownBody.prepareSource(input)).children;
+      expect(blocks.whereType<MdCodeBlock>().single.code, '$literal\n$example');
+      expect(_inlines(input).whereType<MdImage>().single.url, 'E:/project/.tmp/a.png');
+    }
+  });
+
+  test('a link example inside a web autolink keeps its URL', () {
+    const uri = r'https://example.test/?syntax=![sample](D:\example\.tmp\shot.png)';
+    final link = _inlines('<$uri>').whereType<MdLink>().single;
+    expect(link.autolink, isTrue);
+    expect(link.url, uri);
+  });
+
+  test('a reference definition lookalike in ordinary text stays unchanged', () {
+    const prose =
+        'prose\n'
+        r'[asset]: D:\example\.tmp\shot.png';
+    expect(MarkdownBody.prepareSource(prose), prose);
+  });
+
   test('streaming holds an unfinished image and uses its full path once closed', () {
     const unfinished = r'![shot](E:\work\.tmp\a.png';
     expect(_inlines(unfinished, streaming: true).whereType<MdImage>(), isEmpty);
