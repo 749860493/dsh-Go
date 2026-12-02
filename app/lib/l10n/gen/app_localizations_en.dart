@@ -7767,6 +7767,9 @@ class L10nEn extends L10n {
       'What you saw together, what she said and how you answered become shared memories and her diary';
 
   @override
+  String get companionScreenMemoryNotSaved => 'This choice was not saved and may go back after a restart';
+
+  @override
   String get companionScreenVisionChoose => 'Choose a model that accepts images';
 
   @override
@@ -15230,6 +15233,13 @@ class L10nEn extends L10n {
   String get phoneSelfCheckTitle => 'Check phone control';
 
   @override
+  String get phoneOperatorModelTitle => 'Model for phone steps';
+
+  @override
+  String get phoneOperatorModelHint =>
+      'This model decides each step on the phone, with thinking at its lowest. A fast model makes phone tasks faster.';
+
+  @override
   String get phoneSelfCheckTechnicalDetails => 'Technical details';
 
   @override
@@ -15241,6 +15251,14 @@ class L10nEn extends L10n {
 
   @override
   String get phoneSelfCheckPartial => 'Partial check — only observed items have results';
+
+  @override
+  String get phoneTraceSelfCheckScope =>
+      'Read the current screen locally three times and verify each call\'s saved timing record by reading it back. No model is called. This check is separate from the background self-check report above.';
+
+  @override
+  String get phoneTraceSelfCheckTiming =>
+      'T runs from starting this batch until its actual work finishes. It excludes subsequent saving and readback. Σ is the sum of the three read-call intervals, and R = T − Σ. The addition check passes only for complete, ordered intervals with nonnegative R. Measured 0 ms stays zero; the nonzero condition is checked separately.';
 
   @override
   String get phoneSelfCheckScope =>
@@ -29873,6 +29891,51 @@ class L10nEn extends L10n {
 
   @override
   String get viewUiDialectNote => 'Shown in DSH Web';
+
+  @override
+  String get viewShowSource => 'View source';
+
+  @override
+  String get viewShowRendered => 'View rendered';
+
+  @override
+  String get viewPageClosed => 'Page closed';
+
+  @override
+  String get viewPreviewBackdrop => 'Change background';
+
+  @override
+  String get viewAudioUnsupported => 'This audio can’t be played in the app on this device';
+
+  @override
+  String viewZipSummary(int count, String size) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count files', one: '1 file');
+    return '$_temp0 · $size unpacked';
+  }
+
+  @override
+  String get viewZipFilter => 'Filter files';
+
+  @override
+  String get viewZipNoMatch => 'No matching files';
+
+  @override
+  String get viewZipEmpty => 'This archive is empty';
+
+  @override
+  String get viewZipUnreadable => 'Couldn’t read what’s in this archive';
+
+  @override
+  String get viewZipEncrypted => 'Encrypted';
+
+  @override
+  String get viewAudioBack => 'Back 15 seconds';
+
+  @override
+  String get viewAudioForward => 'Forward 15 seconds';
+
+  @override
+  String get viewPlaybackSpeed => 'Playback speed';
 
   @override
   String get voiceSettingsTitle => 'Voice';
