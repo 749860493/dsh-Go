@@ -687,6 +687,25 @@ class PhoneCore(
         val collectedSources = mutableSetOf<String>()
         val inputSources = mutableSetOf<String>()
         val localSources = mutableSetOf<String>()
+        data class ReceiptPart(val text: String, val inputSources: Set<String>? = null)
+        val receiptParts = mutableMapOf<String, List<ReceiptPart>>()
+        fun joinReceipts(parts: List<String>): String {
+            val message = parts.joinToString("\n")
+            val sourced = parts.flatMap { receiptParts[it] ?: listOf(ReceiptPart(it)) }
+            if (sourced.any { it.inputSources != null }) receiptParts[message] = sourced
+            return message
+        }
+        fun filteredReceipt(message: String?, policy: PhonePolicies, screenReadable: Boolean): String? {
+            val parts = message?.let { receiptParts[it] } ?: return message
+            val filtered = parts.map { part ->
+                val sources = part.inputSources
+                if (sources != null && (!screenReadable || sources.isEmpty() ||
+                        safety.checkReadSources(policy, sources) != null))
+                    "输入操作已获系统确认。" // l10n:keep agent acknowledgement without revoked source text
+                else part.text
+            }
+            return if (filtered == parts.map { it.text }) message else filtered.distinct().joinToString("\n")
+        }
         var returnedCollectionPolicy: PhonePolicies? = null
         var candidateReadSources: Set<String>? = null
         var finalSourceRefusal: SafetyGate.Verdict.Refuse? = null
@@ -808,14 +827,14 @@ class PhoneCore(
 
             // A recreated window does not establish that the same visible prompt disappeared.
             private fun sameLocalControl(first: ScreenElement, second: ScreenElement): Boolean =
-                first.packageName == second.packageName && first.viewId == second.viewId &&
-                    first.role == second.role && first.label == second.label
+                first.packageName == second.packageName && !first.viewId.isNullOrBlank() &&
+                    first.viewId == second.viewId && first.role == second.role
 
             private fun preserveReceipt(initial: RuntimeDispatch, completed: RuntimeDispatch): RuntimeDispatch =
                 if (initial.outcome == PlanOutcome.DONE && completed.outcome != PlanOutcome.DONE && completed.localActions.isNotEmpty())
-                    completed.copy(message = listOfNotNull(initial.message.takeUnless {
+                    completed.copy(message = joinReceipts(listOfNotNull(initial.message.takeUnless {
                         call.name == PhoneToolCatalog.RUN && initial.output != null
-                    }, completed.message).distinct().joinToString("\n"))
+                    }, completed.message).distinct()))
                 else completed
 
             private fun localWait(wait: RuntimeWait, attempted: Set<List<String?>>): RuntimeWait = wait.copy(
@@ -929,7 +948,8 @@ class PhoneCore(
                     }
                     val dispatched = localResult(observed, refused)
                     val after = dispatched.frame
-                    val closed = if (dispatched.outcome != PlanOutcome.DONE || after == null) null
+                    val closed = if (dispatched.outcome != PlanOutcome.DONE || after == null ||
+                        target.packageName == null || target.viewId.isNullOrBlank()) null
                         else if (after.formatted.elements.any { sameLocalControl(it, target) }) false
                         else if (after.complete && after.formatted.hidden == 0 &&
                             after.snapshot.packageName == frame.snapshot.packageName) true else null
@@ -1039,7 +1059,12 @@ class PhoneCore(
                 val observed = if (driver == null) RuntimeDriverResult(invoke()) else driver.withRuntimeWait(request, ::invoke)
                 val out = observed.value.also { lastOut = it }
                 collectedSources += out.readSources
-                if (out.inputLabel != null) out.inputPackage?.let(inputSources::add)
+                out.inputPackage?.let(inputSources::add)
+                if (action is PlanAction.Type && !out.error && out.text.isNotEmpty()) {
+                    val sources = receiptParts[out.text].orEmpty().flatMap { it.inputSources.orEmpty() }.toSet() +
+                        listOfNotNull(out.inputPackage)
+                    receiptParts[out.text] = listOf(ReceiptPart(out.text, sources))
+                }
                 returnedCollectionPolicy = out.readPolicy.takeIf { legacy && action is PlanAction.Collect }
                 val policy = returnedCollectionPolicy ?: env.policies()
                 val actual = finalFrame(out.screen, policy)
@@ -1059,8 +1084,8 @@ class PhoneCore(
                         acknowledgedAction = true))
                     candidateReadSources = candidateSources.get().takeIf { completed.candidates.isNotEmpty() }
                     if (completed.localActions.isNotEmpty() || completed.outcome != initial.outcome) lastOut = checkNotNull(lastOut).copy(
-                        text = listOf(completed.message ?: out.text,
-                            localActionSummary(completed.localActions)).filter { it.isNotEmpty() }.joinToString("\n"),
+                        text = joinReceipts(listOf(completed.message ?: out.text,
+                            localActionSummary(completed.localActions)).filter { it.isNotEmpty() }),
                         error = completed.outcome != PlanOutcome.DONE, screen = latestShown,
                         decision = if (completed.outcome == PlanOutcome.DONE) out.decision else completed.localDecision ?: completed.outcome.wire,
                         openedPackage = out.openedPackage?.takeIf { it == latestShown?.packageName })
@@ -1087,7 +1112,7 @@ class PhoneCore(
                 // Bind the final candidates to their private observation, even if publication failed.
                 candidateReadSources = candidateSources.get().takeIf { completed.candidates.isNotEmpty() }
                 if (call.name != PhoneToolCatalog.RUN && completed.localActions.isNotEmpty()) {
-                    lastOut = out.copy(text = listOf(completed.message ?: out.text, localActionSummary(completed.localActions)).joinToString("\n"),
+                    lastOut = out.copy(text = joinReceipts(listOf(completed.message ?: out.text, localActionSummary(completed.localActions))),
                         error = completed.outcome != PlanOutcome.DONE, screen = latestShown,
                         decision = if (completed.outcome == PlanOutcome.DONE) out.decision else completed.localDecision ?: completed.outcome.wire)
                 }
@@ -1106,7 +1131,9 @@ class PhoneCore(
             val traced = raw.copy(steps = localSteps(raw.steps).map { step ->
                 if (localReadable) step else step.copy(localActions = step.localActions.map { it.copy(resolved = null) })
             })
-            val readable = traced.copy(candidates = if (candidatesReadable) traced.candidates else emptyList(),
+            lastOut = lastOut?.let { it.copy(text = filteredReceipt(it.text, policy, screenReadable).orEmpty()) }
+            val readable = traced.copy(message = filteredReceipt(traced.message, policy, screenReadable),
+                candidates = if (candidatesReadable) traced.candidates else emptyList(),
                 steps = if (inputReadable) traced.steps else traced.steps.map { it.copy(inputLabel = null) })
             val it = if (finalSourceRefusal == null) readable else readable.copy(
                 outcome = if (raw.outcome == PlanOutcome.DONE) PlanOutcome.DENIED else raw.outcome,
