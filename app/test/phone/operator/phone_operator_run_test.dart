@@ -61,6 +61,7 @@ void main() {
       int? index = 0,
       String? post,
       bool? expectMetAtDispatch,
+      Map<String, Object?>? expectation,
     }) async {
       final calls = <String>[];
       final adapter = PhoneOperatorLegacy(
@@ -74,9 +75,11 @@ void main() {
         step({
           'do': 'tap',
           'on': {'text': 'Send'},
-          'expect': {
-            'gone': {'text': 'Draft', if (index != null) 'index': index},
-          },
+          'expect':
+              expectation ??
+              {
+                'gone': {'text': 'Draft', if (index != null) 'index': index},
+              },
         }),
         PhoneOperatorScreen(source),
         PhoneOperatorCancellation(),
@@ -129,6 +132,25 @@ void main() {
     test('a prior native index does not replace a new effect or the dispatch-time expectation fact', () async {
       expect((await execute(before, post: before.replaceFirst('s1', 's2'))).outcome, PhoneOperatorOutcome.unknown);
       expect((await execute(before, expectMetAtDispatch: true)).outcome, PhoneOperatorOutcome.unknown);
+    });
+
+    test('compound expectations retain the native-index proof without accepting an unrelated marker', () async {
+      for (final combination in ['all', 'any']) {
+        final observed = await execute(
+          before,
+          expectation: {
+            combination: [
+              {
+                'gone': {'text': 'Draft', 'index': 0},
+              },
+              {
+                'exists': {'text': combination == 'all' ? 'Completed' : 'Never'},
+              },
+            ],
+          },
+        );
+        expect(observed.outcome, PhoneOperatorOutcome.done);
+      }
     });
   });
 

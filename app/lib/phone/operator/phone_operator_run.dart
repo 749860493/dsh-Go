@@ -255,10 +255,12 @@ Future<PhoneOperatorStepResult> _runOne(
     // Only the actual tap target classified by the native gate can exempt an acknowledged ordinary tap.
     if (risk && !(outcome == PhoneOperatorOutcome.notFound && matches && row['resolved'] == null)) {
       final condition = step.json['expect'];
+      // Only an acknowledged native plan may use a proven native index beside OCR.
+      // Passive legacy reads keep their existing absence boundary.
       if (outcome != PhoneOperatorOutcome.done ||
           condition is! Map<String, Object?> ||
-          !_matches(condition, after, before) ||
-          !_newExpectedState(condition, after, before)) {
+          !_matches(condition, after, before, allowIndexedNativeGone: actionConfirmed) ||
+          !_newExpectedState(condition, after, before, allowIndexedNativeGone: actionConfirmed)) {
         if (actionConfirmed) {
           return PhoneOperatorStepResult(
             PhoneOperatorOutcome.unknown,
