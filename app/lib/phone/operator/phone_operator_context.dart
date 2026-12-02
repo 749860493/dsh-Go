@@ -73,7 +73,7 @@ class PhoneOperatorScreen {
       return trimmed.replaceFirstMapped(_rowNumber, (match) => match[1]!);
     }
 
-    final rows = const LineSplitter().convert(text);
+    final rows = const LineSplitter().convert(text).where(_element.hasMatch);
     final evidence = <String>[];
     for (final quote in quotes) {
       final expected = withoutNumber(quote);
