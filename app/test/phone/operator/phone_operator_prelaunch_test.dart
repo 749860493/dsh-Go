@@ -113,6 +113,27 @@ void main() {
     expect(phoneLaunchApp('微信', '共 2 个应用（名称 · 包名）：\n微信 · x.a\n微信 · x.b'), null);
   });
 
+  test('explicit deferment is not a first action but quoted search data stays literal', () {
+    for (final goal in [
+      'Open Maps to search for cafés later',
+      'Open Maps to search for cafés tomorrow',
+      '打开微信搜索咖啡（稍后）',
+      '打开微信搜索咖啡（晚点）',
+      'Open Maps to search for cafés (wait for my go-ahead to open Maps)',
+      '打开 Maps 搜索咖啡（收到我的许可才开始操作）',
+    ]) {
+      expect(phoneLaunchApp(goal, listing), isNull, reason: goal);
+    }
+    for (final goal in [
+      'Open Maps to search for "later"',
+      '打开微信搜索“稍后”',
+      'Open Maps to search for "cafés (wait for my go-ahead to open Maps)"',
+      '打开 Maps 搜索“咖啡（收到我的许可才开始操作）”',
+    ]) {
+      expect(phoneLaunchApp(goal, listing), isNotNull, reason: goal);
+    }
+  });
+
   test(
     'one early step waits for actual open, duplicate is suppressed, next dispatch need not wait for end of stream',
     () async {

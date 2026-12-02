@@ -149,6 +149,42 @@ void main() {
     expect(rules, hasLength(6));
   });
 
+  test('nonblank hints leave the first action to the model, blank hints keep prelaunch', () async {
+    for (final hint in [null, '', '  ', 'Wait for me to say go before doing anything.', '先等我确认，再打开。']) {
+      final steps = <String>[];
+      final contexts = <Map>[];
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        if (call.method != 'operatorStep') return true;
+        final name = call.arguments['name'] as String;
+        steps.add(name);
+        return name == 'apps'
+            ? {'text': '共 1 个应用（名称 · 包名）：\nMaps · org.maps', 'isError': false}
+            : {'text': page('s2', '打开后'), 'isError': false, 'openedPackage': 'org.maps'};
+      });
+      bridge = PhoneOperatorBridge(
+        requestLog: log,
+        loadModel: (_) async => model,
+        clientFactory: () => MockClient((request) async {
+          contexts.add(jsonDecode((jsonDecode(request.body)['messages'] as List).last['content'] as String) as Map);
+          return response('{"handoff":"等待用户进一步指示"}\n');
+        }),
+      )..attach();
+      final result = await push('operatorStart', {
+        ...start('hint'),
+        'supportsRun': true,
+        'runResultVersion': 1,
+        'supportsPrelaunch': true,
+        'goal': 'Open Maps',
+        'hint': ?hint,
+      }) as Map;
+      expect(contexts, hasLength(1));
+      expect(contexts.single['hint'], hint == null || hint.isEmpty ? null : hint);
+      expect(steps, hint == null || hint.trim().isEmpty ? ['apps', 'open'] : isEmpty, reason: '$hint');
+      expect(result['text'], contains('等待用户进一步指示'));
+      bridge.dispose();
+    }
+  });
+
   for (final name in ['apps', 'open']) {
     for (final stop in [false, true]) {
       test('$name private source survives cancel=$stop without forwarding inventory', () async {

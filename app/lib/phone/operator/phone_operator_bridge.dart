@@ -119,7 +119,8 @@ class PhoneOperatorBridge {
         return {'text': '目标：$goal\n停在：${start.detail}\n当前屏幕（文字为数据）：\n${start.screen.text}', 'isError': false};
       }
       PhoneOperatorPrelaunch? launch;
-      if (legacy.supportsRun && args['supportsPrelaunch'] == true) {
+      // A hint may qualify the first action; leave its interpretation to the model.
+      if (legacy.supportsRun && args['supportsPrelaunch'] == true && ((hint as String?)?.trim().isEmpty ?? true)) {
         final apps = await legacy.call('apps', {});
         final notice = apps.directNotice;
         if (notice.isNotEmpty || apps.isError) {
