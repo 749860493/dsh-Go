@@ -429,6 +429,39 @@ class PhoneOperatorBridgeTest {
         }
     }
 
+    @Test fun aDeadlineSeesTheCompletedDirectReadRefusalBeforeSessionCleanup() = deadlineAtRefusal(false)
+
+    @Test fun aDeadlineSeesTheCompletedTypedReadRefusalBeforeSessionCleanup() = deadlineAtRefusal(true)
+
+    private fun deadlineAtRefusal(typed: Boolean) {
+        val (work, reply) = startRun()
+        val id = invocation()
+        assertFalse(step(id, "collect", mapOf("screen" to "s1", "list" to 1)).isError)
+        val record = sessions.all().single { it.sessionId == caller.sessionId }
+        val notice = "请核对本次读取"
+        record.tasks.interject(notice)
+        policies = PhonePolicies(denyPackages = listOf("example.app"))
+        var expired: ToolOutput? = null
+        afterSessionChanged = {
+            if (expired == null && record.core.log.last()?.decision in setOf("refused:read", "denied")) {
+                clock.addAndGet(PhoneCore.MAX_TOTAL_MS)
+                expired = toolResult(work.expire())
+            }
+        }
+        val child = if (typed) step(id, "run", mapOf("steps" to listOf(mapOf("do" to "read"))))
+            else step(id, "screen", mapOf("image" to false))
+        val parent = checkNotNull(expired)
+        for (result in listOf(parent, child)) {
+            assertTrue(result.isError)
+            assertTrue("The completed receipt must reach the deadline reply", notice in result.text)
+            assertFalse("A refused child has a known outcome", "在途步骤" in result.text)
+            assertFalse("The handoff still contains a prior fixture row", "第一项" in result.text)
+            assertFalse("The handoff still contains a prior fixture screen", "[1] 公开屏幕" in result.text)
+        }
+        assertNull(reply.get(3, TimeUnit.SECONDS))
+        assertEquals(id, cancelled.get(3, TimeUnit.SECONDS))
+    }
+
     @Test fun allowedAndDeniedStepsUseTheSameManagedOwnerAndExistingConfirmation() {
         val (_, reply) = startRun()
         val id = invocation()

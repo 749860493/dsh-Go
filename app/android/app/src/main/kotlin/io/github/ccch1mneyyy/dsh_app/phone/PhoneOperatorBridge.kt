@@ -5,6 +5,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
 import java.lang.ref.WeakReference
 import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.atomic.AtomicReference
 
 /** The engine's original MCP call drives the loop, without occupying a device execution lane between steps. */
 internal class PhoneOperatorBridge(private val clock: () -> Long) {
@@ -128,6 +129,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
         private var started = false
         private var initialOwner: PhoneTasks.Owner? = null
         private var activeName: String? = null
+        private var activeStep: Step? = null
         private val receipts = mutableListOf<String>()
         private var runNotice: String? = null
         private val screen = StringBuilder()
@@ -218,7 +220,20 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             screen.append(frame)
         }
 
+        // Called under lock by both the deadline and the ordinary worker. Each step is reconciled once.
+        private fun consumeReceipt(result: ToolOutput? = active?.operatorReceipt?.get()) {
+            val step = activeStep ?: return
+            if (result == null) return
+            activeStep = null
+            val restricted = rememberReceiptMetadata(step.name, result)
+            if (terminal == null || restricted) {
+                activeName = null
+                rememberStep(step, result, restricted)
+            }
+        }
+
         private fun handoff(reason: ToolOutput) = ToolOutput(buildString {
+            consumeReceipt()
             append("目标：").append(goal).append("\n步骤及结果：").append(receipts.joinToString("\n")) // l10n:keep
             append("\n停在：").append(reason.text) // l10n:keep
             activeName?.let { append("\n在途步骤（结果未确认）：").append(it) } // l10n:keep
@@ -331,7 +346,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                     val step = synchronized(lock) {
                         while (pending == null && terminal == null && remaining() > 0) lock.wait(remaining().coerceAtLeast(1))
                         terminal?.let { return it() }
-                        pending.also { pending = null }
+                        pending.also { activeStep = it; pending = null }
                     } ?: return cancelAndReport(timeout())
                     val result = try {
                         val child = sessions.admit(caller)
@@ -340,6 +355,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                                 child.epoch != first.epoch || child.scopeEpoch != first.scopeEpoch ||
                                 !task.isCurrent(checkNotNull(owner))) sessions.expire(child)
                             else {
+                                child.operatorReceipt = AtomicReference()
                                 active = child
                                 activeName = step.action
                             }
@@ -350,13 +366,9 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                         cancelAndReport(unavailable())
                     }
                     val reply = synchronized(lock) {
+                        consumeReceipt(result)
                         active = null
                         busy = false
-                        val restricted = rememberReceiptMetadata(step.name, result)
-                        if (terminal == null) {
-                            activeName = null
-                            rememberStep(step, result, restricted)
-                        }
                         terminal?.invoke() ?: result
                     }
                     step.reply(reply)
