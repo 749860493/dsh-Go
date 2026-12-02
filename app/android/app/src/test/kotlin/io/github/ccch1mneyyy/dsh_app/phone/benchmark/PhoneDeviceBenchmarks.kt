@@ -2,7 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.benchmark
 
 import io.github.ccch1mneyyy.dsh_app.phone.*
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
-import java.time.ZoneId
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
 
 internal data class ModelStep(
     val tool: String,
@@ -40,6 +40,11 @@ internal class ScriptedPhoneModel {
             args[if (step.tool == PhoneToolCatalog.COLLECT) "list" else "id"] = id
         }
         return args
+    }
+
+    fun requestPlan(steps: List<ModelStep>): Map<String, Any?> {
+        calls++
+        return mapOf("steps" to steps.map(PhonePlanRequests::action))
     }
 
     fun receive(output: ToolOutput, step: ModelStep) {
@@ -93,6 +98,8 @@ internal data class BenchmarkRow(
     val handoffs: Int,
     val ocrCalls: Int,
     val events: List<BenchmarkClock.Delivered>,
+    val confirmationRequests: List<ConfirmRequest>,
+    val handoffRequests: List<Pair<String, Long>>,
 ) {
     fun tsv() = listOf(scenario, modelCalls, screenReads, waitMs, outputChars, userWaitMs, elapsedMs,
         confirmations, captureNodes, dispatches, handoffs, ocrCalls, events.size,
@@ -103,77 +110,33 @@ internal object PhoneDeviceBenchmarks {
     fun run(scenario: BenchmarkScenario) = run(scenario, BenchmarkWaitPolicy.BASELINE)
 
     fun run(scenario: BenchmarkScenario, waitPolicy: BenchmarkWaitPolicy): BenchmarkRow {
-        val clock = BenchmarkClock()
-        val driver = ScriptedPhoneDriver(clock, scenario.initial, scenario.transitions, waitPolicy, scenario.screen)
-        val tasks = PhoneTasks(clock = { clock.now })
-        var confirmations = 0
-        var userWait = 0L
-        var handoffs = 0
-        val gate = object : UserGate {
-            override fun confirm(request: ConfirmRequest): Decision {
-                val index = confirmations++
-                val delay = scenario.confirmationDelays.getOrElse(index) { 0L }
-                userWait += delay
-                clock.advance(delay)
-                return scenario.confirmationDecisions.getOrElse(index) { Decision.ALLOW_APP_FOR_TASK }
-            }
-            override fun handoff(reason: String, timeoutMs: Long): HandoffResult {
-                val handoff = scenario.handoffs.getOrNull(handoffs++) ?: error("Unexpected handoff")
-                check(handoff.delayMs in 0..timeoutMs)
-                userWait += handoff.delayMs
-                clock.advance(handoff.delayMs)
-                driver.afterUser(handoff.next)
-                return handoff.result
-            }
-            override fun status(text: String?) {}
-        }
-        val app = AppEntry(DeviceFrame.LABEL, PhoneAppIdentity(DeviceFrame.PACKAGE, 10001))
-        val system = object : SystemApi {
-            override fun apps() = listOf(app)
-            override fun isInstalled(pkg: String) = pkg == app.packageName
-            override fun prepareLaunch(app: AppEntry): Either<String, SystemLaunch> = Either.Right(object : SystemLaunch {
-                override val target = SystemTarget.Known(app)
-                override val packageName = app.packageName
-            })
-            override fun prepareUrl(url: String): Either<String, SystemLaunch> = error("No URL script")
-            override fun prepareIntent(spec: IntentSpec, selectedApp: AppEntry?): Either<String, SystemLaunch> = error("No intent script")
-            override fun launch(plan: SystemLaunch, dispatch: PhoneTasks.SystemDispatch): SysResult {
-                check(dispatch.commitStart())
-                driver.launch()
-                return SysResult(true, "Fixture open accepted.", plan.target)
-            }
-            override fun notify(title: String, text: String): SysResult = error("No notification script")
-            override fun clipboardSet(text: String): SysResult = error("No clipboard script")
-            override fun clipboardGet(): SysResult = error("No clipboard script")
-        }
-        val worker = SerialWorker("phone-benchmark", { clock.now }, { it.await(); true })
-        val core = PhoneCore(object : PhoneEnv {
-            override fun enabled() = true
-            override fun policies() = PhonePolicies()
-            override fun isLocked() = false
-            override fun gate() = gate
-            override fun driver(screen: PhoneScreen) = driver.takeIf { screen == scenario.screen }
-            override fun a11yState() = A11yState.CONNECTED
-            override fun backgroundUnavailable() = "No background fixture"
-            override fun system() = system
-            override fun zone() = ZoneId.of("UTC")
-            override fun notifyFix(kind: String) = error("Unexpected unavailable device")
-            override fun sleep(ms: Long) = clock.waitFor(ms)
-        }, tasks, ActionLog(clock = { clock.now }), worker)
+        return run(scenario, waitPolicy, PhonePlanRequests.single(scenario.model))
+    }
+
+    fun run(scenario: BenchmarkScenario, waitPolicy: BenchmarkWaitPolicy, requests: List<BenchmarkRequest>,
+            received: (String, Map<String, Any?>, ToolOutput) -> Unit = { _, _, _ -> }): BenchmarkRow {
+        check(requests.flatMap { it.steps } == scenario.model) { "Requests must retain every original script step" }
+        val fixture = PhoneBenchmarkFixture(scenario, waitPolicy)
         val model = ScriptedPhoneModel()
         try {
-            for (step in scenario.model) {
-                clock.advance(step.thinkMs)
-                model.receive(core.call(step.tool, model.request(step)), step)
+            for (request in requests) {
+                fixture.clock.advance(request.steps.first().thinkMs)
+                val (tool, args) = when (request) {
+                    is BenchmarkRequest.Single -> request.step.tool to model.request(request.step)
+                    is BenchmarkRequest.Plan -> PhoneToolCatalog.RUN to model.requestPlan(request.steps)
+                }
+                val output = fixture.core.call(tool, args)
+                if (request is BenchmarkRequest.Plan) {
+                    val result = checkNotNull(output.nativePlanResult) { "The real interpreter must produce a result" }
+                    if (!output.isError) check(result.outcome == PlanOutcome.DONE &&
+                        result.steps.size == request.steps.size && result.steps.all { it.completed })
+                }
+                // Plan constructors permit omission only of intermediate checks that were absent.
+                model.receive(output, request.steps.last())
+                received(tool, args, output)
             }
-            driver.assertFinished()
-            check(confirmations >= scenario.confirmationDelays.size) { "An expected confirmation was not reached" }
-            if (scenario.confirmationDecisions.isNotEmpty()) check(confirmations == scenario.confirmationDecisions.size)
-            check(handoffs == scenario.handoffs.size) { "An expected handoff was not reached" }
-            return BenchmarkRow(scenario.id, model.calls, driver.screenReads, clock.waitMs, model.outputChars,
-                userWait, clock.now - 1, confirmations, driver.captureNodes, driver.actions, handoffs,
-                driver.ocrCalls, clock.deliveredEvents())
-        } finally { worker.shutdown() }
+            return fixture.finish(model.calls, model.outputChars)
+        } finally { fixture.close() }
     }
 
     fun report(rows: List<BenchmarkRow> = scenarios().map(::run)) = buildString {
@@ -348,8 +311,12 @@ internal object PhoneDeviceBenchmarks {
 }
 
 fun main(args: Array<String>) {
-    require(args.toSet().size == args.size && args.all { it in setOf("--events", "--runtime") })
+    require(args.toSet().size == args.size && args.all { it in setOf("--events", "--runtime", "--plans") })
+    require("--plans" !in args || "--runtime" in args) { "The plan comparison uses the runtime wait policy" }
     val policy = if ("--runtime" in args) BenchmarkWaitPolicy.RUNTIME else BenchmarkWaitPolicy.BASELINE
-    val rows = PhoneDeviceBenchmarks.scenarios().map { PhoneDeviceBenchmarks.run(it, policy) }
+    val rows = PhoneDeviceBenchmarks.scenarios().map {
+        val requests = if ("--plans" in args) PhonePlanRequests.batch(it.model) else PhonePlanRequests.single(it.model)
+        PhoneDeviceBenchmarks.run(it, policy, requests)
+    }
     print(if ("--events" in args) PhoneDeviceBenchmarks.eventReport(rows) else PhoneDeviceBenchmarks.report(rows))
 }
