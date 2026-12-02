@@ -179,31 +179,37 @@ void main() {
     await tester.pump(const Duration(milliseconds: 500));
   });
 
-  testWidgets('a share waiting during recovery reaches the composer after the read', (tester) async {
-    usePhoneView(tester);
-    final harness = ChatHarness(session: 'a');
-    await tester.pumpWidget(testApp(const ChatScreen(), overrides: harness.overrides));
-    await pumpFrames(tester);
-    final container = ProviderScope.containerOf(tester.element(find.byType(ChatScreen)));
-    final store = container.read(draftStoreProvider.notifier);
-    await tester.enterText(find.byType(TextField), 'new A');
-    backend
-      ..failRead = false
-      ..readGate = Completer<void>();
-    final saving = store.flush();
-    await tester.pump();
-    container.read(composeInboxProvider.notifier).push(const ComposeRequest(text: 'shared text'));
-    await tester.pump();
-    backend.readGate!.complete();
-    await saving;
-    await tester.pump();
+  for (final readFails in [false, true]) {
+    testWidgets('a share waiting during recovery reaches the composer when readFails=$readFails', (tester) async {
+      usePhoneView(tester);
+      final harness = ChatHarness(session: 'a');
+      await tester.pumpWidget(testApp(const ChatScreen(), overrides: harness.overrides));
+      await pumpFrames(tester);
+      final container = ProviderScope.containerOf(tester.element(find.byType(ChatScreen)));
+      final store = container.read(draftStoreProvider.notifier);
+      await tester.enterText(find.byType(TextField), 'new A');
+      backend
+        ..failRead = readFails
+        ..readGate = Completer<void>();
+      final saving = store.flush();
+      await tester.pump();
+      container.read(composeInboxProvider.notifier).push(const ComposeRequest(text: 'shared text'));
+      await tester.pump();
+      backend.readGate!.complete();
+      await saving;
+      await tester.pump();
 
-    expect(container.read(composeInboxProvider), isEmpty);
-    expect(container.read(currentSessionProvider), isNull);
-    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'shared text');
-    expect(container.read(draftStoreProvider).drafts['a']!.text, 'new A');
-    expect(container.read(draftStoreProvider).drafts['b']!.text, 'saved B');
-    await tester.pumpWidget(const SizedBox());
-    await tester.pump(const Duration(milliseconds: 500));
-  });
+      expect(container.read(composeInboxProvider), isEmpty);
+      expect(container.read(currentSessionProvider), isNull);
+      expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'shared text');
+      expect(container.read(draftStoreProvider).drafts['a']!.text, 'new A');
+      expect(container.read(draftStoreProvider).drafts['b']?.text, readFails ? isNull : 'saved B');
+      if (readFails) {
+        expect(backend.writes, 0);
+        expect((await backend.saved())['b']['t'], 'saved B');
+      }
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(milliseconds: 500));
+    });
+  }
 }
