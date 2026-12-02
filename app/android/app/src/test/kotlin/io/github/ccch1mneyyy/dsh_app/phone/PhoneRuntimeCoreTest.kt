@@ -207,6 +207,35 @@ class PhoneRuntimeCoreTest {
     private fun tap(text: String, vararg extra: Pair<String, Any?>) = mapOf("do" to "tap", "on" to mapOf("text" to text)) + extra
     private fun steps(result: Map<*, *>) = (result["steps"] as List<*>).map { it as Map<*, *> }
 
+    @Test fun goneKeepsNumberedAndReadOnlyOcrOriginsThroughRealCoreReadsOnBothScreens() {
+        fun ocr(text: String, readOnly: Boolean = false) = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(
+            if (readOnly) LocalOcrResult.Line(text, 1, 1, 2, 2) else LocalOcrResult.Line(text, 20, 40, 100, 60))),
+            400, 800, VisualBounds(0, 0, 400, 800), ImageGeometry(0, 0, .5f, .5f, 200, 400))
+        for (screen in PhoneScreen.entries) for (readOnly in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = emptyList()
+            driver.localOcr = ocr("Continue", readOnly)
+            // Preserve the actual accepted frame while selecting the following capture's input.
+            f.afterRuntimeFrame = { driver.localOcr = when (driver.reads) {
+                2 -> ocr("Unrelated")
+                else -> null
+            } }
+            val started = f.time.get()
+            val output = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to screen.name.lowercase(), "steps" to listOf(
+                mapOf("do" to "read"), mapOf("do" to "read"),
+                mapOf("do" to "wait", "until" to mapOf("gone" to mapOf("text" to "Continue")), "timeout_ms" to 10))))
+            val result = checkNotNull(output.nativePlanResult)
+            assertEquals("$screen readOnly=$readOnly", PlanOutcome.EXPECT_FAILED, result.outcome)
+            assertEquals(3, result.stoppedAt)
+            assertEquals(4, driver.reads)
+            assertEquals(7L, result.steps.last().waitMs)
+            assertEquals(WaitedFor.TIMEOUT, result.steps.last().waitedFor)
+            assertEquals(15L, f.time.get() - started)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.prompts.isEmpty())
+        }
+    }
+
     @Test fun ocrElementTapUsesTheExistingCoordinateConfirmationAndDispatch() {
         for (background in listOf(false, true)) Fixture().use { f ->
             val driver = if (background) f.background else f.main

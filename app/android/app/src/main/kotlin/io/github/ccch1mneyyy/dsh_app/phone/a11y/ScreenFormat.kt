@@ -97,6 +97,8 @@ class FormattedScreen(
     val keys: Set<String>,
     /** Elements left out by the page budget. */
     val hidden: Int,
+    /** Same-capture masked V lines; presence only, without target ids, ancestry or OCR coverage. */
+    internal val readOnlyOcrTexts: List<String> = emptyList(),
 ) {
     fun element(id: Int): ScreenElement? = elements.getOrNull(id - 1)?.takeIf { it.id == id } ?: elements.firstOrNull { it.id == id }
 }

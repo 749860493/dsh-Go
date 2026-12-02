@@ -976,7 +976,7 @@ class BackgroundDisplay internal constructor(
     private fun rememberRuntime(snapshot: ScreenSnapshot, response: Bundle, elements: List<Element>,
                                 ocr: LocalOcrVisual.Output? = null) {
         val native = runtimeMetadata(snapshot, response, elements)
-        lastRuntime = if (ocr != null && ocr.elements.isNotEmpty())
+        lastRuntime = if (ocr != null)
             native.copy(formatted = ocr.appendTo(native.formatted, snapshot.text)) else native
         lastRuntimeResponse = response
     }

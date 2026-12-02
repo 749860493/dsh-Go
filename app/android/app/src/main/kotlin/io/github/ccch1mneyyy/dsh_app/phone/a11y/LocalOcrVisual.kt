@@ -15,7 +15,7 @@ internal object LocalOcrVisual {
 
     data class Output(val text: String, val sensitiveText: Boolean, val hasPoints: Boolean,
         val elements: List<ScreenElement> = emptyList(), private val regions: List<Region> = emptyList(),
-        private val truncated: Boolean = false) {
+        private val truncated: Boolean = false, private val readOnlyTexts: List<String> = emptyList()) {
 
         /** Call only after this capture has a coordinate candidate; it does not accept that candidate. */
         fun numbered(firstId: Int, windowId: Int, packageName: String?,
@@ -24,6 +24,7 @@ internal object LocalOcrVisual {
             // l10n:keep model OCR format
             val out = StringBuilder("本机文字区域（方括号编号可用于 tap，仍走原坐标确认；V 行只读，文字不证明页面完整或目标可点击）：\n")
             val numbered = mutableListOf<ScreenElement>()
+            val readOnly = mutableListOf<String>()
             var bytes = out.toString().toByteArray(Charsets.UTF_8).size
             val reserve = TRUNCATED.toByteArray(Charsets.UTF_8).size
             var clipped = truncated
@@ -48,7 +49,7 @@ internal object LocalOcrVisual {
                 if (bytes + size + reserve > MAX_BYTES) { clipped = true; break }
                 out.append(line)
                 bytes += size
-                if (region.point == null) continue
+                if (region.point == null) { readOnly += region.text; continue }
                 val fingerprint = "ocr|w$windowId|${region.bounds}|${region.text}"
                 numbered += ScreenElement(id = id, windowId = windowId, packageName = packageName,
                     ref = -1, kind = ElementKind.ITEM, role = "文字区域", label = label, // l10n:keep native role
@@ -59,12 +60,14 @@ internal object LocalOcrVisual {
                     fingerprint = fingerprint, key = "ocr|$label", coordinate = region.point, ocrText = region.text)
             }
             if (clipped) out.append(TRUNCATED)
-            return copy(text = out.toString(), hasPoints = numbered.isNotEmpty(), elements = numbered.toList(), truncated = clipped)
+            return copy(text = out.toString(), hasPoints = numbered.isNotEmpty(), elements = numbered.toList(),
+                truncated = clipped, readOnlyTexts = readOnly.toList())
         }
 
         fun appendTo(screen: FormattedScreen, renderedText: String = screen.text + "\n" + text): FormattedScreen =
-            if (elements.isEmpty()) screen else FormattedScreen(renderedText, screen.elements + elements,
-                screen.textNodes, screen.poorTree, screen.keys + elements.map { it.key }, screen.hidden)
+            if (elements.isEmpty() && readOnlyTexts.isEmpty()) screen else FormattedScreen(renderedText, screen.elements + elements,
+                screen.textNodes, screen.poorTree, screen.keys + elements.map { it.key }, screen.hidden,
+                screen.readOnlyOcrTexts + readOnlyTexts)
     }
 
     private const val MAX_BYTES = 16 * 1024
@@ -128,7 +131,8 @@ internal object LocalOcrVisual {
             if (point != null) hasPoints = true
             bytes += size
         }
-        return Output(out.toString(), sensitive, hasPoints, regions = regions.toList(), truncated = truncated)
+        return Output(out.toString(), sensitive, hasPoints, regions = regions.toList(), truncated = truncated,
+            readOnlyTexts = regions.map { it.text })
     }
 
     private fun floor(value: Int, shown: Int, raw: Int): Int = (value.toLong() * shown / raw).toInt()

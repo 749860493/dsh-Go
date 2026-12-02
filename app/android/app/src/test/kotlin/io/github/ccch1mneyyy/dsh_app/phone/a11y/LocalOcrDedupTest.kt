@@ -28,6 +28,7 @@ class LocalOcrDedupTest {
         assertTrue(found is SelectorResolution.Found)
         assertSame(native.elements.single(), (found as SelectorResolution.Found).element)
         assertTrue(result.elements.isEmpty())
+        assertTrue(combined.readOnlyOcrTexts.isEmpty())
         assertFalse(result.text.contains("[2]"))
     }
 
@@ -81,6 +82,7 @@ class LocalOcrDedupTest {
         assertFalse(result.hasPoints)
         assertTrue(result.text.contains("V2 \"Footer\""))
         assertFalse(result.text.contains("[2]"))
+        assertEquals(listOf("Footer"), result.appendTo(native()).readOnlyOcrTexts)
     }
 
     @Test fun anExactShortPrefixDoesNotEraseAnUnclippedLongOcrLine() {

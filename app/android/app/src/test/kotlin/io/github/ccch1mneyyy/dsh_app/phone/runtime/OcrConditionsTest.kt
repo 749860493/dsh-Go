@@ -126,6 +126,56 @@ class OcrConditionsTest {
         assertEquals(0, host.waits)
     }
 
+    @Test fun readOnlyTextDoesNotInventNativeAttributesOrAncestry() {
+        val current = recognizedFrame("s1", readOnly("Footer"))
+        val bare = PlanSelector.Literal(text = "Footer")
+        for (qualified in listOf(bare.copy(viewId = "sample.app:id/footer"), bare.copy(desc = "Footer"),
+            bare.copy(role = "button"), bare.copy(within = PlanSelector.Literal(text = "Container")))) {
+            assertEquals(ConditionCheck.Met, RuntimeConditions.check(PlanCondition.Gone(qualified), current, null))
+        }
+        val fake = frame().copy(snapshot = frame().snapshot.copy(text = "V1 \"Footer\" [只读文字，未提供点击点]"))
+        assertEquals(ConditionCheck.Met, RuntimeConditions.check(PlanCondition.Gone(bare), fake, null))
+    }
+
+    @Test fun numberedOcrHistoryUsesTheActualMixedSelectorIndexAndAmbiguity() {
+        val native = frame("Continue")
+        val ocr = frame("Continue", ocr = true, elementId = 2).formatted.elements.single()
+        val combined = native.copy(formatted = FormattedScreen("mixed", native.formatted.elements + ocr,
+            2, false, native.formatted.keys + ocr.key, 0))
+        for (index in listOf(null, 0, 1, 2)) {
+            val (result, host) = historyResult(combined, recognizedFrame("s3", visual("Unrelated")),
+                PlanSelector.Literal(text = "Continue", index = index))
+            val selectedOcr = index == null || index == 1
+            assertEquals("index=$index", if (selectedOcr) PlanOutcome.EXPECT_FAILED else PlanOutcome.DONE, result.outcome)
+            assertEquals(3, host.reads)
+            assertEquals(if (selectedOcr) 1 else 0, host.waits)
+        }
+    }
+
+    @Test fun futureNestedGoneKeepsItsOriginWithoutReplacingTheChangedBaseline() {
+        val host = HistoryHost(listOf(recognizedFrame("s1", visual("Continue")), recognizedFrame("s2"), frame("new native")))
+        val until = PlanCondition.AllOf(listOf(PlanCondition.Changed, PlanCondition.AnyOf(listOf(
+            PlanCondition.Gone(PlanSelector.Literal(text = "Continue")), PlanCondition.App("another.app")))))
+        val result = PhoneInterpreter(host).run(PhonePlan(listOf(PlanStep(PlanAction.Read), PlanStep(PlanAction.Read),
+            PlanStep(PlanAction.Wait(until), timeoutMs = 10))), { 1000 - host.time })
+        assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+        assertEquals(3, host.reads)
+        assertEquals(1, host.waits)
+        assertEquals(listOf(ConditionCheck.Pending), host.checks)
+    }
+
+    @Test fun ocrHistoryEndsWithTheInvocationInsteadOfFollowingTheInterpreter() {
+        val host = HistoryHost(listOf(recognizedFrame("s1", visual("Continue")), recognizedFrame("s2"),
+            recognizedFrame("s3", visual("Unrelated"))))
+        val interpreter = PhoneInterpreter(host)
+        val wait = PlanStep(PlanAction.Wait(PlanCondition.Gone(PlanSelector.Literal(text = "Continue"))), timeoutMs = 10)
+        assertEquals(PlanOutcome.EXPECT_FAILED, interpreter.run(PhonePlan(listOf(PlanStep(PlanAction.Read), wait)),
+            { 1000 - host.time }).outcome)
+        assertEquals(PlanOutcome.DONE, interpreter.run(PhonePlan(listOf(wait)), { 1000 - host.time }).outcome)
+        assertEquals(3, host.reads)
+        assertEquals(1, host.waits)
+    }
+
     private fun frame(text: String? = null, ocr: Boolean = false, id: String = "s1", elementId: Int = 1): RuntimeFrame {
         val elements = text?.let { listOf(ScreenElement(
             id = elementId, windowId = 1, packageName = "sample.app", ref = if (ocr) -1 else 1,

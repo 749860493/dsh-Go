@@ -70,6 +70,9 @@ class LocalOcrVisualTest {
         assertFalse(result.hasPoints)
         assertFalse(result.text.contains("point="))
         assertFalse(result.text.contains("123456"))
+        val facts = result.appendTo(FormattedScreen("native", emptyList(), 0, true, emptySet(), 0))
+        assertEquals(listOf("普通", "••••"), facts.readOnlyOcrTexts)
+        assertTrue(facts.elements.isEmpty())
     }
 
     @Test fun secretBeyondOutputBudgetStillSuppressesAllCoordinates() {
@@ -118,6 +121,26 @@ class LocalOcrVisualTest {
         val result = render(List(257) { line("a") })
         assertFalse(result.contains("V257 "))
         assertTrue(result.contains("已截断"))
+    }
+
+    @Test fun onlyFinalMaskedVRecordsBecomeReadonlyPresenceFacts() {
+        val native = FormattedScreen("native", emptyList(), 0, true, setOf("native-key"), 3)
+        val raw = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(line("Point"), line("Footer", -1, 5))),
+            100, 100, VisualBounds(0, 0, 100, 100), ImageGeometry(0, 0, 1f, 1f, 100, 100))
+        assertEquals(listOf("Point", "Footer"), raw.appendTo(native).readOnlyOcrTexts)
+        val numbered = raw.numbered(1, 7, "sample.app").appendTo(native)
+        assertEquals(listOf("Footer"), numbered.readOnlyOcrTexts)
+        assertEquals(listOf("Point"), numbered.elements.map { it.label })
+        assertEquals(3, numbered.hidden)
+        assertEquals(0, numbered.textNodes)
+        assertTrue(numbered.poorTree)
+        val bounded = LocalOcrVisual.format(LocalOcrResult.Recognized(
+            List(256) { line("😀" + "\u0001".repeat(80), -1, 5) } + line("Not emitted", -1, 5)),
+            100, 100, VisualBounds(0, 0, 100, 100), ImageGeometry(0, 0, 1f, 1f, 100, 100))
+        val facts = bounded.appendTo(native).readOnlyOcrTexts
+        assertEquals(Regex("(?m)^V\\d+ ").findAll(bounded.text).count(), facts.size)
+        assertFalse("Not emitted" in facts)
+        assertTrue(bounded.text.toByteArray(Charsets.UTF_8).size <= 16 * 1024)
     }
 
     @Test fun numberedRegionsKeepImagePointsAndViewportBoundsWithoutNativeNodeClaims() {
