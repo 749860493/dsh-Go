@@ -146,11 +146,15 @@ class PhoneSkillScriptPage extends ConsumerWidget {
       ),
     );
     if (yes != true || !context.mounted) return;
+    final page = ModalRoute.of(context);
     try {
       await ref.read(phoneSkillsProvider.notifier).removeScript(name);
       if (!context.mounted) return;
       showBriefNotice(context, l10n.phoneSkillScriptRemoved);
-      Navigator.of(context).pop();
+      // A rename sheet opened while removal ran sits above this page: close it, then the page.
+      final navigator = Navigator.of(context);
+      navigator.popUntil((route) => route == page || route.isFirst);
+      if (page?.isCurrent ?? false) navigator.pop();
     } on PhoneSkillException catch (e) {
       if (context.mounted) showBriefNotice(context, skillErrorText(context, e));
     }
