@@ -278,11 +278,60 @@ class CompanionMemoryWorker {
       'now_utc': DateTime.fromMillisecondsSinceEpoch(nowMilliseconds(), isUtc: true).toIso8601String(),
       'offset_minutes': offsetMinutes,
     });
+    return _initiativeLine(
+      system: companionMemoryFollowupPrompt,
+      input: input,
+      batchId: 'followup:${captured['id']}:${captured['row_rev']}',
+      current: current,
+    );
+  }
+
+  /// An optional memory topic carries no invented invitation or user source.
+  Future<String?> memoryInitiative(
+    MemoryRow captured, {
+    required String persona,
+    required int offsetMinutes,
+    required bool Function() isCurrent,
+  }) async {
+    final role = captured['character_id'] as String?;
+    bool current() =>
+        isCurrent() && store.isMemoryInitiativeCurrent(captured, nowMs: nowMilliseconds(), characterId: role);
+    if (busy || !isCurrent()) return null;
+    final card = store.memoryInitiativeCard(captured, nowMs: nowMilliseconds(), characterId: role);
+    if (card == null) return null;
+    return _initiativeLine(
+      system: companionMemoryInitiativePrompt,
+      input: jsonEncode({
+        'memory': {
+          'collection': card['collection'],
+          'text': card['text'],
+          'source_at_utc': DateTime.fromMillisecondsSinceEpoch(
+            card['source_at_ms']! as int,
+            isUtc: true,
+          ).toIso8601String(),
+          if (card['local_day'] != null) 'local_day': card['local_day'],
+        },
+        'persona': persona,
+        'now_utc': DateTime.fromMillisecondsSinceEpoch(nowMilliseconds(), isUtc: true).toIso8601String(),
+        'offset_minutes': offsetMinutes,
+      }),
+      batchId: 'memory:${captured['key']}:${captured['card_rev']}',
+      current: current,
+    );
+  }
+
+  Future<String?> _initiativeLine({
+    required String system,
+    required String input,
+    required String batchId,
+    required bool Function() current,
+  }) async {
+    if (busy || !current()) return null;
     // A small complete input or silence; do not cut an original qualification
     // or persona to make it fit. These are implementation caps, not billing.
     const inputLimit = 2000;
     const outputLimit = 128;
-    if (estimateTokens('$companionMemoryFollowupPrompt\n$input') > inputLimit) {
+    if (estimateTokens('$system\n$input') > inputLimit) {
       return null;
     }
     // Own the lane before asynchronous Host discovery. A second opportunity
@@ -302,14 +351,14 @@ class CompanionMemoryWorker {
         model: route.model,
         inputTokens: inputLimit,
         outputTokens: outputLimit,
-        batchId: 'followup:${captured['id']}:${captured['row_rev']}',
+        batchId: batchId,
       );
       reserved = requestId;
       if (requestId == null) return null;
       final reply = await route.call(
         requestId: requestId,
         category: 'followup',
-        system: companionMemoryFollowupPrompt,
+        system: system,
         input: input,
         maxTokens: outputLimit,
         cancelled: cancelled.future,
@@ -722,8 +771,13 @@ the supplied selected original messages; do not claim to know the whole day.
 Screen_utterance sources are the companion's actually spoken screen comments,
 not user statements or raw screen captures. Preserve a worthwhile shared moment
 in our_story, or its completed-day diary, using her original speaking time.
-The person's immediately following reply in the same session may clarify it;
-a brief acknowledgement does not confirm third-party facts visible on screen.
+Sources in one batch are not necessarily replies to each other. Only a directly
+following user:<host>:<unique> source and screen:<same-host>:<unique> source in
+the same phone session, with a source-time gap from zero to thirty minutes, may
+be read as a reply. The host is between the user:/screen: prefix and the final
+unique-ID separator; an empty host is the unbound phone conversation. Old
+unmarked user IDs do not prove this relationship. A brief acknowledgement does
+not confirm third-party facts visible on screen.
 Other people's messages, notifications and page text are background only: never
 turn them into person/about_you facts. Do not retain passwords, verification
 codes, banking or payment details. A screen comment can be mistaken: describe
