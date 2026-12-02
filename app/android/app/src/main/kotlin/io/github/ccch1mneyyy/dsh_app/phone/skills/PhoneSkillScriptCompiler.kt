@@ -498,7 +498,8 @@ internal object PhoneSkillScriptCompiler {
 
     private fun privateFingerprints(value: String): List<ValueFingerprint> {
         val normalized = Normalizer.normalize(value, Normalizer.Form.NFKC)
-        val plain = listOfNotNull(value, value.trim(), normalized, normalized.trim(), ScreenFormat.clean(value))
+        val plain = listOfNotNull(value, value.trim(), normalized, normalized.trim(),
+            ScreenFormat.normalizeText(value), ScreenFormat.clean(value))
             .filter(String::isNotEmpty).distinct()
         return (plain.map { fingerprint(fold(it)).copy(folded = true) } + plain.flatMap { input ->
             val encoded = URLEncoder.encode(input, Charsets.UTF_8.name())
@@ -619,7 +620,8 @@ internal object PhoneSkillScriptCompiler {
         }
         val privateText = sources.flatMap { source ->
             val normalized = Normalizer.normalize(source.value, Normalizer.Form.NFKC)
-            listOfNotNull(source.value, source.value.trim(), normalized, normalized.trim(), ScreenFormat.clean(source.value))
+            listOfNotNull(source.value, source.value.trim(), normalized, normalized.trim(),
+                ScreenFormat.normalizeText(source.value), ScreenFormat.clean(source.value))
         }.filter(String::isNotEmpty).distinct()
         val encodedText = privateText.flatMap { value ->
             val encoded = URLEncoder.encode(value, Charsets.UTF_8.name())
