@@ -65,37 +65,64 @@ internal class ScriptedPhoneDriver(
 
     override fun availability() = Availability(true)
     override fun foregroundPackage() = DeviceFrame.PACKAGE
-    override fun <T> withRuntimeWait(wait: RuntimeWait, block: () -> T) = runtimeWaits.within(wait, block)
 
     private fun capture(): DeviceFrame {
         screenReads++
         clock.advance(5)
         fun nodes(node: UiNode): Long = 1L + node.children.sumOf(::nodes)
-        captureNodes += frame.windows.sumOf { it.root?.let(::nodes) ?: 0L }
+        val visited = frame.windows.sumOf { it.root?.let(::nodes) ?: 0L }
+        captureNodes += visited
+        runtimeWaits.current()?.recordNodes(visited)
         return frame
     }
 
     /** MainScreenDriver's complete-tree wrapper, with every read charged to the same capture seam. */
     private fun waitCapture(since: Long, previous: ScreenObservation?, firstMs: Long, quietMs: Long,
                             timeoutMs: Long = 3_000, previousPoorTree: Boolean = false,
-                            unfinishedMs: Long = 0, allowEarlyStable: Boolean = true): DeviceFrame {
-        val result = RuntimeWaiter(clock).await(
-            since = since, firstMs = firstMs, quietMs = quietMs, timeoutMs = timeoutMs,
-            cancelled = { false }, read = ::capture,
+                            unfinishedMs: Long = 0, allowEarlyStable: Boolean = true,
+                            runtimeCondition: Boolean = true): DeviceFrame {
+        val scope = runtimeWaits.current()
+        val expected = scope?.request?.condition?.takeIf { runtimeCondition }
+        var condition: ConditionCheck? = null
+        val beforeEvents = clock.eventCount
+        val limit = scope?.limit(timeoutMs) ?: timeoutMs
+        val extra = if (scope == null) unfinishedMs else if (scope.request.timeoutMs != null) 0L
+            else minOf(unfinishedMs, (scope.request.remainingMs() - limit).coerceAtLeast(0))
+        val result = try { RuntimeWaiter(clock).await(
+            since = since, firstMs = firstMs, quietMs = quietMs, timeoutMs = limit,
+            cancelled = { Thread.currentThread().isInterrupted || scope?.request?.remainingMs()?.let { it <= 0 } == true }, read = ::capture,
             ready = { it.windows.isNotEmpty() &&
                 (ScreenFormat.textCount(it.windows) >= ScreenFormat.POOR_TREE || previousPoorTree) },
             same = { a, b -> a.observation().sameState(b.observation()) },
             changed = { allowEarlyStable && previous != null && !it.observation().sameState(previous) },
-            unfinishedMs = unfinishedMs,
-        )
+            expect = expected?.let { check -> { captured: DeviceFrame ->
+                condition = check(runtimeCapture(captured))
+                condition != ConditionCheck.Pending
+            } },
+            unfinishedMs = extra,
+        ) } finally { scope?.recordEvents(clock.eventCount - beforeEvents) }
+        scope?.record(result.waitMs, result.waitedFor, (condition as? ConditionCheck.Ambiguous)?.candidates.orEmpty())
         // result.waitMs includes captures. The report keeps clock.waitMs, which counts only waiting.
         return result.value
     }
 
+    private fun format(id: String, frame: DeviceFrame, detail: Boolean = false,
+                       previousKeys: Set<String>? = null): FormattedScreen {
+        val formatted = ScreenFormat.format(ScreenInput(id, DeviceFrame.LABEL, DeviceFrame.PACKAGE,
+            400, 800, frame.keyboard, frame.windows, detail, previousKeys = previousKeys))
+        if (screen != PhoneScreen.BACKGROUND) return formatted
+        // BackgroundTree retains spaced header separators and the background marker.
+        // Only this header follows that contract; the fixture's body remains ScreenFormat output.
+        val header = formatted.text.substringBefore('\n').replace("·", " · ")
+            .replaceFirst("屏幕 $id", "屏幕 $id · 后台屏")
+        val text = header + formatted.text.substringAfter('\n', "").let { if (it.isEmpty()) "" else "\n$it" }
+        return FormattedScreen(text, formatted.elements, formatted.textNodes, formatted.poorTree,
+            formatted.keys, formatted.hidden)
+    }
+
     private fun publish(frame: DeviceFrame, detail: Boolean = false): Published {
         val id = "${screen.prefix}${++serial}"
-        val formatted = ScreenFormat.format(ScreenInput(id, DeviceFrame.LABEL, DeviceFrame.PACKAGE,
-            400, 800, frame.keyboard, frame.windows, detail, previousKeys = latest?.formatted?.keys))
+        val formatted = format(id, frame, detail, latest?.formatted?.keys)
         return Published(id, formatted, frame).also { latest = it }
     }
 
@@ -114,6 +141,21 @@ internal class ScriptedPhoneDriver(
 
     override fun runtimeFrame(screenId: String): RuntimeFrame? =
         latest?.takeIf { it.id == screenId }?.let(::runtimeFrame)
+
+    /** A private condition/baseline frame uses the captured tree without publishing an id. */
+    private fun runtimeCapture(captured: DeviceFrame): RuntimeFrame {
+        val id = "${screen.prefix}0"
+        val formatted = format(id, captured)
+        return runtimeFrame(Published(id, formatted, captured))
+    }
+
+    override fun runtimeBaseline(): RuntimeFrame = runtimeCapture(capture())
+
+    override fun <T> withRuntimeWait(wait: RuntimeWait, block: () -> T): RuntimeDriverResult<T> =
+        runtimeWaits.within(wait) {
+            checkNotNull(runtimeWaits.current()).apply { recordEvents(0); recordNodes(0) }
+            block()
+        }
 
     /** Main launch wait: real predicate and first-read baseline, simulated capture and event delivery. */
     override fun awaitRuntime(wait: RuntimeWait): RuntimeDispatch {
@@ -191,7 +233,11 @@ internal class ScriptedPhoneDriver(
     override fun perform(action: PhoneAction): ActionResult {
         check(screen == PhoneScreen.MAIN) { "Background action timing is not modeled" }
         val previous = checkNotNull(latest)
-        check(action.screenId == previous.id) { "Model used an old snapshot" }
+        // Native plan keys are global and use s0, while numbered actions still
+        // require the current observation. MainScreenDriver.key has no target id.
+        check(action.screenId == previous.id || action is PhoneAction.Key && action.screenId == "s0") {
+            "Model used an old snapshot"
+        }
         val tool = when (action) {
             is PhoneAction.Tap -> PhoneToolCatalog.TAP
             is PhoneAction.Type -> PhoneToolCatalog.TYPE
@@ -210,6 +256,11 @@ internal class ScriptedPhoneDriver(
         val dispatchFrame = if (element != null) capture() else null
         if (element != null && !matches(checkNotNull(dispatchFrame), element)) {
             return ActionResult(false, "Fixture target changed", staleSnapshot = true)
+        }
+        runtimeWaits.current()?.request?.onBeforeDispatch?.let { accept ->
+            // Element actions reuse their real final target capture. Global
+            // actions take the same extra on-demand baseline as the platform.
+            accept(runtimeCapture(dispatchFrame ?: capture()))
         }
         val since = begin(tool, element, action)
         val captured = if (waitPolicy == BenchmarkWaitPolicy.RUNTIME) {
@@ -314,7 +365,7 @@ internal class ScriptedPhoneDriver(
             if (waitPolicy == BenchmarkWaitPolicy.RUNTIME) {
                 val wait = CollectionWaitPolicy(misses > 0)
                 pending = waitCapture(since, captured.observation(), wait.firstMs, wait.quietMs,
-                    timeoutMs = wait.timeoutMs, allowEarlyStable = wait.allowEarlyStable)
+                    timeoutMs = wait.timeoutMs, allowEarlyStable = wait.allowEarlyStable, runtimeCondition = false)
             } else {
                 clock.settle(since, firstMs = 1_200, quietMs = 350, maxMs = 3_000)
                 if (misses > 0) clock.waitFor(800)
