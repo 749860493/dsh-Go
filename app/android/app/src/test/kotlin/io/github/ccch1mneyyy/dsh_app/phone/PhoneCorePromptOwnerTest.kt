@@ -282,8 +282,8 @@ class PhoneCorePromptOwnerTest {
         confirm = {
             assertTrue(tasks.isCurrent(owner))
             assertFalse(Thread.currentThread().isInterrupted)
-            remaining.set(remainingAtStart)
             if (cancelled) recordedDeadline = false
+            remaining.set(remainingAtStart)
             Decision.ALLOW_ONCE
         }
         prepareSystem = {
