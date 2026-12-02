@@ -1,6 +1,8 @@
 package io.github.ccch1mneyyy.dsh_app.phone
 
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
+import io.github.ccch1mneyyy.dsh_app.phone.benchmark.ModelStep
+import io.github.ccch1mneyyy.dsh_app.phone.benchmark.ScriptedPhoneModel
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 import java.time.ZoneId
 import java.util.PriorityQueue
@@ -66,6 +68,7 @@ class PhoneLocalDismissTest {
         var last: ToolOutput? = null
         var toolCalls = 0
         var outputChars = 0
+        val log = ActionLog(clock = clock::nowMs)
         val driver = Driver()
 
         inner class Driver : PhoneDriver {
@@ -74,6 +77,11 @@ class PhoneLocalDismissTest {
             var latest: RuntimeFrame? = null
             var counter = 0
             var captures = 0
+            var complete = true
+            var windowId = 1
+            var nextCaptureDelayMs = 0L
+            var digestActions = false
+            var resultNote = ""
             val waiting = RuntimeDriverWait()
             val waitLimits = mutableListOf<Long>()
             var defaultWaitMs = 1000L
@@ -82,14 +90,16 @@ class PhoneLocalDismissTest {
             override fun foregroundPackage() = "sample.app"
             private fun capture(id: String = "s${++counter}"): RuntimeFrame {
                 captures++
+                clock.time.addAndGet(nextCaptureDelayMs)
+                nextCaptureDelayMs = 0
                 val root = UiNode(bounds = bounds, children = nodes)
-                val windows = listOf(UiWindow(1, WindowKind.APP, "sample.app", null, bounds, root))
+                val windows = listOf(UiWindow(windowId, WindowKind.APP, "sample.app", null, bounds, root))
                 fun visits(node: UiNode): Long = 1 + node.children.sumOf(::visits)
                 val count = visits(root)
                 waiting.current()?.recordNodes(count)
                 val formatted = ScreenFormat.format(ScreenInput(id, "Sample", "sample.app", 400, 800, false, windows))
                 val snapshot = ScreenSnapshot(id, formatted.text, "Sample", "sample.app", readPackages = setOf("sample.app"))
-                return RuntimeFrame(snapshot, formatted, ScreenFormat.observationKeys(windows), true,
+                return RuntimeFrame(snapshot, formatted, ScreenFormat.observationKeys(windows), complete,
                     hasSecretFields = secretFieldBounds(windows).isNotEmpty(), treeNodeVisits = count)
             }
             private fun publish() = capture().also { latest = it }.snapshot
@@ -151,6 +161,7 @@ class PhoneLocalDismissTest {
             }
 
             override fun perform(action: PhoneAction): ActionResult {
+                val previous = latest
                 val label = when (action) {
                     is PhoneAction.Tap -> checkNotNull(target(action.screenId, action.elementId)).label
                     is PhoneAction.Type -> checkNotNull(target(action.screenId, action.elementId)).label
@@ -163,7 +174,13 @@ class PhoneLocalDismissTest {
                 afterTap(label)
                 val scope = waiting.current()
                 if (scope == null) publish() else settle(scope, before)
-                return ActionResult(true, "Tap done", checkNotNull(latest).snapshot)
+                val after = checkNotNull(latest)
+                val text = if (digestActions && scope?.request?.fullResultScreen != true)
+                    ScreenDigest.text(previous?.snapshot?.id, previous?.formatted, after.snapshot.id,
+                        after.formatted, canReuse = previous?.formatted?.elements?.map { it.windowId } == after.formatted.elements.map { it.windowId },
+                        observationChanged = previous?.observationKeys != after.observationKeys)
+                    else after.snapshot.text
+                return ActionResult(true, "Tap done", after.snapshot.copy(text = text + resultNote))
             }
 
             override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?): CollectResult {
@@ -216,7 +233,7 @@ class PhoneLocalDismissTest {
                 override fun clipboardSet(text: String) = error("unused")
                 override fun clipboardGet() = error("unused")
             }
-        }, tasks, ActionLog(), worker)
+        }, tasks, log, worker)
 
         fun run(step: Map<String, Any?>): PhonePlanResult = call(PhoneToolCatalog.RUN,
             mapOf("steps" to listOf(step))).nativePlanResult!!
@@ -232,6 +249,145 @@ class PhoneLocalDismissTest {
 
     private fun closedSkip(traceIndex: Int) = LocalActionResult("Skip", PlanOutcome.DONE, true,
         PlanSelector.Literal(text = "Skip", viewId = "sample.app:id/skip", role = "button"), "sample.app", traceIndex)
+
+    @Test fun anIncompletePopupNeverEndsTheWaitForAnAutomaticClick() {
+        Fixture().use { f ->
+            f.afterTap = { f.driver.nodes = popup(); f.driver.complete = false }
+            val result = f.run(tap(timeoutMs = 100))
+            assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+            assertEquals(listOf("Continue"), f.tapped)
+            assertEquals(1, f.prompts.size)
+            assertTrue(result.steps.single().localActions.isEmpty())
+        }
+    }
+
+    @Test fun aLateMetFrameCannotTurnTheDriversTimeoutIntoSuccess() {
+        lateMetFrame(readMs = 101, expected = PlanOutcome.EXPECT_FAILED, expectedTaps = listOf("Continue"))
+    }
+
+    @Test fun aFrameReadAtTheDeadlineCanStillMeetTheCondition() {
+        lateMetFrame(readMs = 100, expected = PlanOutcome.DONE, expectedTaps = listOf("Continue", "Ready"))
+    }
+
+    private fun lateMetFrame(readMs: Long, expected: PlanOutcome, expectedTaps: List<String>) {
+        Fixture().use { f ->
+            f.afterTap = { label ->
+                f.driver.nodes = page()
+                if (label == "Continue") f.driver.nextCaptureDelayMs = readMs
+            }
+            val result = checkNotNull(f.call(PhoneToolCatalog.RUN, mapOf("steps" to listOf(
+                tap(timeoutMs = 100), mapOf("do" to "tap", "on" to mapOf("text" to "Ready"))
+            ))).nativePlanResult)
+            assertEquals(readMs, result.steps.first().waitMs)
+            assertTrue(result.screen.orEmpty().contains("Ready"))
+            assertEquals(expected, result.outcome)
+            assertEquals(expectedTaps, f.tapped)
+            assertEquals(if (expected == PlanOutcome.DONE) WaitedFor.EXPECT else WaitedFor.TIMEOUT,
+                result.steps.first().waitedFor)
+            assertEquals(expected == PlanOutcome.DONE, result.steps.first().satisfiedExpect != null)
+        }
+    }
+
+    @Test fun refusingAnAuxiliaryTapKeepsTheOriginalSuccessfulTapReceipt() {
+        for (numbered in listOf(false, true)) Fixture().use { f ->
+            f.answer = { if (f.prompts.size == 1) Decision.ALLOW_ONCE else Decision.DENY }
+            val args = if (numbered) {
+                f.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+                mapOf("screen" to checkNotNull(f.driver.latest).snapshot.id, "id" to 1)
+            } else mapOf("text" to "Continue")
+            val out = f.call(PhoneToolCatalog.TAP, args)
+            assertEquals(listOf("Continue"), f.tapped)
+            assertEquals(PlanOutcome.DENIED, out.nativePlanResult!!.outcome)
+            assertTrue(out.isError)
+            assertTrue(out.text, out.text.contains("Tap done"))
+            assertEquals("denied", f.log.last()?.decision)
+        }
+    }
+
+    @Test fun refusingAnAuxiliaryTapKeepsTheRunCollectionBody() {
+        Fixture().use { f ->
+            f.driver.nodes = listPage()
+            f.answer = { Decision.DENY }
+            val result = f.run(mapOf("do" to "collect", "on" to mapOf("role" to "列表"), "max_pages" to 1))
+            assertEquals(1, f.collections)
+            assertTrue(f.tapped.isEmpty())
+            assertEquals(PlanOutcome.DENIED, result.outcome)
+            assertTrue(result.steps.single().output.orEmpty().contains("row one"))
+            assertTrue(result.steps.single().output.orEmpty().contains("row two"))
+            assertEquals("denied", f.log.last()?.decision)
+        }
+    }
+
+    @Test fun refusingAnAuxiliaryTapKeepsTheIndependentCollectionBody() {
+        Fixture().use { f ->
+            f.driver.nodes = listPage()
+            f.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+            f.answer = { Decision.DENY }
+            val out = f.call(PhoneToolCatalog.COLLECT,
+                mapOf("screen" to checkNotNull(f.driver.latest).snapshot.id, "list" to 1, "max_pages" to 1))
+            assertEquals(1, f.collections)
+            assertTrue(f.tapped.isEmpty())
+            assertEquals(PlanOutcome.DENIED, out.nativePlanResult!!.outcome)
+            assertTrue(out.isError)
+            assertTrue(out.text, out.text.contains("row one") && out.text.contains("row two"))
+            assertTrue(out.nativePlanResult!!.steps.single().output.orEmpty().contains("row two"))
+            assertEquals("denied", f.log.last()?.decision)
+        }
+    }
+
+    @Test fun refusingTheLaunchPromptIsAuditedAsTheRefusalWhileRetainingOpened() {
+        Fixture().use { f ->
+            f.answer = { Decision.DENY }
+            val out = f.call(PhoneToolCatalog.OPEN, mapOf("app" to "sample.app"))
+            assertEquals(1, f.launches)
+            assertTrue(f.tapped.isEmpty())
+            assertTrue(out.isError)
+            assertTrue(out.text, out.text.contains("opened"))
+            assertEquals(PlanOutcome.DENIED, out.nativePlanResult!!.outcome)
+            assertEquals("denied", f.log.last()?.decision)
+        }
+    }
+
+    @Test fun recreatingTheSamePromptInANewWindowDoesNotProveItClosed() {
+        Fixture().use { f ->
+            f.afterTap = { label ->
+                f.driver.nodes = popup()
+                if (label == "Skip") f.driver.windowId++
+            }
+            val result = f.run(tap(timeoutMs = 100))
+            assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+            assertEquals(listOf("Continue", "Skip"), f.tapped)
+            assertEquals(false, result.steps.single().localActions.single().closed)
+            assertFalse(f.last!!.text.contains("本机关了"))
+        }
+    }
+
+    @Test fun theFinalAuxiliaryScreenDoesNotReuseAnUnsentPopup() {
+        for (numbered in listOf(false, true)) Fixture().use { f ->
+            fun rows(first: String, prefix: String) = listOf(button(first, viewId = "sample.app:id/first")) +
+                List(11) { index -> button("$prefix ${index + 1}", 80 + index * 45,
+                    viewId = "sample.app:id/row_${index + 1}") }
+            f.driver.nodes = rows("Continue", "Old item")
+            f.driver.digestActions = true
+            f.driver.resultNote = "\n同次最终帧 OCR/V 附文"
+            f.afterTap = { label -> f.driver.nodes = rows(if (label == "Continue") "Skip" else "Ready", "New item") }
+            val model = ScriptedPhoneModel()
+            model.receive(f.call(PhoneToolCatalog.SCREEN, mapOf("image" to false)), ModelStep(PhoneToolCatalog.SCREEN))
+            val request = if (numbered) model.request(ModelStep(PhoneToolCatalog.TAP, label = "Continue"))
+                else mapOf("text" to "Continue")
+            val out = f.call(PhoneToolCatalog.TAP, request)
+            assertEquals(listOf("Continue", "Skip"), f.tapped)
+            assertFalse(out.text, out.isError)
+            val final = checkNotNull(f.driver.latest)
+            println("local-dismiss final screen numbered=$numbered captures=${f.driver.captures} chars=${out.text.length}")
+            model.receive(out, ModelStep(PhoneToolCatalog.TAP))
+            val next = model.request(ModelStep(PhoneToolCatalog.TAP, label = "New item 7"))
+            assertEquals(final.snapshot.id, next["screen"])
+            assertEquals(final.formatted.elements.single { it.label == "New item 7" }.id, next["id"])
+            assertTrue(out.text.contains(final.snapshot.text + f.driver.resultNote))
+            assertFalse(out.text.contains("只列变化"))
+        }
+    }
 
     @Test fun verifiedDismissalRecordsTheActualTargetAndDispatchInsideItsParentStep() {
         Fixture().use { f ->

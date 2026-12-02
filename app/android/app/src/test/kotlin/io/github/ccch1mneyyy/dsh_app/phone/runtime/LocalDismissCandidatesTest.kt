@@ -57,6 +57,22 @@ class LocalDismissCandidatesTest {
         assertEquals(1, LocalDismissCandidates.find(current)?.id)
     }
 
+    @Test fun anIncompleteCaptureCannotProveTheDisplayedCandidateIsUnique() {
+        val complete = frame(button("Skip"))
+        assertNotNull(LocalDismissCandidates.find(complete))
+        assertNull(LocalDismissCandidates.find(complete.copy(complete = false)))
+    }
+
+    @Test fun aClippedFormatCannotProveTheDisplayedCandidateIsUnique() {
+        val current = frame(button("Skip"), *List(100) { index ->
+            button("Detail $index " + "x".repeat(55), 100 + index * 4)
+        }.toTypedArray(), button("Got it", 600))
+        assertTrue(current.complete)
+        assertTrue(current.formatted.hidden > 0)
+        assertEquals("Skip", current.formatted.elements.first().label)
+        assertNull(LocalDismissCandidates.find(current))
+    }
+
     @Test fun disabledControlsCannotEndTheWaitBeforeTheyBecomeAvailable() {
         val disabled = frame(button("Skip", enabled = false))
         assertTrue(disabled.snapshot.text.contains("不可用"))
