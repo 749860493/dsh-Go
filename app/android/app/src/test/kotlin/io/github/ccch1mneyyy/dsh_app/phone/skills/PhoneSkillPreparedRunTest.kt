@@ -66,6 +66,34 @@ class PhoneSkillPreparedRunTest {
             PhoneSkillScriptCompiler.compilePrepared(trace(), records.map { it.record }))
     }
 
+    @Test fun taskWideInputProjectionCanUseAnAlreadyVerifiedChangedFallbackInEitherCallOrder() {
+        val echo = PlanCondition.Exists(PlanSelector.Literal(text = "Results for $privateValue", role = "text"))
+        val required = PlanCondition.App(app)
+        fun search(fallback: Boolean, explicit: PlanCondition = required): PhoneSkillScriptCompiler.PreparedRun {
+            val target = PlanSelector.Literal(viewId = "example:id/search", role = "button")
+            val plan = PhonePlan(listOf(PlanStep(PlanAction.Tap(target), explicit)))
+            val actual = PlanStepResult(1, "tap", target, packageAfter = app, satisfiedExpect = explicit,
+                observedPostconditions = listOf(echo) + if (fallback) listOf(PlanCondition.Changed) else emptyList())
+            return PhoneSkillScriptCompiler.prepareRun(plan, PhonePlanResult(PlanOutcome.DONE, steps = listOf(actual)))
+        }
+        for (inputFirst in listOf(true, false)) {
+            val values = if (inputFirst) arrayOf(typed(), search(true)) else arrayOf(search(true), typed())
+            val records = append(*values)
+            val script = ready(records)
+            val expected = script.bind(mapOf(script.parameters.single().name to "replacement"))
+                .steps[if (inputFirst) 1 else 0].expect
+            assertEquals(PlanCondition.AllOf(listOf(required, PlanCondition.Changed)), expected)
+            assertFalse(retained(records).contains(privateValue))
+            assertFalse(retained(records).contains("Results for"))
+            assertTrue(records.all { value -> value.record.result.steps.all { it.observedPostconditions.isEmpty() } })
+
+            val unsafe = if (inputFirst) arrayOf(typed(), search(false)) else arrayOf(search(false), typed())
+            rejected(append(*unsafe), PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL)
+            val explicitPrivate = if (inputFirst) arrayOf(typed(), search(true, echo)) else arrayOf(search(true, echo), typed())
+            rejected(append(*explicitPrivate), PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL)
+        }
+    }
+
     @Test fun transientInputAndPageBodiesNeverEnterTheDrainRecord() {
         val target = input.copy(text = privateValue, desc = privateValue,
             within = PlanSelector.Literal(text = privateValue, role = "list"))

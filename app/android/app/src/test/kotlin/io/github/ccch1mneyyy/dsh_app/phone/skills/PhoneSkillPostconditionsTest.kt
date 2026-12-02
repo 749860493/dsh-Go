@@ -1,8 +1,10 @@
 package io.github.ccch1mneyyy.dsh_app.phone.skills
 
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneAppIdentity
 import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
+import io.github.ccch1mneyyy.dsh_app.phone.background.*
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -94,5 +96,40 @@ class PhoneSkillPostconditionsTest {
             assertTrue(PhoneSkillPostconditions.observe(PlanAction.Tap(PlanSelector.Literal(text = "Start")),
                 null, null, before, blocked).isEmpty())
         }
+    }
+
+    @Test fun backgroundAttachmentMetadataCannotInventAChangeOfAnUnchangedTree() {
+        val identity = PhoneAppIdentity(pkg, 10123)
+        fun background(portrait: Boolean?, label: String = "Result") = BackgroundRuntime.frame(
+            ScreenSnapshot("b0", "", "Observed", pkg, readPackages = setOf(pkg)),
+            (0 until 5).map { index -> BackgroundRuntime.Fact(
+                Element(index + 1, "文本", if (index == 0) label else "Detail $index", Region.MIDDLE,
+                    packageName = pkg, viewId = "$pkg:id/item$index", bounds = ElementBounds(0, index * 100, 400, index * 100 + 80)),
+                false, false, false) }, true, 0, portrait, null)
+        val payload = mapOf<String, Any?>(Proto.DISPATCH_OBSERVATION_VERSION to 1,
+            Proto.TARGET_IDENTITY_VERSION to 1, Proto.PKG to pkg, Proto.TARGET_UID to identity.uid,
+            Proto.TREE_COMPLETE to true, Proto.POOR to false, Proto.ELEMENT_OVERFLOW to 0, Proto.COUNT to 5,
+            Proto.DISPATCH_HAS_SECRETS to false, Proto.DISPATCH_READ_PACKAGES to arrayOf(pkg),
+            Proto.A_ROLE to Array(5) { "文本" }, Proto.A_LABEL to Array(5) { if (it == 0) "Result" else "Detail $it" },
+            Proto.A_STATES to Array(5) { "" }, Proto.A_VIEW_ID to Array(5) { "$pkg:id/item$it" },
+            Proto.A_INPUT_LABEL to arrayOfNulls<String>(5), Proto.A_FLAGS to IntArray(5),
+            Proto.A_REGION to IntArray(5) { 1 }, Proto.A_INDENT to IntArray(5), Proto.A_BOUNDS to IntArray(20))
+        for (portrait in listOf(true, false)) {
+            for (metadata in listOf(payload, payload + (Proto.PORTRAIT to portrait))) {
+                var before: RuntimeFrame? = null
+                BackgroundDispatchObservation.accept(RuntimeWait({ 1000 }, onDispatchObservation = { before = it }),
+                    identity, true, { metadata }, { value, key -> value[key] },
+                    { background(it[Proto.PORTRAIT] as? Boolean) })
+                assertNotNull(before)
+                val after = background(portrait)
+                val action = PlanAction.Tap(PlanSelector.Literal(viewId = "$pkg:id/item0"))
+                assertTrue(PhoneSkillPostconditions.observe(action, null, null, before, after).isEmpty())
+                val changedLabel = PhoneSkillPostconditions.observe(action, null, null, before,
+                    background(portrait, "Updated"))
+                assertTrue(changedLabel.first() is PlanCondition.Exists)
+            }
+        }
+        assertTrue(PlanCondition.Changed in PhoneSkillPostconditions.observe(PlanAction.Key(PhoneAction.GlobalKey.BACK),
+            null, null, background(true), background(false)))
     }
 }
