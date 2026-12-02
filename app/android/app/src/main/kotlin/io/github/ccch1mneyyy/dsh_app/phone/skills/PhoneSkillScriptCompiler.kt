@@ -307,7 +307,8 @@ internal object PhoneSkillScriptCompiler {
             }
             return literal
         }
-        fun selector(raw: Any?, allowReduction: Boolean = true, allowScopeReduction: Boolean = true): Map<String, Any?> {
+        fun selector(raw: Any?, allowReduction: Boolean = true, allowScopeReduction: Boolean = true,
+            actionTarget: Boolean = false): Map<String, Any?> {
             fun project(raw: Any?): Pair<Map<String, Any?>, Boolean> {
                 val fields = linkedMapOf<String, Any?>()
                 var reduced = false
@@ -333,11 +334,12 @@ internal object PhoneSkillScriptCompiler {
             }
             val (fields, reduced) = project(raw)
             if (reduced && !allowReduction) reject(Reason.PRIVATE_LITERAL)
+            if (actionTarget && reduced && !hasLocatorAttribute(fields)) reject(Reason.EMPTY_SELECTOR)
             return fields
         }
-        // Only positive existence remains implied after widening a local predicate.
+        // Replay conditions must retain their full observed predicate.
         fun condition(raw: Any?): Map<String, Any?> = objectMap(raw).mapValues { (key, value) -> when (key) {
-            "exists" -> selector(value, allowScopeReduction = false)
+            "exists" -> selector(value, allowReduction = false, allowScopeReduction = false)
             "gone" -> selector(value, allowReduction = false)
             "text_equals" -> objectMap(value).let {
                 mapOf("on" to selector(it["on"], allowReduction = false), "text" to text(it["text"]))
@@ -349,7 +351,7 @@ internal object PhoneSkillScriptCompiler {
         val steps = (document["steps"] as List<*>).map { raw ->
             val step = objectMap(raw)
             step.mapValues { (key, value) -> when (key) {
-                "on" -> selector(value)
+                "on" -> selector(value, actionTarget = step["do"] == "tap" || step["do"] == "type")
                 "until", "expect" -> condition(value)
                 else -> value
             } }
@@ -374,6 +376,10 @@ internal object PhoneSkillScriptCompiler {
 
     @Suppress("UNCHECKED_CAST")
     private fun objectMap(value: Any?) = value as? Map<String, Any?> ?: reject(Reason.INVALID_INPUT)
+    private fun hasLocatorAttribute(fields: Map<String, Any?>): Boolean =
+        listOf("text", "desc", "view_id").any(fields::containsKey) ||
+            fields["in"]?.let { hasLocatorAttribute(objectMap(it)) } == true
+
     private fun rename(value: Map<String, Any?>, names: Map<String, String>): Map<String, Any?> {
         fun visit(item: Any?): Any? = when (item) {
             is Map<*, *> -> if (item.keys == setOf("parameter")) parameter(names.getValue(item["parameter"] as String))
@@ -534,7 +540,8 @@ internal object PhoneSkillScriptCompiler {
                 else -> reject(Reason.AMBIGUOUS_PARAMETER)
             }
         }
-        fun selector(value: PlanSelector, allowReduction: Boolean = true, allowScopeReduction: Boolean = true): Map<String, Any?> {
+        fun selector(value: PlanSelector, allowReduction: Boolean = true, allowScopeReduction: Boolean = true,
+            actionTarget: Boolean = false): Map<String, Any?> {
             fun project(value: PlanSelector): Pair<Map<String, Any?>, Boolean> {
                 val literal = value as? PlanSelector.Literal ?: reject(Reason.MISSING_RESOLUTION)
                 val fields = linkedMapOf<String, Any?>()
@@ -561,10 +568,11 @@ internal object PhoneSkillScriptCompiler {
             }
             val (fields, reduced) = project(value)
             if (reduced && !allowReduction) reject(Reason.PRIVATE_LITERAL)
+            if (actionTarget && reduced && !hasLocatorAttribute(fields)) reject(Reason.EMPTY_SELECTOR)
             return fields
         }
         fun condition(value: PlanCondition): Map<String, Any?> = when (value) {
-            is PlanCondition.Exists -> mapOf("exists" to selector(value.selector, allowScopeReduction = false))
+            is PlanCondition.Exists -> mapOf("exists" to selector(value.selector, allowReduction = false, allowScopeReduction = false))
             is PlanCondition.Gone -> mapOf("gone" to selector(value.selector, allowReduction = false))
             is PlanCondition.App -> mapOf("app" to value.packageName)
             PlanCondition.Changed -> mapOf("changed" to true)
@@ -590,12 +598,12 @@ internal object PhoneSkillScriptCompiler {
                     is OpenTarget.Url -> step["url"] = input(index, "url")
                 }
                 is PlanAction.Tap -> {
-                    step["on"] = selector(on(row, action.on)!!)
+                    step["on"] = selector(on(row, action.on)!!, actionTarget = true)
                     if (action.long) step["long"] = true
                 }
                 is PlanAction.Type -> {
                     step["text"] = input(index, "text")
-                    on(row, action.on)?.let { step["on"] = selector(it) }
+                    on(row, action.on)?.let { step["on"] = selector(it, actionTarget = true) }
                     if (action.submit) step["submit"] = true
                 }
                 is PlanAction.Scroll -> {
