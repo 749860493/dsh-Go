@@ -1,6 +1,8 @@
 package io.github.ccch1mneyyy.dsh_app.phone
 
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
+import io.github.ccch1mneyyy.dsh_app.phone.benchmark.ModelStep
+import io.github.ccch1mneyyy.dsh_app.phone.benchmark.ScriptedPhoneModel
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
@@ -61,9 +63,17 @@ class PhoneRuntimeCoreTest {
             var afterCollect: () -> Unit = {}
             var resolvedTarget: (TargetInfo) -> TargetInfo = { it }
             var actionOk = true
+            var localOcr: LocalOcrVisual.Output? = null
+            var nativeVisualScope: VisualScope? = null
+            var digestActionScreens = false
+            var actionScreenSuffix: (String) -> String = { "" }
             val waiting = RuntimeDriverWait()
             override fun availability() = Availability(available, "driver unavailable")
             override fun foregroundPackage() = packageName
+            override fun visualScope(screenId: String) = nativeVisualScope.takeIf { latest?.snapshot?.id == screenId }
+            override fun coordinateTarget(action: PhoneAction.TapXY): VisualTarget? = visualScope(action.screenId)?.let {
+                VisualTarget(it, TargetInfo(action.screenId, 1, "按钮", "Continue", packageName, "Sample", false, false, false))
+            }
             private fun capture(id: String): RuntimeFrame {
                 reads++
                 time.addAndGet(2)
@@ -71,8 +81,10 @@ class PhoneRuntimeCoreTest {
                 fun visits(node: UiNode): Long = 1 + node.children.sumOf(::visits)
                 val count = visits(root)
                 if (reportReadCounters) waiting.current()?.recordNodes(count)
-                val formatted = ScreenFormat.format(ScreenInput(id, "Sample", packageName, 400, 800, false,
+                val native = ScreenFormat.format(ScreenInput(id, "Sample", packageName, 400, 800, false,
                     listOf(UiWindow(1, WindowKind.APP, packageName, null, bounds, root))))
+                val ocr = localOcr?.numbered((native.elements.maxOfOrNull { it.id } ?: 0) + 1, 1, packageName)
+                val formatted = ocr?.appendTo(native) ?: native
                 val snapshot = ScreenSnapshot(id, formatted.text, "Sample", packageName,
                     secure = secureRead, readPackages = setOf(packageName))
                 return RuntimeFrame(snapshot, formatted, formatted.elements.map { it.observationKey }, true,
@@ -118,17 +130,26 @@ class PhoneRuntimeCoreTest {
             override fun target(screenId: String, elementId: Int): TargetInfo? {
                 val frame = runtimeFrame(screenId) ?: return null
                 val el = frame.formatted.element(elementId) ?: return null
-                return resolvedTarget(TargetInfo(screenId, el.id, el.role, el.label, packageName, "Sample",
-                    el.password, el.secret, el.editable, el.viewId, el.label.takeIf { el.editable && it.isNotBlank() }))
+                return resolvedTarget(TargetInfo(screenId, el.id, el.role, el.ocrText ?: el.label, packageName, "Sample",
+                    el.password, el.secret, el.editable, el.viewId, el.label.takeIf { el.editable && it.isNotBlank() }, el.coordinate))
             }
             override fun perform(action: PhoneAction): ActionResult {
+                val previous = latest
                 waiting.current()?.request?.onBeforeDispatch?.let { it(runtimeBaseline()) }
                 actions += action
                 time.addAndGet(5)
                 afterAction(action)
-                val snapshot = publish()
+                val captured = publish()
+                val text = if (!digestActionScreens || waiting.current()?.request?.fullResultScreen == true) captured.text
+                    else ScreenDigest.text(previous?.snapshot?.id, previous?.formatted, captured.id, checkNotNull(latest).formatted)
+                val snapshot = captured.copy(text = text + actionScreenSuffix(captured.id))
                 waiting.current()?.let(::settle)
                 return ActionResult(actionOk, "${action.javaClass.simpleName} done", snapshot)
+            }
+            override fun perform(action: PhoneAction, allowed: () -> Boolean,
+                                 coordinateAdmission: ((() -> Boolean) -> Boolean)?): ActionResult {
+                val admitted = if (action is PhoneAction.TapXY) coordinateAdmission?.invoke { true } ?: allowed() else allowed()
+                return if (admitted) perform(action) else ActionResult(false, "not admitted")
             }
             override fun open(target: PhoneAppIdentity): ActionResult {
                 waiting.current()?.request?.onBeforeDispatch?.let { it(runtimeBaseline()) }
@@ -198,6 +219,333 @@ class PhoneRuntimeCoreTest {
 
     private fun tap(text: String, vararg extra: Pair<String, Any?>) = mapOf("do" to "tap", "on" to mapOf("text" to text)) + extra
     private fun steps(result: Map<*, *>) = (result["steps"] as List<*>).map { it as Map<*, *> }
+
+    @Test fun goneKeepsNumberedAndReadOnlyOcrOriginsThroughRealCoreReadsOnBothScreens() {
+        fun ocr(text: String, readOnly: Boolean = false) = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(
+            if (readOnly) LocalOcrResult.Line(text, 1, 1, 2, 2) else LocalOcrResult.Line(text, 20, 40, 100, 60))),
+            400, 800, VisualBounds(0, 0, 400, 800), ImageGeometry(0, 0, .5f, .5f, 200, 400))
+        for (screen in PhoneScreen.entries) for (readOnly in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = emptyList()
+            driver.localOcr = ocr("Continue", readOnly)
+            // Preserve the actual accepted frame while selecting the following capture's input.
+            f.afterRuntimeFrame = { driver.localOcr = when (driver.reads) {
+                2 -> ocr("Unrelated")
+                else -> null
+            } }
+            val started = f.time.get()
+            val output = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to screen.name.lowercase(), "steps" to listOf(
+                mapOf("do" to "read"), mapOf("do" to "read"),
+                mapOf("do" to "wait", "until" to mapOf("gone" to mapOf("text" to "Continue")), "timeout_ms" to 10))))
+            val result = checkNotNull(output.nativePlanResult)
+            assertEquals("$screen readOnly=$readOnly", PlanOutcome.EXPECT_FAILED, result.outcome)
+            assertEquals(3, result.stoppedAt)
+            assertEquals(4, driver.reads)
+            assertEquals(7L, result.steps.last().waitMs)
+            assertEquals(WaitedFor.TIMEOUT, result.steps.last().waitedFor)
+            assertEquals(15L, f.time.get() - started)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.prompts.isEmpty())
+        }
+    }
+
+    @Test fun ocrElementTapUsesTheExistingCoordinateConfirmationAndDispatch() {
+        for (background in listOf(false, true)) Fixture().use { f ->
+            val driver = if (background) f.background else f.main
+            driver.resolvedTarget = { it.copy(role = "文字区域", coordinate = 17 to 23) }
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to background))
+            val sid = driver.latest!!.snapshot.id
+            val result = f.core.call(PhoneToolCatalog.TAP, mapOf("screen" to sid, "id" to 1))
+            assertFalse(result.isError)
+            assertEquals(listOf(PhoneAction.TapXY(sid, 17, 23)), f.actions)
+            assertEquals(1, f.prompts.size)
+            assertFalse(f.prompts.single().firstInApp)
+            assertNull(f.prompts.single().visualScope)
+        }
+    }
+
+    @Test fun ocrLongTapKeepsTheCoordinateLongGesture() {
+        Fixture().use { f ->
+            f.main.resolvedTarget = { it.copy(role = "文字区域", coordinate = 7 to 11) }
+            f.core.call(PhoneToolCatalog.SCREEN, emptyMap())
+            val sid = f.main.latest!!.snapshot.id
+            val result = f.core.call(PhoneToolCatalog.TAP, mapOf("screen" to sid, "id" to 1, "long" to true))
+            assertFalse(result.isError)
+            assertEquals(listOf(PhoneAction.TapXY(sid, 7, 11, PhoneAction.CoordinateGesture.LONG)), f.actions)
+            assertFalse(f.prompts.single().firstInApp)
+        }
+    }
+
+    @Test fun ocrRegionsDoNotDispatchNativeTypeOrScroll() {
+        for (name in listOf(PhoneToolCatalog.TYPE, PhoneToolCatalog.SCROLL)) Fixture().use { f ->
+            f.background.resolvedTarget = { it.copy(role = "文字区域", coordinate = 5 to 9) }
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to true))
+            val sid = f.background.latest!!.snapshot.id
+            val args = mapOf("screen" to sid, "id" to 1) +
+                if (name == PhoneToolCatalog.TYPE) mapOf("text" to "fixture") else mapOf("direction" to "down")
+            assertTrue(f.core.call(name, args).isError)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.prompts.isEmpty())
+        }
+    }
+
+    @Test fun recognizedNumberedRegionCanBeTappedButNotCollected() {
+        Fixture().use { f ->
+            f.background.localOcr = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(
+                LocalOcrResult.Line("Canvas next", 20, 40, 100, 60))), 400, 800,
+                VisualBounds(0, 0, 400, 800), ImageGeometry(0, 0, 1f, 1f, 400, 800))
+            var collections = 0
+            f.background.afterCollect = { collections++ }
+            val read = f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to true))
+            val frame = f.background.latest!!
+            val region = frame.formatted.elements.single { it.coordinate != null }
+            assertTrue(read.text.contains("[${region.id}] 文字区域"))
+            assertTrue(f.core.call(PhoneToolCatalog.COLLECT,
+                mapOf("screen" to frame.snapshot.id, "list" to region.id)).isError)
+            assertEquals(0, collections)
+            assertTrue(f.actions.isEmpty())
+            assertFalse(f.core.call(PhoneToolCatalog.TAP,
+                mapOf("screen" to frame.snapshot.id, "id" to region.id)).isError)
+            assertEquals(listOf(PhoneAction.TapXY(frame.snapshot.id, 20, 40)), f.actions)
+        }
+    }
+
+    @Test fun ocrOrdinaryOverlapPreservesCoordinateGrantAndReadCounts() {
+        fun counts(ocr: Boolean): List<Int> = Fixture().use { f ->
+            f.main.nativeVisualScope = VisualScope.Main(Any(), Any(), 1, "sample.app")
+            if (ocr) f.main.resolvedTarget = { it.copy(role = "文字区域", coordinate = 17 to 23) }
+            f.answer = { if (it.visualScope != null) Decision.ALLOW_VISUAL_FOR_TASK else Decision.ALLOW_APP_FOR_TASK }
+            f.core.call(PhoneToolCatalog.SCREEN, emptyMap())
+            repeat(2) {
+                val sid = f.main.latest!!.snapshot.id
+                val result = if (ocr) f.core.call(PhoneToolCatalog.TAP, mapOf("screen" to sid, "id" to 1))
+                    else f.core.call(PhoneToolCatalog.TAP_XY, mapOf("observation" to sid, "x" to 17, "y" to 23))
+                assertFalse(result.text, result.isError)
+            }
+            assertTrue(f.actions.all { it is PhoneAction.TapXY })
+            listOf(f.prompts.size, f.actions.size, f.main.reads)
+        }
+        val coordinate = counts(false)
+        val numbered = counts(true)
+        assertEquals(coordinate, numbered)
+        println("OCR_EQUIVALENT [confirmations,dispatches,reads]: $coordinate -> $numbered")
+    }
+
+    @Test fun sensitiveOcrTextCannotBorrowTheOrdinaryNativeVisualGrant() {
+        Fixture().use { f ->
+            f.main.nativeVisualScope = VisualScope.Main(Any(), Any(), 1, "sample.app")
+            f.answer = { if (it.visualScope != null) Decision.ALLOW_VISUAL_FOR_TASK else Decision.ALLOW_APP_FOR_TASK }
+            f.core.call(PhoneToolCatalog.SCREEN, emptyMap())
+            assertFalse(f.core.call(PhoneToolCatalog.TAP_XY,
+                mapOf("observation" to "s1", "x" to 17, "y" to 23)).isError)
+            val ordinaryPrompts = f.prompts.size
+            f.main.resolvedTarget = { it.copy(role = "文字区域", coordinate = 17 to 23, label = "x".repeat(400) + "发送") }
+            repeat(2) {
+                val result = f.core.call(PhoneToolCatalog.TAP, mapOf("screen" to f.main.latest!!.snapshot.id, "id" to 1))
+                assertFalse(result.text, result.isError)
+                assertEquals(true, result.nativePlanResult!!.steps.single().targetSensitive)
+            }
+            assertEquals(ordinaryPrompts + 2, f.prompts.size)
+            assertTrue(f.prompts.takeLast(2).all { it.visualScope == null })
+            assertEquals(3, f.actions.size)
+        }
+    }
+
+    @Test fun policyRevokedWhileConfirmingAnOcrRegionStillPreventsDispatch() {
+        Fixture().use { f ->
+            f.main.resolvedTarget = { it.copy(role = "文字区域", coordinate = 17 to 23) }
+            f.answer = { f.policies = f.policies.copy(denyPackages = listOf("sample.app")); Decision.ALLOW_ONCE }
+            f.core.call(PhoneToolCatalog.SCREEN, emptyMap())
+            assertTrue(f.core.call(PhoneToolCatalog.TAP, mapOf("screen" to "s1", "id" to 1)).isError)
+            assertTrue(f.actions.isEmpty())
+            assertEquals(1, f.prompts.size)
+        }
+    }
+
+    private fun appendScreenNodes(count: Int) = (1..count).map { id ->
+        button(if (id == 1) "Add row" else "Item %02d retained target label".format(id), 10 + (id - 1) * 45)
+    }
+
+    private fun modelCall(f: Fixture, model: ScriptedPhoneModel, step: ModelStep): ToolOutput =
+        f.core.call(step.tool, model.request(step)).also { model.receive(it, step) }
+
+    private fun assertModelTarget(model: ScriptedPhoneModel, id: Int, screen: String) {
+        val request = model.request(ModelStep(PhoneToolCatalog.TAP, label = "Item %02d".format(id)))
+        assertEquals(id, request["id"])
+        assertEquals(screen, request["screen"])
+    }
+
+    /** Device services are fixtures; Core, formatter, digest and model text consumption are real. */
+    private fun presentationEvidence(name: String, f: Fixture, model: ScriptedPhoneModel, out: ToolOutput) {
+        println("S06_PRESENTATION " + Json.write(mapOf(
+            "case" to name, "output_chars" to out.text.length, "screen" to out.nativePlanResult?.screen,
+            "output" to out.text, "full_native_screen" to f.main.latest?.snapshot?.text,
+            "reads" to f.main.reads, "actions" to f.actions.size, "confirmations" to f.prompts.size,
+            "scripted_requests_before_target_probes" to model.calls, "clock_ms" to f.time.get() - 1000,
+            "wait_ms" to out.nativePlanResult?.steps?.sumOf { it.waitMs ?: 0L },
+        )))
+    }
+
+    @Test fun batchedAppendsReachTheModelWithoutPublishingIntermediateScreens() {
+        Fixture().use { f ->
+            val model = ScriptedPhoneModel()
+            f.main.nodes = appendScreenNodes(12)
+            f.main.digestActionScreens = true
+            f.main.actionScreenSuffix = { "\n本地识字（$it）\n[V1] 当前截图附文" }
+            modelCall(f, model, ModelStep(PhoneToolCatalog.SCREEN, args = mapOf("image" to false)))
+            f.afterAction = { f.main.nodes = appendScreenNodes(12 + f.actions.size) }
+            val out = modelCall(f, model, ModelStep(PhoneToolCatalog.RUN,
+                args = mapOf("steps" to listOf(tap("Add row"), tap("Add row")))))
+            presentationEvidence("batched_appends", f, model, out)
+            assertEquals(PlanOutcome.DONE, out.nativePlanResult!!.outcome)
+            assertEquals(2, model.calls)
+            assertEquals(4, f.main.reads)
+            assertEquals(2, f.actions.size)
+            assertEquals(2, f.prompts.size)
+            assertEquals(32L, f.time.get() - 1000)
+            assertEquals(listOf(7L, 7L), out.nativePlanResult!!.steps.map { it.waitMs })
+            assertTrue(out.text.contains("本地识字（s4）\n[V1] 当前截图附文"))
+            assertFalse(out.text.contains("本地识字（s3）"))
+            assertModelTarget(model, 13, "s4")
+            assertModelTarget(model, 14, "s4")
+            assertModelTarget(model, 2, "s4")
+        }
+    }
+
+    @Test fun aSingleRunStepDoesNotAssumeItsPrivateInitialReadReachedTheModel() {
+        Fixture().use { f ->
+            val model = ScriptedPhoneModel()
+            f.main.nodes = appendScreenNodes(12)
+            f.main.digestActionScreens = true
+            modelCall(f, model, ModelStep(PhoneToolCatalog.SCREEN, args = mapOf("image" to false)))
+            f.main.nodes = appendScreenNodes(13)
+            f.afterAction = { f.main.nodes = appendScreenNodes(14) }
+            val out = modelCall(f, model, ModelStep(PhoneToolCatalog.RUN,
+                args = mapOf("steps" to listOf(tap("Add row")))))
+            presentationEvidence("run_private_initial_read", f, model, out)
+            assertEquals(3, f.main.reads)
+            assertEquals(1, f.actions.size)
+            assertEquals(2, model.calls)
+            assertModelTarget(model, 13, "s3")
+            assertModelTarget(model, 14, "s3")
+        }
+    }
+
+    @Test fun aLiteralSingleActionReturnsTargetsFromItsUnpublishedInitialRead() {
+        Fixture().use { f ->
+            val model = ScriptedPhoneModel()
+            f.main.nodes = appendScreenNodes(12)
+            f.main.digestActionScreens = true
+            f.afterAction = { f.main.nodes = appendScreenNodes(13) }
+            val out = f.core.call(PhoneToolCatalog.TAP, mapOf("text" to "Add row"))
+            model.receive(out, ModelStep(PhoneToolCatalog.TAP))
+            presentationEvidence("literal_single_action", f, model, out)
+            assertEquals(2, f.main.reads)
+            assertEquals(1, f.actions.size)
+            assertModelTarget(model, 2, "s2")
+            assertModelTarget(model, 13, "s2")
+        }
+    }
+
+    @Test fun aKeyDoesNotAssumeTheDriverCurrentScreenWasDeliveredToTheModel() {
+        Fixture().use { f ->
+            val model = ScriptedPhoneModel()
+            f.main.nodes = appendScreenNodes(12)
+            f.main.digestActionScreens = true
+            f.main.observe(false, false) // A private capture, not a model tool result or owned screen.
+            f.afterAction = { f.main.nodes = appendScreenNodes(13) }
+            val out = f.core.call(PhoneToolCatalog.KEY, mapOf("key" to "back"))
+            model.receive(out, ModelStep(PhoneToolCatalog.KEY))
+            presentationEvidence("key_private_baseline", f, model, out)
+            assertEquals(2, f.main.reads)
+            assertEquals(1, f.actions.size)
+            assertModelTarget(model, 2, "s2")
+            assertModelTarget(model, 13, "s2")
+        }
+    }
+
+    @Test fun aNumberedSingleActionKeepsItsOwnedScreenDelta() {
+        Fixture().use { f ->
+            val model = ScriptedPhoneModel()
+            f.main.nodes = appendScreenNodes(12)
+            f.main.digestActionScreens = true
+            modelCall(f, model, ModelStep(PhoneToolCatalog.SCREEN, args = mapOf("image" to false)))
+            f.afterAction = { f.main.nodes = appendScreenNodes(13) }
+            val out = modelCall(f, model, ModelStep(PhoneToolCatalog.TAP, label = "Add row"))
+            presentationEvidence("numbered_single_action", f, model, out)
+            assertEquals(2, f.main.reads)
+            assertEquals(1, f.actions.size)
+            assertTrue(out.text.contains("编号不变）"))
+            assertFalse(out.text.contains("Item 02"))
+            assertModelTarget(model, 2, "s2")
+            assertModelTarget(model, 13, "s2")
+        }
+    }
+
+    @Test fun anUnchangedFinalStepStillPublishesTargetsAddedByAnEarlierStep() {
+        Fixture().use { f ->
+            val model = ScriptedPhoneModel()
+            f.main.nodes = appendScreenNodes(12)
+            f.main.digestActionScreens = true
+            modelCall(f, model, ModelStep(PhoneToolCatalog.SCREEN, args = mapOf("image" to false)))
+            f.afterAction = { if (f.actions.size == 1) f.main.nodes = appendScreenNodes(13) }
+            val out = modelCall(f, model, ModelStep(PhoneToolCatalog.RUN,
+                args = mapOf("steps" to listOf(tap("Add row"), mapOf("do" to "key", "key" to "back")))))
+            presentationEvidence("unchanged_final_step", f, model, out)
+            assertEquals(4, f.main.reads)
+            assertEquals(2, f.actions.size)
+            assertModelTarget(model, 13, "s4")
+        }
+    }
+
+    @Test fun anUnconfirmedFinalActionKeepsTheSameFullResultAndDoesNotRepeat() {
+        Fixture().use { f ->
+            val model = ScriptedPhoneModel()
+            f.main.nodes = appendScreenNodes(12)
+            f.main.digestActionScreens = true
+            f.afterAction = {
+                f.main.nodes = appendScreenNodes(12 + f.actions.size)
+                if (f.actions.size == 2) f.main.actionOk = false
+            }
+            val out = f.core.call(PhoneToolCatalog.RUN,
+                mapOf("steps" to listOf(tap("Add row"), tap("Add row"), tap("Add row"))))
+            presentationEvidence("unconfirmed_final_action", f, model, out)
+            assertTrue(out.isError)
+            assertEquals(PlanOutcome.STOPPED, out.nativePlanResult!!.outcome)
+            assertEquals(2, f.actions.size)
+            assertEquals(3, f.main.reads)
+            val body = Json.parseStrict(out.text) as Map<*, *>
+            val screen = body["screen"] as String
+            assertEquals(out.nativePlanResult!!.screen, screen)
+            assertTrue(screen.contains("Item 13"))
+            assertTrue(screen.contains("Item 14"))
+        }
+    }
+
+    @Test fun aFullPlanResultStillPassesThroughTheFinalReadPolicy() {
+        Fixture().use { f ->
+            val model = ScriptedPhoneModel()
+            f.main.nodes = appendScreenNodes(12)
+            f.main.digestActionScreens = true
+            f.main.actionScreenSuffix = { "\n本地识字（$it）\n[V1] private footer" }
+            f.afterAction = { f.main.nodes = appendScreenNodes(12 + f.actions.size) }
+            f.afterRuntimeFrame = {
+                if (f.main.counter == 3) {
+                    f.policyReadCountdown = 2
+                    f.afterRuntimeFrame = {}
+                }
+            }
+            val out = f.core.call(PhoneToolCatalog.RUN, mapOf("steps" to listOf(tap("Add row"), tap("Add row"))))
+            presentationEvidence("late_final_policy", f, model, out)
+            assertEquals(2, f.actions.size)
+            assertEquals(3, f.main.reads)
+            assertTrue("sample.app" in f.policies.denyPackages)
+            assertFalse(out.text.contains("Item 13"))
+            assertFalse(out.text.contains("Item 14"))
+            assertFalse(out.text.contains("private footer"))
+            assertFalse(out.nativePlanResult!!.screen.orEmpty().contains("Item"))
+        }
+    }
 
     @Test fun knownPlanAppsAreConfirmedTogetherBeforeTheFirstOpen() {
         Fixture().use { f ->
