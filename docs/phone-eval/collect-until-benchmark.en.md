@@ -62,6 +62,8 @@ The unchanged `ScriptedPhoneModel.receive` actually throws at the count-summary 
 
 ## Differences from the earlier frozen tables
 
+A separate [control without S10](https://github.com/ccch1mneyyy/dsh-Go/commit/f06598472460f2afce5643418c1f3b55655d004c) merged the same main `c22bf75c` with the same read-plan fixtures (`36f29cb0`) and actually executed all three routes. Its three 25-row TSV files are byte-identical to these reports: S10 changes no metric for these fixed scripts. This does not measure how a real model responds to revised tool guidance or chooses to batch requests.
+
 The earlier [read-plan comparison](plan-roundtrips.en.md), frozen at `defe96c9c78e0fb3158428c72a2988a6e0844bc1`, totals 10917 / 9661 / 7358 characters. The current totals are 10485 / 9277 / 7070, decreases of 432 / 384 / 288. Aligning every scenario shows all other counter columns unchanged. Each original `collect-until` route changes from 678 to 662 characters, with requests and elapsed time unchanged.
 
 This runtime also inherits main's [screen-header formatting change](https://github.com/ccch1mneyyy/dsh-Go/commit/0197ea1b468f178b8ce449d068aead3f1cc33ed5): four ` · ` separators become `·`, removing eight UTF-16 characters from each full header. That is consistent with the observed total differences. This run did not retain per-response header counts, so it does not claim a response-by-response attribution. Cross-version character decreases are not additional savings from `until` or request batching.
