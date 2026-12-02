@@ -380,8 +380,10 @@ class PhoneCore(
             Out("", error = true, summary = name, decision = out.decision, planResult = result)
         }
         val terminal = interrupted ?: out
-        return try { output(name, owner, terminal) } finally {
-            completion?.closeOnce(terminal.planResult ?: PhonePlanResult(runtimeOutcome(terminal), stoppedAt = 1))
+        var reply: ToolOutput? = null
+        return try { output(name, owner, terminal).also { reply = it } } finally {
+            val completed = completion?.closeOnce(terminal.planResult ?: PhonePlanResult(runtimeOutcome(terminal), stoppedAt = 1))
+            if (completed != null && terminal.planResult != null) reply?.nativePlanResult = completed
         }
     }
 

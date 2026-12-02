@@ -217,7 +217,7 @@ class PhonePlanLifecycleTest {
                 completion.markSourceReadDenied()
             }
 
-            val output = f.core.call(prepared, f.worker) { 0L }
+            val output = f.core.call(prepared, f.worker, remainingMs = { 0L })
             val result = checkNotNull(output.nativePlanResult)
             assertEquals(1, deliveries)
             assertTrue(output.isError)
