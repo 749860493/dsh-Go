@@ -41,6 +41,47 @@ class _Run {
 }
 
 void main() {
+  test('a fresh request-time observation updates the consecutive revisit count', () async {
+    for (final newPage in [true, false]) {
+      final a = PhoneOperatorScreen('屏幕 s1 · A\n[1] A');
+      final b = PhoneOperatorScreen('屏幕 s3 · B\n[1] B');
+      var captures = 0, requests = 0, reads = 0;
+      final result = await runPhoneOperator(
+        goal: '确认页面 B',
+        initialScreen: a,
+        maxSteps: 4,
+        timeBudget: const Duration(seconds: 5),
+        cancellation: PhoneOperatorCancellation(),
+        observeForRequest: (_, _) async {
+          if (++captures == 1) return null;
+          return PhoneOperatorStepResult(
+            PhoneOperatorOutcome.done,
+            newPage ? b : PhoneOperatorScreen('屏幕 s3 · A\n[1] A'),
+          );
+        },
+        request: (_, _, _) async* {
+          if (++requests == 1) {
+            yield '{"do":"read"}\n';
+          } else {
+            yield '{"do":"read"}\n{"done":true,"evidence":["[1] B"]}\n';
+          }
+        },
+        execute: (_, current, _) async {
+          reads++;
+          return PhoneOperatorStepResult(
+            PhoneOperatorOutcome.done,
+            PhoneOperatorScreen(current.text.replaceFirst(RegExp(r'屏幕 s\d+'), '屏幕 s${reads + 3}')),
+          );
+        },
+      );
+      expect(captures, 2);
+      expect(requests, newPage ? 2 : 1);
+      expect(reads, newPage ? 2 : 1);
+      expect(result.completed, newPage);
+      if (!newPage) expect(result.reason, contains('连续两屏重复'));
+    }
+  });
+
   test('a full earlier history leaves all 32 steps of a new invocation available', () async {
     final calls = <Map>[];
     var reads = 0;

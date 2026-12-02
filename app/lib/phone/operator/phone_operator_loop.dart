@@ -137,6 +137,14 @@ Future<PhoneOperatorResult> runPhoneOperator({
   );
   final seen = {initialScreen.identity};
   var previousRepeated = false;
+  bool revisitedTwice(PhoneOperatorScreen before, PhoneOperatorScreen observed) {
+    if (identical(before, observed)) return false;
+    final repeated = !seen.add(observed.identity);
+    final stop = previousRepeated && repeated;
+    previousRepeated = repeated;
+    return stop;
+  }
+
   String? previousFailure;
   String? openStopNotice;
   PhoneOperatorResult handoff(String reason) => PhoneOperatorResult._(false, reason, const [], context);
@@ -163,7 +171,8 @@ Future<PhoneOperatorResult> runPhoneOperator({
         prelaunch = null;
         if (launch != null && maxSteps < 1) return handoff('步数预算已用完'); // l10n:keep
         if (observeForRequest != null) {
-          final observation = await observeForRequest(context.current, task);
+          final before = context.current;
+          final observation = await observeForRequest(before, task);
           if (observation != null) {
             // The capture has its own numbered targets. Its pixels never enter screen history.
             context.replaceCurrent(observation.screen);
@@ -172,7 +181,9 @@ Future<PhoneOperatorResult> runPhoneOperator({
               final reason = interrupted();
               return handoff([?reason, if (observation.detail.isNotEmpty) observation.detail].join('\n'));
             }
-            seen.add(observation.screen.identity);
+            if (revisitedTwice(before, observation.screen)) {
+              return handoff(interrupted() ?? '连续两屏重复，已停止循环'); // l10n:keep
+            }
           }
           if (interrupted() case final reason?) return handoff(reason);
         }
@@ -262,13 +273,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
                   return handoff(summary);
               }
               // A missing optional target or cached lookup is not another observation.
-              if (!identical(before, result.screen)) {
-                final repeated = !seen.add(result.screen.identity);
-                if (repeated && previousRepeated) {
-                  return handoff('连续两屏重复，已停止循环'); // l10n:keep
-                }
-                previousRepeated = repeated;
-              }
+              if (revisitedTwice(before, result.screen)) return handoff('连续两屏重复，已停止循环'); // l10n:keep
               if (result.outcome == PhoneOperatorOutcome.expectFailed ||
                   result.outcome == PhoneOperatorOutcome.notFound) {
                 // A changed expectation invalidates every later step from this request.
