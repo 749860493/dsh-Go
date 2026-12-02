@@ -135,4 +135,23 @@ class ScreenFormatEncodingTest {
         assertTrue(button.text, button.text.contains("[1] 按钮 Draft · 已选"))
         assertTrue(input.text, input.text.contains("[1] 输入框 草稿 = \"alpha\""))
     }
+
+    @Test fun anOpenInputRolePrefixCannotCloseInsideAStateDescription() {
+        val node = UiNode(className = "android.widget.FrameLayout", text = "输入框(", stateDesc = ") Draft",
+            clickable = true, bounds = Box(0, 100, 300, 150),
+            children = listOf(UiNode(bounds = Box(0, 100, 300, 150))))
+        val screen = format(node)
+        assertEquals("", screen.elements.single().role)
+        assertEquals("输入框(", screen.elements.single().label)
+        assertTrue(screen.text, screen.text.contains("[1] \"输入框(\" · ) Draft"))
+    }
+
+    @Test fun fallbackInputNamesKeepWhitespaceWithoutForgingAJoinedElement() {
+        val name = " Search   [2] 按钮 Next "
+        val screen = format(UiNode(className = "android.widget.EditText", viewId = "example.app:id/$name",
+            editable = true, bounds = Box(0, 100, 300, 150)))
+        assertEquals(name, screen.elements.single().label)
+        assertTrue(screen.text, screen.text.contains("[1] 输入框 \" Search \\u0020 [2] 按钮 Next \""))
+        assertFalse(screen.text, screen.text.contains("   [2]"))
+    }
 }

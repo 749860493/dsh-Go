@@ -125,7 +125,7 @@ object ScreenFormat {
     // These are the finite role prefixes emitted above a raw label. Include the
     // parenthesized input description and the legacy consumer's Chinese-role suffix.
     // l10n:keep model screen format
-    private val rolePrefix = Regex("^(?:输入框\\([^)]*\\)(?: |$)|(?:输入框|列表|按钮|开关|勾选框|单选|滑块|下拉框|链接|标签|文本|标题|图片)(?: |（|$))")
+    private val rolePrefix = Regex("^(?:输入框\\(|(?:输入框|列表|按钮|开关|勾选框|单选|滑块|下拉框|链接|标签|文本|标题|图片)(?: |（|$))")
     private val coordinateSuffix = Regex(" @-?\\d+,-?\\d+$")
 
     // l10n:keep model screen format
@@ -635,12 +635,16 @@ object ScreenFormat {
     }
 
     private fun displayLabel(label: String): String {
+        // l10n:keep model screen format
         val quote = label.isEmpty() || label == "(无文字)" || rolePrefix.containsMatchIn(label) ||
+            label != label.trim() || label.contains("  ") ||
             label.contains(" · ") || label.endsWith(" ·") || label.contains(" = ") || label.endsWith(" =") ||
             coordinateSuffix.containsMatchIn(label) || label.any {
                 it == '"' || it == '\\' || it < ' ' || (it != ' ' && it.isWhitespace())
             }
-        return if (quote) Json.write(label) else label
+        // idTail fallbacks may contain exact spaces. Keep them through JSON escapes,
+        // without emitting the literal three-space separator between joined controls.
+        return if (quote) Json.write(label).replace("  ", " \\u0020") else label
     }
 
     // ---- text helpers -------------------------------------------------------------------------
