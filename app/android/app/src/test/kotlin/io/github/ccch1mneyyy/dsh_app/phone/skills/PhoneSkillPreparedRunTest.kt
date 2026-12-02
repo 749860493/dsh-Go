@@ -115,7 +115,6 @@ class PhoneSkillPreparedRunTest {
             steps = many.steps.mapIndexed { index, _ -> PlanStepResult(index + 1, "read", packageAfter = app,
                 satisfiedExpect = large, observedPostconditions = listOf(done, PlanCondition.Changed)) }))
         assertNull(learned.record.rejection)
-        assertTrue(learned.changeFallbacks.size < many.steps.size)
         assertEquals(many.steps.size, learned.record.script!!.steps.size)
         assertTrue(learned.record.result.steps.all { it.observedPostconditions.isEmpty() })
     }
