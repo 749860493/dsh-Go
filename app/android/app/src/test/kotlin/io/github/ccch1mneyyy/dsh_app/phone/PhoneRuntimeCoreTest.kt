@@ -679,6 +679,32 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun retirementAfterTheFinalSourceCheckKeepsItsPrivateRefusal() {
+        Fixture().use { f ->
+            var drained = false
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            f.main.collectPackage = "final.app"
+            f.main.collectSources = setOf("sample.app", "final.app")
+            f.main.afterCollect = {
+                f.afterRuntimeFrame = { if (f.policyReadCountdown == null) f.policyReadCountdown = 3 }
+                // Retire after the body returns, before SerialWorker publishes its value.
+                f.worker.afterDrained(f.tasks) { drained = true; f.worker.retire() }
+            }
+            f.run(mapOf("do" to "collect", "on" to mapOf("role" to "列表"),
+                "expect" to mapOf("exists" to mapOf("text" to "Missing"))))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertTrue(drained)
+            assertEquals(listOf("sample.app"), f.policies.denyPackages)
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertTrue(result.sourceReadDenied)
+            assertTrue(result.steps.all { it.output == null && it.resolved == null })
+            assertFalse(f.lastOutput!!.text.contains("row one"))
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.prompts.isEmpty())
+        }
+    }
+
     @Test fun refusalWithoutANewScreenRechecksTheLastShownPolicy() {
         Fixture().use { f ->
             f.answer = { f.policies = f.policies.copy(denyPackages = listOf("sample.app")); Decision.ALLOW_ONCE }
