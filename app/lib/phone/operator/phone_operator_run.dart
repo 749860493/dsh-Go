@@ -76,13 +76,43 @@ Future<PhoneOperatorStepResult> _runOne(
     if (!withholdCollected && acknowledged && step.action == 'collect' && row['output'] is String) {
       data = row['output'] as String;
     }
+    final actionConfirmed =
+        outcome == PhoneOperatorOutcome.done &&
+        !reply.isError &&
+        !reply.readRestricted &&
+        acknowledged &&
+        row['skipped'] == false &&
+        plan!.containsKey('screen') &&
+        plan.containsKey('stopped_at') &&
+        plan['stopped_at'] == null &&
+        plan['candidates'] is List;
+    final risk =
+        step.json['submit'] == true ||
+        step.action == 'tap' && (outcome != PhoneOperatorOutcome.done || reply.targetSensitive != false);
+    const effectNotice = '动作已执行，效果未核实，勿重试';
     if (reply.userInterjected || task.isCancelled) {
+      final unconfirmedPost =
+          !reply.postScreenConfirmed &&
+          step.action != 'read' &&
+          step.action != 'wait' &&
+          row?['skipped'] != true &&
+          (outcome == PhoneOperatorOutcome.done ||
+              outcome == PhoneOperatorOutcome.expectFailed ||
+              outcome == PhoneOperatorOutcome.timeout ||
+              outcome == PhoneOperatorOutcome.stopped);
+      final retainBeforeWrite = unconfirmedPost && (raw == null || after != null);
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.stopped,
-        screen,
-        detail: reply.userInterjected ? reply.text : '',
+        retainBeforeWrite ? current : screen,
+        detail: [
+          if (reply.userInterjected) reply.text,
+          if (actionConfirmed && risk) effectNotice,
+          if (unconfirmedPost) retainBeforeWrite ? '动作后屏幕未确认；所附为动作前最后确认的屏幕，勿重试动作' : '动作后屏幕未确认，勿重试动作',
+        ].join('\n'),
         data: data,
         withholdCollected: withholdCollected,
+        actionConfirmed: actionConfirmed,
+        effectUnverified: actionConfirmed && risk,
       );
     }
     if (plan == null ||
@@ -149,17 +179,24 @@ Future<PhoneOperatorStepResult> _runOne(
         done && row!['skipped'] != true && step.action != 'read' && step.action != 'wait' && !reply.postScreenConfirmed;
     if (digest || (needsPostRead && (raw == null || after != null))) {
       final read = await native._read(task, current, background: before.id.startsWith('b'));
-      if (read.withholdCollected) return read;
-      if (read.outcome == PhoneOperatorOutcome.sensitive ||
+      if (read.withholdCollected ||
+          read.outcome == PhoneOperatorOutcome.sensitive ||
           read.outcome == PhoneOperatorOutcome.denied ||
           read.outcome == PhoneOperatorOutcome.stopped) {
         return PhoneOperatorStepResult(
           read.outcome,
           read.screen,
-          detail: read.detail,
-          data: data,
+          detail: [
+            if (read.detail.isNotEmpty) read.detail,
+            if (read.outcome == PhoneOperatorOutcome.stopped && actionConfirmed && risk) effectNotice,
+          ].join('\n'),
+          data: read.withholdCollected ? null : data,
           withholdCollected:
-              read.outcome == PhoneOperatorOutcome.sensitive || read.outcome == PhoneOperatorOutcome.denied,
+              read.withholdCollected ||
+              read.outcome == PhoneOperatorOutcome.sensitive ||
+              read.outcome == PhoneOperatorOutcome.denied,
+          actionConfirmed: read.outcome == PhoneOperatorOutcome.stopped && actionConfirmed,
+          effectUnverified: read.outcome == PhoneOperatorOutcome.stopped && actionConfirmed && risk,
         );
       }
       final observed = read.screen;
@@ -169,6 +206,9 @@ Future<PhoneOperatorStepResult> _runOne(
           current,
           data: data,
           detail: digest ? '未取得完整后屏，勿重试动作。所附为上次完整读屏；本次公开差异：\n$raw' : '未取得可靠后屏，勿重试动作。所附为上次完整读屏',
+          // Native already ran it: the continuation must still see it as done.
+          actionConfirmed: actionConfirmed,
+          effectUnverified: actionConfirmed && risk,
         );
       }
       after = observed;
@@ -183,7 +223,6 @@ Future<PhoneOperatorStepResult> _runOne(
     }
     if (after == null) return unknown();
     // Only the actual tap target classified by the native gate can exempt an acknowledged ordinary tap.
-    final risk = step.json['submit'] == true || step.action == 'tap' && (!done || reply.targetSensitive != false);
     if (risk && !(outcome == PhoneOperatorOutcome.notFound && matches && row['resolved'] == null)) {
       final condition = step.json['expect'];
       if (outcome != PhoneOperatorOutcome.done ||

@@ -41,7 +41,150 @@ PhoneOperatorModel? _resolve(
   Map<String, Object?> compat = const {},
 }) => bindPhoneOperatorRoute(profile, key, binding, compat)?.call(model);
 
+PhoneOperatorModel? _at(
+  String base,
+  ProviderApi api,
+  ProviderModelSpec spec, {
+  List<String> offered = const [],
+  Map<String, Object?> compat = const {},
+}) {
+  const route = 'custom';
+  const ref = 'LOCAL_MODEL_KEY';
+  const key = 'fixture';
+  final profile = ProviderProfile(route: route, api: api.wire, baseUrl: base, apiKeyEnv: ref, models: [spec]);
+  final binding = PhoneOperatorCredentialBinding.saved(api: api, baseUrl: base, keyRef: ref, key: key);
+  return bindPhoneOperatorRoute(profile, key, binding, compat)?.call(
+    ModelInfo(
+      provider: route,
+      id: spec.id,
+      name: spec.id,
+      efforts: [for (final level in offered) ReasoningEffort(level, level, null)],
+    ),
+  );
+}
+
 void main() {
+  test('selects the lowest catalog effort when off is unavailable', () {
+    const spec = ProviderModelSpec(
+      id: 'custom-model',
+      extra: {
+        'reasoningEfforts': {'low': 'lite', 'high': 'full'},
+      },
+    );
+    Map<String, Object?> body(
+      ProviderApi api,
+      Map<String, Object?> compat, {
+      List<String> levels = const ['high', 'low'],
+    }) => _at('https://example.invalid', api, spec, offered: levels, compat: compat)!.body('rules', 'screen');
+    expect(body(ProviderApi.openaiResponses, {})['reasoning'], {'effort': 'lite'});
+    expect(body(ProviderApi.openaiCompletions, {})['reasoning_effort'], 'lite');
+    final adaptive = body(ProviderApi.anthropicMessages, {'forceAdaptiveThinking': true});
+    expect(adaptive['thinking'], {'type': 'adaptive'});
+    expect(adaptive['output_config'], {'effort': 'lite'});
+    expect(adaptive['max_tokens'], 800);
+    for (final levels in [
+      <String>[],
+      ['high', 'off'],
+    ]) {
+      expect(body(ProviderApi.anthropicMessages, {'forceAdaptiveThinking': true}, levels: levels)['thinking'], {
+        'type': 'disabled',
+      });
+    }
+  });
+
+  test('a budget shares the configured output ceiling and leaves room for text', () {
+    PhoneOperatorModel? route(int cap) => _at(
+      'https://example.invalid',
+      ProviderApi.anthropicMessages,
+      ProviderModelSpec(id: 'budget-route', maxTokens: cap),
+      offered: ['minimal'],
+      compat: {'forceAdaptiveThinking': false},
+    );
+    for (final cap in [1824, 1300, 1025]) {
+      final body = route(cap)!.body('rules', 'screen');
+      expect(body['thinking'], {'type': 'enabled', 'budget_tokens': 1024});
+      expect(body['max_tokens'], cap);
+    }
+    expect(route(1024), isNull);
+  });
+
+  test('the effective lowest catalog spelling takes precedence over an inherited profile', () {
+    const profile = ProviderProfile(
+      route: 'local-route',
+      api: 'openai-completions',
+      baseUrl: 'https://gateway.example.invalid/v1',
+      apiKeyEnv: 'LOCAL_MODEL_KEY',
+      models: [ProviderModelSpec(id: 'effective')],
+      headers: {'X-Tenant': 'account-a'},
+    );
+    final model = ModelCatalog.fromJson({
+      'groups': [
+        {
+          'id': 'local-route',
+          'models': [
+            {
+              'id': 'effective',
+              'reasoning': {
+                'efforts': [
+                  {'id': 'low'},
+                  {'id': 'high'},
+                ],
+                'minimum': {'effort': 'provider-lite', 'maxTokens': 512},
+              },
+            },
+          ],
+        },
+      ],
+    }).models.single;
+    final body = _resolve(_binding(), profile: profile, model: model)!.body('rules', 'screen');
+    expect(body['reasoning_effort'], 'provider-lite');
+    expect(body['max_completion_tokens'], 512);
+  });
+
+  test('mandatory thinking takes precedence over the official completions off default', () {
+    const spec = ProviderModelSpec(id: 'configured');
+    final body = _at(
+      'https://api.deepseek.com',
+      ProviderApi.openaiCompletions,
+      spec,
+      offered: ['medium', 'low'],
+    )!.body('rules', 'screen');
+    expect(body['thinking'], {'type': 'enabled'});
+    expect(body['reasoning_effort'], 'low');
+  });
+
+  test('official DeepSeek completions disable thinking even without an off mapping', () {
+    const api = ProviderApi.openaiCompletions;
+    const id = 'deepseek-v4-pro';
+    for (final levels in [
+      null,
+      {'off': null, 'high': 'high'},
+      {'off': 'none', 'high': 'high'},
+    ]) {
+      final spec = ProviderModelSpec(id: id, extra: {'reasoningEfforts': ?levels});
+      for (final base in ['https://api.deepseek.com', 'https://API.DEEPSEEK.COM:443/v1/']) {
+        expect(_at(base, api, spec)!.body('rules', 'screen')['thinking'], {'type': 'disabled'});
+      }
+    }
+    const spec = ProviderModelSpec(
+      id: id,
+      extra: {
+        'reasoningEfforts': {'off': null, 'high': 'high'},
+      },
+    );
+    for (final base in [
+      'https://api.deepseek.com.example.invalid/v1',
+      'https://api.deepseek.com:8443/v1',
+      'https://api.deepseek.com/gateway',
+      'http://api.deepseek.com/v1',
+    ]) {
+      expect(
+        _at(base, api, spec, compat: {'thinkingFormat': 'deepseek'})!.body('rules', 'screen'),
+        isNot(contains('thinking')),
+      );
+    }
+  });
+
   test('the official route requires its actual endpoint and key reference', () {
     expect(phoneOperatorUsesOfficialEndpoint({}, baseEnvironmentAbsent: true), isTrue);
     expect(phoneOperatorUsesOfficialEndpoint({}, baseEnvironmentAbsent: false), isFalse);
@@ -188,7 +331,7 @@ void main() {
     };
     for (final entry in expected.entries) {
       final model = _resolve(_binding(), compat: {'thinkingFormat': entry.key})!;
-      expect(model.thinkingOff, entry.value, reason: entry.key);
+      expect(model.thinkingOptions, entry.value, reason: entry.key);
       expect(model.body('rules', 'screen'), containsPair(entry.value.keys.single, entry.value.values.single));
     }
     expect(_resolve(_binding(), compat: {'thinkingFormat': 'chat-template'}), isNull);

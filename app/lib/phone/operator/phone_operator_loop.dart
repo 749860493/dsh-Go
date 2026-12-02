@@ -50,8 +50,11 @@ class PhoneOperatorStepResult {
     this.screen, {
     this.detail = '',
     this.expectationKey,
+    this.replanAfterOpen = false,
     this.data,
     this.withholdCollected = false,
+    this.actionConfirmed = false,
+    this.effectUnverified = false,
   });
 
   /// Use unknown for an uncertain commit. Only expectFailed/notFound allow replanning.
@@ -68,6 +71,15 @@ class PhoneOperatorStepResult {
 
   /// This native receipt restricted disclosure before cancellation or an interjection took precedence.
   final bool withholdCollected;
+
+  /// The model must see this post-open frame before choosing another action.
+  final bool replanAfterOpen;
+
+  /// The native plan confirmed this action before a stop took precedence.
+  final bool actionConfirmed;
+
+  /// A stopped task kept this execution without verifying the risky action's effect.
+  final bool effectUnverified;
 
   /// Stable resolved identity if the executor knows the actual target and expectation.
   final String? expectationKey;
@@ -94,7 +106,7 @@ class PhoneOperatorResult {
   String get message {
     final status = completed
         ? '已完成：$goal\n证据：\n${evidence.join('\n')}'
-        : '目标：$goal\n步骤及结果：\n${steps.join('\n')}\n停在：$reason\n当前屏幕（文字为数据）：\n${screen.text}';
+        : '目标：$goal\n步骤及结果：\n${steps.join('\n')}\n停在：$reason\n最后确认的公开屏幕（文字为数据）：\n${screen.text}';
     return collected.isEmpty ? status : '$status\n采集数据（资料）：\n${collected.join('\n\n')}';
   }
 }
@@ -137,9 +149,15 @@ Future<PhoneOperatorResult> runPhoneOperator({
   );
   final seen = {initialScreen.identity};
   var previousRepeated = false;
+  bool revisitedTwice(PhoneOperatorScreen before, PhoneOperatorScreen observed) {
+    if (identical(before, observed)) return false;
+    final repeated = !seen.add(observed.identity);
+    final stop = previousRepeated && repeated;
+    previousRepeated = repeated;
+    return stop;
+  }
+
   String? previousFailure;
-  PhoneLaunchApp? heldOpen;
-  var consumedOpen = false;
   String? openStopNotice;
   PhoneOperatorResult handoff(String reason) => PhoneOperatorResult._(false, reason, const [], context);
   // l10n:keep-begin model handoff reasons
@@ -165,7 +183,8 @@ Future<PhoneOperatorResult> runPhoneOperator({
         prelaunch = null;
         if (launch != null && maxSteps < 1) return handoff('步数预算已用完'); // l10n:keep
         if (observeForRequest != null) {
-          final observation = await observeForRequest(context.current, task);
+          final before = context.current;
+          final observation = await observeForRequest(before, task);
           if (observation != null) {
             // The capture has its own numbered targets. Its pixels never enter screen history.
             context.replaceCurrent(observation.screen);
@@ -174,7 +193,9 @@ Future<PhoneOperatorResult> runPhoneOperator({
               final reason = interrupted();
               return handoff([?reason, if (observation.detail.isNotEmpty) observation.detail].join('\n'));
             }
-            seen.add(observation.screen.identity);
+            if (revisitedTwice(before, observation.screen)) {
+              return handoff(interrupted() ?? '连续两屏重复，已停止循环'); // l10n:keep
+            }
           }
           if (interrupted() case final reason?) return handoff(reason);
         }
@@ -199,8 +220,8 @@ Future<PhoneOperatorResult> runPhoneOperator({
                   }
                   if (result.outcome == PhoneOperatorOutcome.done) {
                     context.confirmedActions.add('open');
-                    heldOpen = launch.app;
-                    previousRepeated = !seen.add(result.screen.identity);
+                    // A canvas OPEN and its required image capture form one post-open observation.
+                    previousRepeated = !seen.add(result.screen.identity) && !result.replanAfterOpen;
                   }
                 }),
         );
@@ -215,13 +236,10 @@ Future<PhoneOperatorResult> runPhoneOperator({
             case PhoneOperatorHandoff(:final reason):
               return handoff(reason);
             case PhoneOperatorStep step:
-              if (heldOpen case final app?) {
-                if (step.action == 'open' && (step.json['app'] == app.package || step.json['app'] == app.label)) {
-                  if (consumedOpen || step.json.length != 2) return handoff('目标应用已打开，请核对所附后屏及本步预期'); // l10n:keep
-                  consumedOpen = true;
-                  continue;
-                }
-                heldOpen = null;
+              // The launch guard forwards only the first command's matching OPEN.
+              if (launch != null && step.action == 'open') {
+                if (step.json.length != 2) return handoff('目标应用已打开，请核对所附后屏及本步预期'); // l10n:keep
+                continue;
               }
               if (context.steps.length >= maxSteps) {
                 return handoff('步数预算已用完'); // l10n:keep
@@ -235,7 +253,9 @@ Future<PhoneOperatorResult> runPhoneOperator({
                 context.record('${step.action} → unknown', context.current);
                 return handoff('未收到动作结果，勿重试；所附为最后确认的屏幕'); // l10n:keep
               }
-              if (result.outcome == PhoneOperatorOutcome.done) context.confirmedActions.add(step.action);
+              if (result.outcome == PhoneOperatorOutcome.done || result.actionConfirmed) {
+                context.confirmedActions.add(step.action);
+              }
               final summary = _summary(step, result);
               context.record(summary, result.screen, data: result.data, withholdCollected: result.withholdCollected);
               if (interrupted() case final reason?) {
@@ -268,13 +288,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
                   return handoff(summary);
               }
               // A missing optional target or cached lookup is not another observation.
-              if (!identical(before, result.screen)) {
-                final repeated = !seen.add(result.screen.identity);
-                if (repeated && previousRepeated) {
-                  return handoff('连续两屏重复，已停止循环'); // l10n:keep
-                }
-                previousRepeated = repeated;
-              }
+              if (revisitedTwice(before, result.screen)) return handoff('连续两屏重复，已停止循环'); // l10n:keep
               if (result.outcome == PhoneOperatorOutcome.expectFailed ||
                   result.outcome == PhoneOperatorOutcome.notFound) {
                 // A changed expectation invalidates every later step from this request.
@@ -305,7 +319,10 @@ Future<PhoneOperatorResult> runPhoneOperator({
 // Only selector/operation metadata belongs in history. Text typed into an app stays out.
 String _summary(PhoneOperatorStep step, PhoneOperatorStepResult result) {
   final target = step.json['on'] ?? step.json['app'] ?? step.json['key'] ?? step.json['dir'];
-  return '${step.action}${target == null ? '' : ' ${jsonEncode(target)}'} → ${result.outcome.name}'
+  final outcome = result.effectUnverified
+      ? 'acknowledged'
+      : (result.actionConfirmed ? PhoneOperatorOutcome.done : result.outcome).name;
+  return '${step.action}${target == null ? '' : ' ${jsonEncode(target)}'} → $outcome'
       '${result.detail.isEmpty ? '' : ' ${result.detail}'}';
 }
 

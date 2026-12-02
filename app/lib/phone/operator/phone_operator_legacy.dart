@@ -126,7 +126,7 @@ class PhoneOperatorLegacy {
     return _observe(output, task, last, fromRead: false, background: background);
   }
 
-  /// Accept only this OPEN's attested package and complete post-screen.
+  /// Confirm this OPEN only from its attested package and same-route post-screen.
   Future<PhoneOperatorStepResult> openForPlan(
     String package,
     PhoneOperatorScreen before,
@@ -155,8 +155,11 @@ class PhoneOperatorLegacy {
           output.openedPackage == package &&
           !_protectedScreen(output.text)) {
         final frame = _Frame.parse(output.text, fromRead: true);
-        if (frame != null && !frame.partial && frame.id.startsWith('b') == background) {
-          return PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame);
+        if (frame != null && frame.id.startsWith('b') == background) {
+          if (frame.elements.isEmpty) {
+            return PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame, replanAfterOpen: true);
+          }
+          if (!frame.partial) return PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame);
         }
       }
       final result = await _observe(output, task, before, fromRead: true, background: background, legacyNotice: false);

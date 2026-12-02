@@ -38,6 +38,30 @@ class Harness {
 }
 
 void main() {
+  test('accepts both main screen headers while preserving the background format and original text', () async {
+    const rows = '\n顶部\n  [1] 按钮 保存';
+    for (final frame in [
+      '屏幕 s1·Demo·竖屏·键盘收起·共 1 项$rows',
+      '屏幕 s1 · Demo · 竖屏 · 键盘收起 · 共 1 项$rows',
+      '屏幕 b1 · 后台屏 · Demo · 竖屏 · 键盘状态未知 · 共 1 项$rows',
+    ]) {
+      final h = Harness();
+      final result = await h.legacy.initial(
+        PhoneOperatorToolOutput(frame),
+        h.cancel,
+        background: frame.startsWith('屏幕 b'),
+      );
+      expect(result.outcome, PhoneOperatorOutcome.done);
+      expect(result.screen.text, frame);
+      expect(h.calls, isEmpty);
+    }
+    const invalid = '屏幕 b1·后台屏·Demo·竖屏·键盘状态未知·共 1 项$rows';
+    final h = Harness([const PhoneOperatorToolOutput(invalid)]);
+    final result = await h.legacy.initial(const PhoneOperatorToolOutput(invalid), h.cancel, background: true);
+    expect(result.outcome, PhoneOperatorOutcome.unknown);
+    expect(h.calls.single.$1, 'screen');
+  });
+
   test(
     'the screen quoted inside a real interjected locked-screen receipt never becomes the current observation',
     () async {

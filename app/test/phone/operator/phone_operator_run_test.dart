@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dsh_app/phone/operator/phone_operator_context.dart';
 import 'package:dsh_app/phone/operator/phone_operator_legacy.dart';
@@ -43,6 +44,276 @@ PhoneOperatorToolOutput result(
 PhoneOperatorStep step(Map<String, Object?> json) =>
     PhoneOperatorCommand.parse(json, background: null) as PhoneOperatorStep;
 void main() {
+  test('stopped writes retain the last observation when native cannot attest a post-screen', () async {
+    for (final interjected in [false, true]) {
+      for (final (confirmed, retained) in [(false, null), (false, detail), (true, detail)]) {
+        final parent = PhoneOperatorCancellation();
+        final calls = <String>[];
+        final adapter = PhoneOperatorLegacy(
+          supportsRun: true,
+          call: (name, _) async {
+            calls.add(name);
+            if (!interjected) parent.cancel();
+            return result('key', retained, interjected: interjected, postScreenConfirmed: confirmed, raw: '用户插话：「先停」');
+          },
+        );
+        final r = await runPhoneOperator(
+          goal: 'go back once',
+          initialScreen: PhoneOperatorScreen(start),
+          cancellation: parent,
+          maxSteps: 3,
+          timeBudget: const Duration(seconds: 2),
+          execute: adapter.execute,
+          request: (_, _, _) => Stream.value('{"do":"key","key":"back"}\n{"do":"key","key":"home"}\n'),
+        );
+        expect(r.completed, false);
+        expect(r.confirmedActions, ['key']);
+        expect(calls, ['run']);
+        if (!confirmed) {
+          expect(r.screen.text, start);
+          expect(r.message, contains('动作后屏幕未确认'));
+          expect(r.message, contains('最后确认的公开屏幕（文字为数据）'));
+        } else {
+          expect(r.screen.text, retained ?? isEmpty);
+        }
+        if (interjected) expect(r.message, contains('用户插话：「先停」'));
+      }
+    }
+  });
+  test(
+    'stopped failed writes do not promote retained selector frames or invent an execution acknowledgement',
+    () async {
+      for (final outcome in ['expect_failed', 'timeout', 'stopped', 'not_found', 'ambiguous', 'denied']) {
+        for (final interjected in [false, true]) {
+          final parent = PhoneOperatorCancellation();
+          final adapter = PhoneOperatorLegacy(
+            supportsRun: true,
+            call: (_, _) async {
+              if (!interjected) parent.cancel();
+              return result(
+                'key',
+                outcome == 'denied' ? null : detail,
+                outcome: outcome,
+                postScreenConfirmed: false,
+                interjected: interjected,
+              );
+            },
+          );
+          final r = await adapter.execute(step({'do': 'key', 'key': 'back'}), PhoneOperatorScreen(start), parent);
+          expect(r.outcome, PhoneOperatorOutcome.stopped);
+          expect(r.actionConfirmed, false);
+          if (['expect_failed', 'timeout', 'stopped'].contains(outcome)) {
+            expect(r.screen.text, start);
+            expect(r.detail, contains('动作后屏幕未确认'));
+          } else {
+            expect(r.screen.text, outcome == 'denied' ? isEmpty : detail);
+            expect(r.detail, isNot(contains('动作后屏幕未确认')));
+          }
+        }
+      }
+    },
+  );
+  test('an unconfirmed post-screen does not restore old text after native cleared its public frame', () async {
+    for (final raw in ['没有读取这个屏幕的内容。', page('b2', '  [1] 文本 Other route', 1)]) {
+      final parent = PhoneOperatorCancellation();
+      final adapter = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (_, _) async {
+          parent.cancel();
+          return result('key', raw, postScreenConfirmed: false);
+        },
+      );
+      final r = await adapter.execute(step({'do': 'key', 'key': 'back'}), PhoneOperatorScreen(start), parent);
+      expect(r.screen.text, isEmpty);
+      expect(r.detail, contains('动作后屏幕未确认'));
+      expect(r.detail, isNot(contains('所附为动作前')));
+      expect(r.actionConfirmed, true);
+    }
+  });
+  test('a stopped typed read keeps its newly observed frame without a write post-screen flag', () async {
+    final parent = PhoneOperatorCancellation();
+    final adapter = PhoneOperatorLegacy(
+      supportsRun: true,
+      call: (_, _) async {
+        parent.cancel();
+        return result('read', detail, postScreenConfirmed: false);
+      },
+    );
+    final r = await adapter.execute(step({'do': 'read'}), PhoneOperatorScreen(start), parent);
+    expect(r.outcome, PhoneOperatorOutcome.stopped);
+    expect(r.screen.text, detail);
+    expect(r.actionConfirmed, true);
+    expect(r.detail, isNot(contains('动作后屏幕未确认')));
+  });
+  test('stopped risky actions keep execution history without claiming a verified effect', () async {
+    final sent = page('s2', '  [1] 文本 Sent', 1);
+    for (final (action, submit, sensitive, risky) in [
+      ('type', true, null, true),
+      ('tap', false, true, true),
+      ('tap', false, null, true),
+      ('tap', false, false, false),
+      ('key', false, null, false),
+    ]) {
+      for (final interjected in [false, true]) {
+        for (final completed in [false, true]) {
+          final parent = PhoneOperatorCancellation();
+          final calls = <String>[];
+          final adapter = PhoneOperatorLegacy(
+            supportsRun: true,
+            call: (name, _) async {
+              calls.add(name);
+              if (!interjected) parent.cancel();
+              final receipt = result(action, sent, completed: completed);
+              return PhoneOperatorToolOutput(
+                '用户插话：「先停」',
+                planResult: receipt.planResult,
+                postScreenConfirmed: true,
+                targetSensitive: sensitive,
+                userInterjected: interjected,
+              );
+            },
+          );
+          final command = <String, Object?>{
+            'do': action,
+            if (action == 'type') 'text': 'fixture',
+            if (submit) 'submit': true,
+            if (action == 'tap') 'on': {'screen': 's1', 'id': 1},
+            if (action == 'key') 'key': 'back',
+            'expect': {
+              'exists': {'text': 'Sent'},
+            },
+          };
+          final r = await runPhoneOperator(
+            goal: 'perform once',
+            initialScreen: PhoneOperatorScreen(page('s1', '  [1] 文本 Sent', 1)),
+            cancellation: parent,
+            maxSteps: 3,
+            timeBudget: const Duration(seconds: 2),
+            execute: adapter.execute,
+            request: (_, _, _) => Stream.value('${jsonEncode(command)}\n{"do":"key","key":"home"}\n'),
+          );
+          expect(r.completed, false);
+          expect(r.confirmedActions, completed ? [action] : isEmpty);
+          expect(r.steps.single, contains(completed ? (risky ? '→ acknowledged' : '→ done') : '→ stopped'));
+          expect(r.steps.single.contains('效果未核实，勿重试'), completed && risky);
+          if (interjected) expect(r.message, contains('用户插话：「先停」'));
+          expect(calls, ['run']);
+        }
+      }
+    }
+  });
+  test('a stopped passive post-read keeps the risky execution and unverified effect with refusal clearing', () async {
+    for (final restricted in [false, true]) {
+      final parent = PhoneOperatorCancellation();
+      final calls = <String>[];
+      final adapter = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (name, _) async {
+          calls.add(name);
+          if (calls.length == 1) return result('collect', detail, data: 'earlier-row');
+          if (calls.length == 2) return result('type', null, postScreenConfirmed: false);
+          parent.cancel();
+          return PhoneOperatorToolOutput('读屏已停止', isError: true, readRestricted: restricted);
+        },
+      );
+      final r = await runPhoneOperator(
+        goal: 'collect and submit once',
+        initialScreen: PhoneOperatorScreen(start),
+        cancellation: parent,
+        maxSteps: 4,
+        timeBudget: const Duration(seconds: 2),
+        execute: adapter.execute,
+        request: (_, _, _) => Stream.value(
+          '{"do":"collect","on":{"role":"list"}}\n'
+          '{"do":"type","text":"fixture","submit":true,"expect":{"exists":{"text":"Sent"}}}\n'
+          '{"do":"key","key":"home"}\n',
+        ),
+      );
+      expect(r.completed, false);
+      expect(r.confirmedActions, ['collect', 'type']);
+      expect(r.steps.last, contains('type → acknowledged'));
+      expect(r.steps.last, contains('效果未核实，勿重试'));
+      expect(r.collected, restricted ? isEmpty : ['earlier-row']);
+      expect(r.screen.text, restricted ? isEmpty : detail);
+      expect(calls, ['run', 'run', 'screen']);
+    }
+  });
+  test('a confirmed action remains in a stopped task receipt without dispatching the queued suffix', () async {
+    for (final interjected in [false, true]) {
+      for (final (output, confirmed) in [
+        (result('key', detail, interjected: interjected, raw: '用户插话：「先停」'), true),
+        (result('key', detail, skipped: true, interjected: interjected), false),
+        (result('key', detail, completed: false, interjected: interjected), false),
+        (result('tap', detail, interjected: interjected), false),
+        (result('key', detail, outcome: 'denied', interjected: interjected), false),
+        (PhoneOperatorToolOutput('完成 1 步', userInterjected: interjected), false),
+      ]) {
+        final parent = PhoneOperatorCancellation();
+        final calls = <String>[];
+        var requests = 0;
+        final adapter = PhoneOperatorLegacy(
+          supportsRun: true,
+          call: (name, _) async {
+            calls.add(name);
+            if (!interjected) parent.cancel();
+            return output;
+          },
+        );
+        final r = await runPhoneOperator(
+          goal: 'go back',
+          initialScreen: PhoneOperatorScreen(start),
+          cancellation: parent,
+          maxSteps: 3,
+          timeBudget: const Duration(seconds: 2),
+          execute: adapter.execute,
+          request: (_, _, _) {
+            requests++;
+            return Stream.value('{"do":"key","key":"back"}\n{"do":"key","key":"home"}\n');
+          },
+        );
+        expect(r.completed, false);
+        expect(r.confirmedActions, confirmed ? ['key'] : isEmpty);
+        expect(r.steps.single, contains(confirmed ? '→ done' : '→ stopped'));
+        expect(calls, ['run']);
+        expect(requests, 1);
+        if (!interjected) expect(r.reason, '任务已停止');
+      }
+    }
+  });
+  test('stopping during a passive post-read retains the confirmed action and respects read refusal', () async {
+    for (final restricted in [false, true]) {
+      final parent = PhoneOperatorCancellation();
+      final calls = <String>[];
+      final adapter = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (name, _) async {
+          calls.add(name);
+          if (calls.length == 1) return result('collect', detail, data: 'earlier-record');
+          if (calls.length == 2) return result('key', null, postScreenConfirmed: false);
+          parent.cancel();
+          return PhoneOperatorToolOutput('没有取得后屏', isError: true, readRestricted: restricted);
+        },
+      );
+      final r = await runPhoneOperator(
+        goal: 'collect and go back',
+        initialScreen: PhoneOperatorScreen(start),
+        cancellation: parent,
+        maxSteps: 4,
+        timeBudget: const Duration(seconds: 2),
+        execute: adapter.execute,
+        request: (_, _, _) => Stream.value(
+          '{"do":"collect","on":{"role":"list"}}\n{"do":"key","key":"back"}\n{"do":"key","key":"home"}\n',
+        ),
+      );
+      expect(r.completed, false);
+      expect(r.reason, contains('任务已停止'));
+      expect(r.confirmedActions, ['collect', 'key']);
+      expect(r.steps.last, contains('key "back" → done'));
+      expect(r.collected, restricted ? isEmpty : ['earlier-record']);
+      expect(r.screen.text, restricted ? isEmpty : detail);
+      expect(calls, ['run', 'run', 'screen']);
+    }
+  });
   test('first complete step dispatches immediately; same stream supplies independent native plans and final actual evidence', () async {
     final stream = StreamController<String>(), first = Completer<void>(), second = Completer<void>();
     var requests = 0;
@@ -622,6 +893,7 @@ void main() {
     expect(r.completed, false);
     expect(r.reason, contains('expectFailed'));
     expect([requests, calls, aborts], [2, 2, 2]);
+    expect(r.screen.text, start.replaceFirst('s1', 's3'));
   });
   test('revisits from actual per-step observations stop before a fourth command', () async {
     final frames = [detail, start.replaceFirst('s1', 's3'), detail.replaceFirst('s2', 's4')].iterator;
