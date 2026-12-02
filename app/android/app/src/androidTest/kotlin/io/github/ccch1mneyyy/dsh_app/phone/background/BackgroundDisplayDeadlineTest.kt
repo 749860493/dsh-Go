@@ -3,11 +3,25 @@ package io.github.ccch1mneyyy.dsh_app.phone.background
 import android.os.Bundle
 import android.os.SystemClock
 import android.test.AndroidTestCase
+import io.github.ccch1mneyyy.dsh_app.phone.A11yState
+import io.github.ccch1mneyyy.dsh_app.phone.ActionLog
+import io.github.ccch1mneyyy.dsh_app.phone.ConfirmRequest
+import io.github.ccch1mneyyy.dsh_app.phone.Decision
+import io.github.ccch1mneyyy.dsh_app.phone.HandoffResult
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAppIdentity
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneCore
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneEnv
+import io.github.ccch1mneyyy.dsh_app.phone.PhonePolicies
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneTaskObservations
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneToolCatalog
+import io.github.ccch1mneyyy.dsh_app.phone.UserGate
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.ConditionCheck
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWait
+import java.time.ZoneId
 import junit.framework.Assert.*
 
 /** Real Android Bundles and host driver/IO/envelopes; controlled peer replies, no physical input. */
@@ -274,6 +288,76 @@ class BackgroundDisplayDeadlineTest : AndroidTestCase() {
             assertFalse(Thread.currentThread().isInterrupted)
             assertEquals(listOf(Proto.OP_TAP), f.operations())
         } finally { Thread.interrupted(); f.close() }
+    }
+
+    fun testAParentPostReadDeadlineRetiresOldNumbersBeforeTheNextCoreTap() {
+        var now = 98L
+        val f = Fixture(clock = { now })
+        val tasks = PhoneTasks()
+        val observations = PhoneTaskObservations(tasks)
+        var confirmations = 0
+        val core = PhoneCore(object : PhoneEnv {
+            override fun enabled() = true
+            override fun policies() = PhonePolicies()
+            override fun isLocked() = false
+            override fun driver(screen: PhoneScreen) = f.display.takeIf { screen == PhoneScreen.BACKGROUND }
+            override fun driver(screen: PhoneScreen, owner: PhoneTasks.Owner) =
+                driver(screen)?.let { observations.bind(it, owner) }
+            override fun gate() = object : UserGate {
+                override fun confirm(request: ConfirmRequest): Decision { confirmations++; return Decision.ALLOW_ONCE }
+                override fun handoff(reason: String, timeoutMs: Long) = HandoffResult.STOP
+                override fun status(text: String?) {}
+            }
+            override fun a11yState() = A11yState.CONNECTED
+            override fun backgroundUnavailable() = "background unavailable"
+            override fun system() = error("no system launch")
+            override fun zone() = ZoneId.of("UTC")
+            override fun notifyFix(kind: String) {}
+        }, tasks, ActionLog())
+        try {
+            f.respond = { request -> f.ack(request).apply {
+                when (request.getString(Proto.OP)) {
+                    Proto.OP_PROBE -> putInt(Proto.RUNTIME_WAIT, 1)
+                    Proto.OP_OBSERVE -> f.frameReply(this)
+                    Proto.OP_TAP -> {
+                        f.frameReply(this)
+                        now = 102L // The peer accepted the write; only its post-read is out of time.
+                    }
+                }
+            } }
+            f.ready()
+            val first = core.call(PhoneToolCatalog.SCREEN, mapOf("background" to true))
+            assertFalse(first.text, first.isError)
+            val oldId = checkNotNull(Regex("屏幕 (b[0-9]+)").find(first.text)).groupValues[1]
+            assertNotNull(f.display.target(oldId, 1))
+            f.requests.clear()
+
+            val observed = f.display.withRuntimeWait(RuntimeWait(remainingMs = { 100L - now },
+                deadlineElapsedMs = 100L, condition = { ConditionCheck.Pending })) {
+                f.display.perform(PhoneAction.Tap(oldId, 1))
+            }
+            assertEquals(102L, now)
+            assertEquals(PlanOutcome.TIMEOUT, observed.stop?.outcome)
+            assertTrue(observed.value.ok)
+            assertEquals("已在后台屏执行", observed.value.message)
+            assertFalse(observed.value.deadlineReached)
+            assertNull(observed.value.screen)
+            assertFalse(Thread.currentThread().isInterrupted)
+            assertEquals(listOf(Proto.OP_OBSERVE, Proto.OP_TAP), f.operations())
+            assertEquals(1, f.requests.last().getInt(Proto.RUNTIME_WAIT))
+            val oldTarget = f.display.target(oldId, 1)
+            val oldFrame = f.display.runtimeFrame(oldId)
+
+            val next = core.call(PhoneToolCatalog.TAP, mapOf("screen" to oldId, "id" to 1))
+            assertTrue(next.text, next.isError)
+            assertTrue(next.text, next.text.contains("屏幕 $oldId 已经过期"))
+            assertEquals("stale", core.log.last()?.decision)
+            assertNull(oldTarget)
+            assertNull(oldFrame)
+            assertEquals(0, confirmations)
+            // Core's existing stale path refreshes once, without submitting another numbered tap.
+            assertEquals(listOf(Proto.OP_OBSERVE, Proto.OP_TAP, Proto.OP_OBSERVE), f.operations())
+        } finally { Thread.interrupted(); core.worker.shutdown(); f.close() }
     }
 
     fun testCancellationAlreadyObservedAfterAReadIsNotReclassifiedByALaterDeadline() {
