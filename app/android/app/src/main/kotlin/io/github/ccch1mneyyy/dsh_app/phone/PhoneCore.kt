@@ -368,11 +368,8 @@ class PhoneCore(
             execute(name, args, scope, callOwner, prepared, progress?.let { { state -> it.set(state) } }, completion)
         }
         // Worker interruption causes are already captured; only the local guard needs decoding.
-        val outcome = when {
-            workerOutcome is SerialWorker.Outcome.Failed && workerOutcome.error is DeadlineBeforeDispatch ->
-                SerialWorker.Outcome.TimedOut(queued = false)
-            else -> workerOutcome
-        }
+        val deadlineBeforeDispatch = workerOutcome is SerialWorker.Outcome.Failed && workerOutcome.error is DeadlineBeforeDispatch
+        val outcome = if (deadlineBeforeDispatch) SerialWorker.Outcome.TimedOut(queued = false) else workerOutcome
         val owner = callOwner.get()
         if (owner != null && name in TRACE_ACTIONS && outcome !is SerialWorker.Outcome.Done) {
             skillTrace.markIncomplete(owner, PhoneTaskTrace.Gap.UNCERTAIN_RESULT)
@@ -381,7 +378,10 @@ class PhoneCore(
         val out = when (outcome) {
             is SerialWorker.Outcome.Done -> outcome.value
             is SerialWorker.Outcome.TimedOut -> {
-                val text = if (outcome.queued) {
+                val text = if (deadlineBeforeDispatch) {
+                    // l10n:keep agent tool result
+                    "这一步尚未开始执行就已超时。"
+                } else if (outcome.queued) {
                     // l10n:keep agent tool result
                     "前面的手机操作还没结束，这一步没有执行。稍后再试。"
                 } else {

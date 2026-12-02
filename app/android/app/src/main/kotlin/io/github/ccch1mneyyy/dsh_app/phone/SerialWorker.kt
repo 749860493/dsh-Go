@@ -79,8 +79,8 @@ class SerialWorker internal constructor(
      */
     fun <T> run(budgetMs: Long, maxTotalMs: Long, owner: Any? = null,
                 callerDeadlineReached: () -> Boolean = { false }, job: (Scope) -> T): Outcome<T> {
-        fun callerInterruption(): Outcome<Nothing> =
-            if (callerDeadlineReached()) Outcome.TimedOut(queued = false) else Outcome.Interrupted
+        fun callerInterruption(queued: Boolean = false): Outcome<Nothing> =
+            if (callerDeadlineReached()) Outcome.TimedOut(queued = queued) else Outcome.Interrupted
         val admittedEpoch = synchronized(retirementLock) { retirementEpoch }
         val scope = Scope(clock)
         val submitted = clock()
@@ -142,15 +142,16 @@ class SerialWorker internal constructor(
                             else { admission = AdmissionState.CANCELLED; true }
                         }
                         if (cancelledBeforeStart) {
+                            val interrupted = if (Thread.currentThread().isInterrupted) callerInterruption(queued = true) else null
                             future.cancel(false)
-                            return Outcome.TimedOut(queued = true)
+                            return interrupted ?: Outcome.TimedOut(queued = true)
                         }
                     }
                     continue
                 }
                 if (scope.charged(state.second, t) > budgetMs || t - submitted > maxTotalMs) {
                     future.cancel(true)
-                    val interrupted = abandonIfStuck(exec, finished, ::callerInterruption)
+                    val interrupted = abandonIfStuck(exec, finished) { callerInterruption() }
                     return interrupted ?: if (Thread.currentThread().isInterrupted) callerInterruption() else Outcome.TimedOut(queued = false)
                 }
             } catch (e: ExecutionException) {
