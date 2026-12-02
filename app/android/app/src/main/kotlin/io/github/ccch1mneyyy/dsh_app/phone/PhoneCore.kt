@@ -949,7 +949,7 @@ class PhoneCore(
                     val dispatched = localResult(observed, refused)
                     val after = dispatched.frame
                     val closed = if (dispatched.outcome != PlanOutcome.DONE || after == null ||
-                        target.packageName == null || target.viewId.isNullOrBlank()) null
+                        target.packageName.isNullOrBlank() || target.viewId.isNullOrBlank()) null
                         else if (after.formatted.elements.any { sameLocalControl(it, target) }) false
                         else if (after.complete && after.formatted.hidden == 0 &&
                             after.snapshot.packageName == frame.snapshot.packageName) true else null
