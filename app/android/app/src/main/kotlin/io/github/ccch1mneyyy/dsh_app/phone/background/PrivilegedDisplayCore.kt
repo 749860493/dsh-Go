@@ -1106,35 +1106,8 @@ class PrivilegedDisplayCore internal constructor(
         val dismissalContext = tree?.let {
             BackgroundLocalDismiss.contextSafe(it.complete, it.visualWindow != null, it.hasSecrets)
         } == true
-        if (detail) {
-            val models = elements.mapIndexed { index, e ->
-                Element(index + 1, e.role, e.label, Region.MIDDLE, indent = e.indent,
-                    states = e.states, sensitive = e.flags and Proto.FLAG_SENSITIVE != 0,
-                    viewId = e.viewId, bounds = ElementBounds(e.bounds.left, e.bounds.top, e.bounds.right, e.bounds.bottom),
-                    inputLabel = e.inputLabel)
-            }
-            fun payloadFor(count: Int) = Bundle().apply {
-                emitElements(elements, this, count, detail = true, dismissalContext = dismissalContext)
-                putInt(Proto.ELEMENT_OVERFLOW, elements.size - count)
-                putBoolean(Proto.TREE_COMPLETE, tree?.complete == true)
-            }
-            var count = BackgroundTree.detailPrefixCount(models)
-            var payload = payloadFor(count)
-            // Measure the real Parcel, not UTF-8 estimates (Parcel strings are UTF-16).
-            // Bounded binary search is only needed if platform encoding exceeds the reserve.
-            if (Bundles.marshal(payload).size > BackgroundTree.DETAIL_PARCEL_BYTES) {
-                var low = 0
-                var high = count
-                while (low < high) {
-                    val mid = (low + high + 1) / 2
-                    val candidate = payloadFor(mid)
-                    if (Bundles.marshal(candidate).size <= BackgroundTree.DETAIL_PARCEL_BYTES) low = mid else high = mid - 1
-                }
-                count = low
-                payload = payloadFor(count)
-            }
-            response.putAll(payload)
-        } else emitElements(elements, response, dismissalContext = dismissalContext)
+        if (detail) response.putAll(detailedElements(elements, tree?.complete == true, dismissalContext))
+        else emitElements(elements, response, dismissalContext = dismissalContext)
         // Only expose indices that survived the actual bounded output, never merely <=120.
         if (coordinateObservation != null && coordinates && tree != null) {
             val ids = tree.eligibleNodes.mapNotNull { tree.coordinateElementIds[it] }
@@ -1146,6 +1119,36 @@ class PrivilegedDisplayCore internal constructor(
                 listOf(b.left, b.top, b.right, b.bottom)
             }.toIntArray())
         }
+    }
+
+    /** Only encodes copied tree facts; never starts another accessibility transaction. */
+    private fun detailedElements(elements: List<BgNode>, complete: Boolean, dismissalContext: Boolean = false): Bundle {
+        val models = elements.mapIndexed { index, e ->
+            Element(index + 1, e.role, e.label, Region.MIDDLE, indent = e.indent,
+                states = e.states, sensitive = e.flags and Proto.FLAG_SENSITIVE != 0,
+                viewId = e.viewId, bounds = ElementBounds(e.bounds.left, e.bounds.top, e.bounds.right, e.bounds.bottom),
+                inputLabel = e.inputLabel)
+        }
+        fun payloadFor(count: Int) = Bundle().apply {
+            emitElements(elements, this, count, detail = true, dismissalContext = dismissalContext)
+            putInt(Proto.ELEMENT_OVERFLOW, elements.size - count)
+            putBoolean(Proto.TREE_COMPLETE, complete)
+        }
+        var count = BackgroundTree.detailPrefixCount(models)
+        var payload = payloadFor(count)
+        // Measure the real Parcel, not UTF-8 estimates (Parcel strings are UTF-16).
+        if (Bundles.marshal(payload).size > BackgroundTree.DETAIL_PARCEL_BYTES) {
+            var low = 0
+            var high = count
+            while (low < high) {
+                val mid = (low + high + 1) / 2
+                val candidate = payloadFor(mid)
+                if (Bundles.marshal(candidate).size <= BackgroundTree.DETAIL_PARCEL_BYTES) low = mid else high = mid - 1
+            }
+            count = low
+            payload = payloadFor(count)
+        }
+        return payload
     }
 
     private fun emitElements(elements: List<BgNode>, response: Bundle, count: Int = 120, detail: Boolean = false,
@@ -1771,6 +1774,15 @@ class PrivilegedDisplayCore internal constructor(
         if (!tree.complete || tree.hasSecrets || tree.hasSensitive ||
             !observed.matches(scope, tree.visualWindow, tree.coordinateContext(), geometry, SystemClock.uptimeMillis()))
             throw Fault("targetChanged")
+        val before = detailedElements(tree.elements, tree.complete).apply {
+            putInt(Proto.COORDINATE_BEFORE_VERSION, 1)
+            putInt(Proto.TARGET_IDENTITY_VERSION, 1)
+            putString(Proto.PKG, scope.target.packageName)
+            putInt(Proto.TARGET_UID, scope.target.uid)
+            putBoolean(Proto.PORTRAIT, height >= width)
+            putBoolean(Proto.SECURE, false)
+            putBoolean(Proto.FRAME_NOT_READY, false)
+        }
         // The complete tree transaction has already unregistered. Recheck the real target before dispatch.
         requireShown(pkg, null)
         if (!observed.image.isFresh(SystemClock.uptimeMillis())) throw Fault("staleSnapshot")
@@ -1781,6 +1793,7 @@ class PrivilegedDisplayCore internal constructor(
             "long" -> injectTap(action.x, action.y, true)
             "swipe" -> injectSwipe(action.x, action.y, checkNotNull(action.x2), checkNotNull(action.y2), action.durationMs)
         }
+        response.putBundle(Proto.COORDINATE_BEFORE, before)
         sleepChecked(250)
         observeAfterAction(pkg, request, response, coordinatePost = observed)
     }
