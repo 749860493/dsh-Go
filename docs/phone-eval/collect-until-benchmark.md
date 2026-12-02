@@ -1,10 +1,23 @@
 # collect.until 与三条请求路线
 
-## 当前整合与待验证范围
+## 已实测：公开收集结果满足原目标
 
-当前源码同时包含主线 [`86285f6a`](https://github.com/ccch1mneyyy/dsh-Go/commit/86285f6a8488b1a76173cdf8f91190a8f3fdbcd9) 和收集正文修复 [`d9bf9113`](https://github.com/ccch1mneyyy/dsh-Go/commit/d9bf911328ef36d526bd0c165a91090308b060e8)。运行时现在把已获准的收集正文按执行顺序投影到公开 `run` 回包。原收集调用、`max_pages=5`、停止文字、15 条 / 3 页及跨页顺序检查均不变；JUnit 现在要求这些公开结果检查实际通过，不能只凭内部 `DONE` 判成功。
+固定源码 [`3cd14b6e`](https://github.com/ccch1mneyyy/dsh-Go/commit/3cd14b6eb4a609258c487edada99a25795fcc6cb) 的 [Android JVM CI](https://github.com/ccch1mneyyy/dsh-Go/actions/runs/46840511689/job/143319731582) 已实际通过。该 job 检出的 `d9d557cc04fbeee7b3eeb5b2fdd3d2c7418ec26d` 与 `3cd14b6e` 源码树相同，包含当时主线 `86285f6a` 和收集正文修复 `d9bf9113`；以下结果绑定这一执行版本。
 
-**该整合尚未运行（NOT_RUN）。** 新计数和目标完成状态须读取本次 CI 的原始 JSON；下面的旧表、失败回包和 29 项验证只属于 [`988140b2` 冻结版本](https://github.com/ccch1mneyyy/dsh-Go/tree/988140b2726f0c6ebdd0157f1011ee9ac91fb91c)。旧 40 次路线后来暴露了慢导航等待契约缺失，不能继续充当当前运行时的等价完成证据；修正后的固定版本见[合批脚本说明](plan-roundtrips.md)。
+原收集调用、`max_pages=5`、停止文字 `Page 3 item 4`、15 条 / 3 页及跨页顺序检查均未修改。实际公开 `run` 正文包含全部 15 条和三页摘要，原 `ScriptedPhoneModel.receive` 通过：`public_assertion_failure=null`、`goal_verified=true`，三页首条依次出现；内部收集正文也与同次单步收集正文相同。
+
+| 同目标实际路线 | 请求 | 返回正文 UTF-16 字符 | 假钟 ms | 原公开目标 |
+|---|---:|---:|---:|---|
+| 原逐步调用 | 2 | 662 | 1325 | 通过 |
+| read + collect.until | 1 | 490 | 1125 | 通过 |
+
+这是同一固定合成场景的实际对照，不是从内部 `DONE` 推定完成，也不代表真机时延。原始 `collect-until-attempt.json` 已输出到上述 job 日志并保存在 artifact 中。
+
+## 当前主线整合与历史范围
+
+本分支随后合入主线 [`59fe5353`](https://github.com/ccch1mneyyy/dsh-Go/commit/59fe5353fc62e26bad9133fb8c0555bc67550bc8)，保留其已合入的运行时正文修复及最新改动。**该主线整合的新 CI 尚未运行（NOT_RUN）**；上面的 `3cd14b6e` 实测不作为 `59fe5353` 整合已运行的证明。原探针、目标和断言保持不变。
+
+下面的旧表、失败回包和 29 项验证只属于 [`988140b2` 冻结版本](https://github.com/ccch1mneyyy/dsh-Go/tree/988140b2726f0c6ebdd0157f1011ee9ac91fb91c)。旧 40 次路线后来暴露了慢导航等待契约缺失，不能继续充当当前运行时的等价完成证据；修正后的固定版本见[合批脚本说明](plan-roundtrips.md)。
 
 ## 历史冻结：988140b2
 
@@ -92,7 +105,7 @@ gradle :app:testArm64DebugUnitTest \
 cd ../..
 ```
 
-报告写入仓库根 `app/build/reports/phone-benchmark/`：三路线为 `core-runtime.tsv`、`plan-runtime.tsv`、`read-plan-runtime.tsv`；额外尝试为 `collect-until-attempt.json`。现有 JVM CI 自动发现新测试，并上传三份 TSV 和该 JSON。当前测试要求实际公开回包满足原数量和顺序检查，且 `goal_verified=true`；本次整合的通过结果仍待 CI。旧冻结版本中预期失败的测试与 `goal_verified=false` 报告不作为当前通过结果。CI 会把这份 JSON 原样写入日志，并保留 artifact。
+报告写入仓库根 `app/build/reports/phone-benchmark/`：三路线为 `core-runtime.tsv`、`plan-runtime.tsv`、`read-plan-runtime.tsv`；额外尝试为 `collect-until-attempt.json`。现有 JVM CI 自动发现新测试，并上传三份 TSV 和该 JSON。当前测试要求实际公开回包满足原数量和顺序检查，且 `goal_verified=true`；`3cd14b6e` 已实际通过，新的 `59fe5353` 整合仍待 CI。旧冻结版本中预期失败的测试与 `goal_verified=false` 报告不作为当前通过结果。CI 会把这份 JSON 原样写入日志，并保留 artifact。
 
 在已编译的测试 classpath 上，`PhoneDeviceBenchmarksKt --runtime`、`--runtime --plans`、`--runtime --read-plans` 输出三表；`PhoneCollectUntilBenchmarkTestKt` 输出额外尝试 JSON。额外入口退出码表示执行是否完成，任务是否等价请读 `goal_verified`。
 

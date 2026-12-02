@@ -1,10 +1,23 @@
 # Collection stop text and three request strategies
 
-## Current integration and pending verification
+## Measured: public collection output satisfies the original goal
 
-Current source includes both main [`86285f6a`](https://github.com/ccch1mneyyy/dsh-Go/commit/86285f6a8488b1a76173cdf8f91190a8f3fdbcd9) and the collection-body fix [`d9bf9113`](https://github.com/ccch1mneyyy/dsh-Go/commit/d9bf911328ef36d526bd0c165a91090308b060e8). The runtime now projects permitted collection bodies, in execution order, into the public `run` response. The original collection call, `max_pages=5`, stop text, 15-item/3-page requirement and cross-page order checks are unchanged. JUnit now requires those public-response checks to pass; native `DONE` alone cannot establish success.
+The [Android JVM CI job](https://github.com/ccch1mneyyy/dsh-Go/actions/runs/46840511689/job/143319731582) for fixed source [`3cd14b6e`](https://github.com/ccch1mneyyy/dsh-Go/commit/3cd14b6eb4a609258c487edada99a25795fcc6cb) actually passed. Its checkout, `d9d557cc04fbeee7b3eeb5b2fdd3d2c7418ec26d`, has the same source tree as `3cd14b6e`, combining the then-current main `86285f6a` and collection-body fix `d9bf9113`. The following results belong to that executed version.
 
-**This integration has not run (NOT_RUN).** Read its actual counters and goal status from the new CI JSON. The tables, failed response and 29-test validation below belong only to the [fixed `988140b2` version](https://github.com/ccch1mneyyy/dsh-Go/tree/988140b2726f0c6ebdd0157f1011ee9ac91fb91c). The old 40-request route later exposed a missing slow-navigation wait contract and is not evidence of equivalent completion on the current runtime; the [grouping report](plan-roundtrips.en.md) describes the corrected fixed version.
+The original collection call, `max_pages=5`, stop text `Page 3 item 4`, 15-item/3-page requirement and cross-page order checks are unchanged. The actual public `run` response contains all 15 items and the three-page summary. The original `ScriptedPhoneModel.receive` passes: `public_assertion_failure=null`, `goal_verified=true`, with the first item of each page appearing in order. The native collection body also equals the individual collection body from the same execution.
+
+| Executed route with the same goal | Requests | Returned UTF-16 characters | Virtual ms | Original public goal |
+|---|---:|---:|---:|---|
+| Original individual calls | 2 | 662 | 1325 | Passed |
+| read + collect.until | 1 | 490 | 1125 | Passed |
+
+This is an actual comparison for one fixed synthetic scenario. Completion is established by the public checks, not inferred from native `DONE`; the timings are not device measurements. The job log prints the original `collect-until-attempt.json`, also retained as an artifact.
+
+## Current main integration and historical scope
+
+This branch subsequently merges main [`59fe5353`](https://github.com/ccch1mneyyy/dsh-Go/commit/59fe5353fc62e26bad9133fb8c0555bc67550bc8), retaining its merged runtime body fix and latest changes. **CI for this main integration has not run (NOT_RUN).** The measured `3cd14b6e` results above do not establish execution of the `59fe5353` integration. The original probe, goals and assertions remain unchanged.
+
+The tables, failed response and 29-test validation below belong only to the [fixed `988140b2` version](https://github.com/ccch1mneyyy/dsh-Go/tree/988140b2726f0c6ebdd0157f1011ee9ac91fb91c). The old 40-request route later exposed a missing slow-navigation wait contract and is not evidence of equivalent completion on the current runtime; the [grouping report](plan-roundtrips.en.md) describes the corrected fixed version.
 
 ## Historical snapshot: 988140b2
 
@@ -92,7 +105,7 @@ gradle :app:testArm64DebugUnitTest \
 cd ../..
 ```
 
-Reports go under repository-root `app/build/reports/phone-benchmark/`: `core-runtime.tsv`, `plan-runtime.tsv`, `read-plan-runtime.tsv`, plus `collect-until-attempt.json`. Existing JVM CI discovers the new test and uploads the TSV reports and JSON. The current test requires the actual public response to pass the original count and order checks, with `goal_verified=true`; a pass for this integration is still pending CI. The old frozen test's expected failure and `goal_verified=false` report are not current passes. CI prints the JSON unchanged to the job log and retains it as an artifact.
+Reports go under repository-root `app/build/reports/phone-benchmark/`: `core-runtime.tsv`, `plan-runtime.tsv`, `read-plan-runtime.tsv`, plus `collect-until-attempt.json`. Existing JVM CI discovers the new test and uploads the TSV reports and JSON. The current test requires the actual public response to pass the original count and order checks, with `goal_verified=true`; `3cd14b6e` has actually passed, while the new `59fe5353` integration awaits CI. The old frozen test's expected failure and `goal_verified=false` report are not current passes. CI prints the JSON unchanged to the job log and retains it as an artifact.
 
 On an already compiled test classpath, `PhoneDeviceBenchmarksKt --runtime`, `--runtime --plans` and `--runtime --read-plans` emit the three tables. `PhoneCollectUntilBenchmarkTestKt` emits the additional JSON. Its process exit status describes execution; `goal_verified` describes equivalence to the original task.
 
