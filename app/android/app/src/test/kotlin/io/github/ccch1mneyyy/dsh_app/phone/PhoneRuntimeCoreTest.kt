@@ -30,6 +30,7 @@ class PhoneRuntimeCoreTest {
         var enabled = true
         var policies = PhonePolicies()
         var policyReadCountdown: Int? = null
+        var policyReadDeniedPackages = listOf("sample.app")
         var answer: (ConfirmRequest) -> Decision = { Decision.ALLOW_ONCE }
         var afterAction: (PhoneAction) -> Unit = {}
         var afterRuntimeFrame: () -> Unit = {}
@@ -51,6 +52,7 @@ class PhoneRuntimeCoreTest {
             var secureCollect = false
             var collectPackage: String? = null
             var collectSources: Set<String> = emptySet()
+            var additionalReadPackages: Set<String> = emptySet()
             var afterCollect: () -> Unit = {}
             var resolvedTarget: (TargetInfo) -> TargetInfo = { it }
             var actionOk = true
@@ -66,7 +68,8 @@ class PhoneRuntimeCoreTest {
                 waiting.current()?.recordNodes(count)
                 val formatted = ScreenFormat.format(ScreenInput(id, "Sample", packageName, 400, 800, false,
                     listOf(UiWindow(1, WindowKind.APP, packageName, null, bounds, root))))
-                val snapshot = ScreenSnapshot(id, formatted.text, "Sample", packageName, readPackages = setOf(packageName))
+                val snapshot = ScreenSnapshot(id, formatted.text, "Sample", packageName,
+                    readPackages = setOf(packageName) + additionalReadPackages)
                 return RuntimeFrame(snapshot, formatted, formatted.elements.map { it.observationKey }, true,
                     hasSecretFields = formatted.elements.any { it.password || it.secret }, treeNodeVisits = count)
             }
@@ -143,7 +146,7 @@ class PhoneRuntimeCoreTest {
             override fun policies(): PhonePolicies {
                 policyReadCountdown?.let { n ->
                     policyReadCountdown = n - 1
-                    if (n <= 1) policies = policies.copy(denyPackages = listOf("sample.app"))
+                    if (n <= 1) policies = policies.copy(denyPackages = policyReadDeniedPackages)
                 }
                 return policies
             }
@@ -448,6 +451,39 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun mainOpenExpectationTimeoutKeepsItsReceiptAndStopsBeforeTheNextAction() {
+        Fixture().use { f ->
+            f.afterLaunch = { f.main.packageName = "different.foreground" }
+            val result = f.run(mapOf("do" to "open", "app" to "sample.app", "timeout_ms" to 5,
+                "expect" to mapOf("app" to "sample.app")), mapOf("do" to "key", "key" to "back"))
+            assertEquals("expect_failed", result["outcome"])
+            assertEquals(1, result["stopped_at"])
+            assertEquals(1, f.launchCount)
+            assertTrue(f.actions.isEmpty())
+            assertEquals(1, f.main.reads)
+            val step = f.lastOutput!!.nativePlanResult!!.steps.single()
+            assertEquals("open", step.action)
+            assertTrue(step.completed)
+            assertEquals(WaitedFor.TIMEOUT, step.waitedFor)
+            assertEquals(5L, step.waitMs)
+            assertNull(step.satisfiedExpect)
+            assertTrue((result["message"] as String).contains("opened"))
+            assertTrue((result["message"] as String).contains("后续读屏未确认原处理应用位于前台；不会重复启动。"))
+        }
+    }
+
+    @Test fun mainOpenWithoutAnExpectationKeepsItsUnconfirmedLaunchReceipt() {
+        Fixture().use { f ->
+            f.afterLaunch = { f.main.packageName = "different.foreground" }
+            val result = f.run(mapOf("do" to "open", "app" to "sample.app"))
+            assertEquals("done", result["outcome"])
+            assertEquals(1, f.launchCount)
+            assertEquals(1, f.main.reads)
+            assertTrue((result["message"] as String).contains("opened"))
+            assertTrue((result["message"] as String).contains("不会重复启动"))
+        }
+    }
+
     @Test fun secondExpectationFailureDoesNotDispatchThirdStep() {
         Fixture().use { f ->
             val result = f.run(tap("继续"), tap("继续", "expect" to mapOf("exists" to mapOf("text" to "未出现"))), tap("继续"))
@@ -559,6 +595,68 @@ class PhoneRuntimeCoreTest {
             assertFalse(out.nativePlanResult!!.screen!!.contains("[1]"))
             assertEquals(1, f.actions.size)
             assertEquals(2, f.main.reads)
+        }
+    }
+
+    @Test fun literalSingleActionUsesTheScreenFilteredByItsFinalPolicy() {
+        Fixture().use { f ->
+            f.afterAction = {
+                f.main.nodes = listOf(button("private-after-action"))
+                // returnedScreen and dispatch each still read the old policy; finalization revokes it.
+                f.policyReadCountdown = 3
+            }
+            val out = f.core.call(PhoneToolCatalog.TAP, mapOf("text" to "继续"))
+            assertEquals(listOf("sample.app"), f.policies.denyPackages)
+            assertEquals(1, f.actions.size)
+            assertEquals(2, f.main.reads)
+            assertEquals(PlanOutcome.DONE, out.nativePlanResult!!.outcome)
+            assertTrue(out.text.startsWith("Tap done"))
+            assertFalse(out.nativePlanResult!!.screen!!.contains("private-after-action"))
+            assertFalse(out.text.contains("private-after-action"))
+        }
+    }
+
+    @Test fun finalReadRefusalClearsCandidatesFromThatCapture() {
+        for (runtime in listOf(false, true)) for (denied in listOf("sample.app", "overlay.app")) Fixture().use { f ->
+            f.main.nodes = listOf(button("private-candidate"), button("private-candidate", 60))
+            f.main.additionalReadPackages = setOf("overlay.app")
+            f.policyReadDeniedPackages = listOf(denied)
+            f.afterRuntimeFrame = {
+                f.afterRuntimeFrame = {}
+                // Observation is still readable; refusal takes effect at plan finalization.
+                f.policyReadCountdown = 2
+            }
+            val out = if (runtime) {
+                f.run(tap("private-candidate"))
+                checkNotNull(f.lastOutput)
+            } else f.core.call(PhoneToolCatalog.TAP, mapOf("text" to "private-candidate"))
+            assertEquals(listOf(denied), f.policies.denyPackages)
+            val result = checkNotNull(out.nativePlanResult)
+            assertEquals(PlanOutcome.AMBIGUOUS, result.outcome)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.prompts.isEmpty())
+            assertEquals(1, f.main.reads)
+            assertFalse(checkNotNull(result.screen).contains("private-candidate"))
+            assertTrue(result.candidates.isEmpty())
+            assertFalse(out.text.contains("private-candidate"))
+        }
+    }
+
+    @Test fun readableAmbiguousCandidatesSurviveAnUnrelatedCollectionSourceRefusal() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("Candidate"), button("Candidate", 60))))
+            f.main.collectPackage = "final.app"
+            f.main.collectSources = setOf("sample.app", "final.app")
+            f.main.afterCollect = { f.afterRuntimeFrame = { if (f.policyReadCountdown == null) f.policyReadCountdown = 3 } }
+            val result = f.run(mapOf("do" to "collect", "on" to mapOf("role" to "列表")), tap("Candidate"))
+            assertEquals(listOf("sample.app"), f.policies.denyPackages)
+            assertEquals("ambiguous", result["outcome"])
+            assertEquals(2, result["stopped_at"])
+            assertEquals(2, f.lastOutput!!.nativePlanResult!!.candidates.size)
+            assertTrue((result["screen"] as String).contains("Candidate"))
+            assertNull(steps(result).first()["output"])
+            assertFalse(f.lastOutput!!.text.contains("row one"))
         }
     }
 
