@@ -50,6 +50,7 @@ class PhoneOperatorStepResult {
     this.screen, {
     this.detail = '',
     this.expectationKey,
+    this.replanAfterOpen = false,
     this.data,
     this.withholdCollected = false,
   });
@@ -68,6 +69,9 @@ class PhoneOperatorStepResult {
 
   /// This native receipt restricted disclosure before cancellation or an interjection took precedence.
   final bool withholdCollected;
+
+  /// The model must see this post-open frame before choosing another action.
+  final bool replanAfterOpen;
 
   /// Stable resolved identity if the executor knows the actual target and expectation.
   final String? expectationKey;
@@ -208,7 +212,8 @@ Future<PhoneOperatorResult> runPhoneOperator({
                   }
                   if (result.outcome == PhoneOperatorOutcome.done) {
                     context.confirmedActions.add('open');
-                    previousRepeated = !seen.add(result.screen.identity);
+                    // A canvas OPEN and its required image capture form one post-open observation.
+                    previousRepeated = !seen.add(result.screen.identity) && !result.replanAfterOpen;
                   }
                 }),
         );

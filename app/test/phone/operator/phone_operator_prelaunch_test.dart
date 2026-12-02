@@ -88,6 +88,59 @@ class Fixture {
 }
 
 void main() {
+  test('an attested empty canvas discards the pre-open plan and reaches the model', () async {
+    const canvas = '屏幕 s2 · 画布 · 竖屏 · 键盘收起 · 共 0 项\n（没有可读的元素）';
+    final f = Fixture();
+    final running = f.run();
+    await f.opening.future;
+    f.server.add('{"do":"key","key":"back"}\n');
+    f.release.complete(const PhoneOperatorToolOutput(canvas, openedPackage: 'com.tencent.mm'));
+    final result = await running;
+    expect(f.calls, ['open']);
+    expect(f.inputs.length, 2);
+    expect(f.inputs.last['screens'].last, canvas);
+    expect(result.confirmedActions, ['open']);
+    expect(result.completed, isFalse);
+    expect(result.reason, '按新屏重新规划');
+  });
+
+  test('unchanged canvas text still allows the model to receive this launch’s new capture', () async {
+    const canvas = ' · 画布 · 竖屏 · 键盘收起 · 共 0 项\n（没有可读的元素）';
+    final initial = PhoneOperatorScreen('屏幕 s1$canvas');
+    final task = PhoneOperatorCancellation();
+    final adapter = PhoneOperatorLegacy(
+      call: (tool, _) async {
+        expect(tool, 'open');
+        return const PhoneOperatorToolOutput('屏幕 s3$canvas', openedPackage: 'org.maps');
+      },
+    );
+    final launch = PhoneOperatorPrelaunch((
+      label: 'Maps',
+      package: 'org.maps',
+    ), () => adapter.openForPlan('org.maps', initial, task, background: false));
+    var samples = 0;
+    final requests = <String>[];
+    final result = await runPhoneOperator(
+      goal: '查看画布',
+      initialScreen: initial,
+      maxSteps: 3,
+      timeBudget: const Duration(seconds: 5),
+      cancellation: task,
+      prelaunch: launch,
+      observeForRequest: (_, _) async =>
+          PhoneOperatorStepResult(PhoneOperatorOutcome.done, PhoneOperatorScreen('屏幕 s${++samples * 2}$canvas')),
+      request: (_, input, _) async* {
+        requests.add((jsonDecode(input)['screens'] as List).last as String);
+        if (requests.length == 1) launch.modelSent();
+        yield '{"handoff":"交还"}\n';
+      },
+      execute: (_, _, _) async => throw StateError('unexpected device action'),
+    );
+    expect(requests, ['屏幕 s2$canvas', '屏幕 s4$canvas']);
+    expect(result.confirmedActions, ['open']);
+    expect(result.reason, '交还');
+  });
+
   test('an explicit open from a new request still runs after the prelaunch plan ends', () async {
     final calls = <String>[];
     final initial = PhoneOperatorScreen(before);

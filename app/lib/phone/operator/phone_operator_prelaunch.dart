@@ -130,7 +130,7 @@ class PhoneOperatorPrelaunch {
         yield PhoneOperatorHandoff(result.detail);
         return;
       }
-      var ready = await buffered;
+      var ready = result.replanAfterOpen ? false : await buffered;
       if (firstError != null) throw firstError!;
       var first = true;
       while (ready && !round.isCancelled) {
