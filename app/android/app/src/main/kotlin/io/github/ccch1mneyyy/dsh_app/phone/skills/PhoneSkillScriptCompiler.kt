@@ -400,7 +400,16 @@ internal object PhoneSkillScriptCompiler {
         }).distinct()
     }
     private fun fingerprint(value: String) = ValueFingerprint(value.length, hash(MessageDigest.getInstance("SHA-256"), value, 0, value.length))
-    private fun fold(value: String) = buildString(value.length) { value.forEach { append(it.uppercaseChar().lowercaseChar()) } }
+    private fun fold(value: String) = buildString(value.length) {
+        var index = 0
+        while (index < value.length) {
+            val point = value.codePointAt(index)
+            appendCodePoint(Character.toLowerCase(Character.toUpperCase(point)))
+            index += Character.charCount(point)
+        }
+    }
+    // Comparison only: exact input identities and retained literals keep their original strings.
+    private fun comparisonForms(value: String) = listOf(value, Normalizer.normalize(value, Normalizer.Form.NFKC)).distinct()
     private fun hash(digest: MessageDigest, value: String, start: Int, length: Int): String {
         digest.reset()
         for (index in start until start + length) {
@@ -425,12 +434,14 @@ internal object PhoneSkillScriptCompiler {
         }
         fun exact(value: String) = ValueFingerprint(value.length, digest(value, 0, value.length))
         fun containsPrivate(value: String): Boolean {
-            var folded: String? = null
-            for ((shape, hashes) in values) {
-                val (length, ignoreCase) = shape
-                if (length > value.length) continue
-                val source = if (!ignoreCase) value else folded ?: fold(value).also { folded = it }
-                for (start in 0..source.length - length) if (digest(source, start, length) in hashes) return true
+            for (candidate in comparisonForms(value)) {
+                var folded: String? = null
+                for ((shape, hashes) in values) {
+                    val (length, ignoreCase) = shape
+                    val source = if (!ignoreCase) candidate else folded ?: fold(candidate).also { folded = it }
+                    if (length > source.length) continue
+                    for (start in 0..source.length - length) if (digest(source, start, length) in hashes) return true
+                }
             }
             return false
         }
@@ -503,8 +514,11 @@ internal object PhoneSkillScriptCompiler {
             val encoded = URLEncoder.encode(value, Charsets.UTF_8.name())
             if (encoded == value) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
         }.distinct()
-        fun containsPrivate(value: String) = privateText.any { value.contains(it, ignoreCase = true) } ||
-            encodedText.any { value.contains(it, ignoreCase = true) }
+        val privateMatches = (privateText + encodedText).map(::fold).distinct()
+        fun containsPrivate(value: String) = comparisonForms(value).any { candidate ->
+            val folded = fold(candidate)
+            privateMatches.any(folded::contains)
+        }
         val names = linkedSetOf<String>()
         val named = mutableMapOf<Pair<Int, String>, Binding>()
         val bindings = sources.map { source ->
