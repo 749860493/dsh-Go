@@ -15,7 +15,7 @@ This is an actual comparison for one fixed synthetic scenario. Completion is est
 
 ## Current main integration and historical scope
 
-This branch subsequently merges main [`59fe5353`](https://github.com/ccch1mneyyy/dsh-Go/commit/59fe5353fc62e26bad9133fb8c0555bc67550bc8), retaining its merged runtime body fix and latest changes. **CI for this main integration has not run (NOT_RUN).** The measured `3cd14b6e` results above do not establish execution of the `59fe5353` integration. The original probe, goals and assertions remain unchanged.
+This branch subsequently merges main [`59fe5353`](https://github.com/ccch1mneyyy/dsh-Go/commit/59fe5353fc62e26bad9133fb8c0555bc67550bc8), retaining its merged runtime body fix and latest changes. **At the time this record was written, CI for the new `59fe5353` integration had not run (NOT_RUN).** See the [PR's CI records](https://github.com/ccch1mneyyy/dsh-Go/pull/2484/checks) for the latest verification status. The measured `3cd14b6e` results above do not establish execution of the `59fe5353` integration. The original probe, goals and assertions remain unchanged.
 
 The tables, failed response and 29-test validation below belong only to the [fixed `988140b2` version](https://github.com/ccch1mneyyy/dsh-Go/tree/988140b2726f0c6ebdd0157f1011ee9ac91fb91c). The old 40-request route later exposed a missing slow-navigation wait contract and is not evidence of equivalent completion on the current runtime; the [grouping report](plan-roundtrips.en.md) describes the corrected fixed version.
 
@@ -105,7 +105,7 @@ gradle :app:testArm64DebugUnitTest \
 cd ../..
 ```
 
-Reports go under repository-root `app/build/reports/phone-benchmark/`: `core-runtime.tsv`, `plan-runtime.tsv`, `read-plan-runtime.tsv`, plus `collect-until-attempt.json`. Existing JVM CI discovers the new test and uploads the TSV reports and JSON. The current test requires the actual public response to pass the original count and order checks, with `goal_verified=true`; `3cd14b6e` has actually passed, while the new `59fe5353` integration awaits CI. The old frozen test's expected failure and `goal_verified=false` report are not current passes. CI prints the JSON unchanged to the job log and retains it as an artifact.
+Reports go under repository-root `app/build/reports/phone-benchmark/`: `core-runtime.tsv`, `plan-runtime.tsv`, `read-plan-runtime.tsv`, plus `collect-until-attempt.json`. Existing JVM CI discovers the new test and uploads the TSV reports and JSON. The current test requires the actual public response to pass the original count and order checks, with `goal_verified=true`; `3cd14b6e` has actually passed. At the time this record was written, CI for the new `59fe5353` integration had not run (NOT_RUN); see the [PR's CI records](https://github.com/ccch1mneyyy/dsh-Go/pull/2484/checks) for the latest verification status. The old frozen test's expected failure and `goal_verified=false` report are not current passes. CI prints the JSON unchanged to the job log and retains it as an artifact.
 
 On an already compiled test classpath, `PhoneDeviceBenchmarksKt --runtime`, `--runtime --plans` and `--runtime --read-plans` emit the three tables. `PhoneCollectUntilBenchmarkTestKt` emits the additional JSON. Its process exit status describes execution; `goal_verified` describes equivalence to the original task.
 

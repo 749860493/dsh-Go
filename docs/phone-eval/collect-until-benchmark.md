@@ -15,7 +15,7 @@
 
 ## 当前主线整合与历史范围
 
-本分支随后合入主线 [`59fe5353`](https://github.com/ccch1mneyyy/dsh-Go/commit/59fe5353fc62e26bad9133fb8c0555bc67550bc8)，保留其已合入的运行时正文修复及最新改动。**该主线整合的新 CI 尚未运行（NOT_RUN）**；上面的 `3cd14b6e` 实测不作为 `59fe5353` 整合已运行的证明。原探针、目标和断言保持不变。
+本分支随后合入主线 [`59fe5353`](https://github.com/ccch1mneyyy/dsh-Go/commit/59fe5353fc62e26bad9133fb8c0555bc67550bc8)，保留其已合入的运行时正文修复及最新改动。**本记录编写时，新 `59fe5353` 整合的 CI 尚未运行（NOT_RUN）**；最新验证状态见该 [PR 的 CI 记录](https://github.com/ccch1mneyyy/dsh-Go/pull/2484/checks)。上面的 `3cd14b6e` 实测不作为 `59fe5353` 整合已运行的证明。原探针、目标和断言保持不变。
 
 下面的旧表、失败回包和 29 项验证只属于 [`988140b2` 冻结版本](https://github.com/ccch1mneyyy/dsh-Go/tree/988140b2726f0c6ebdd0157f1011ee9ac91fb91c)。旧 40 次路线后来暴露了慢导航等待契约缺失，不能继续充当当前运行时的等价完成证据；修正后的固定版本见[合批脚本说明](plan-roundtrips.md)。
 
@@ -105,7 +105,7 @@ gradle :app:testArm64DebugUnitTest \
 cd ../..
 ```
 
-报告写入仓库根 `app/build/reports/phone-benchmark/`：三路线为 `core-runtime.tsv`、`plan-runtime.tsv`、`read-plan-runtime.tsv`；额外尝试为 `collect-until-attempt.json`。现有 JVM CI 自动发现新测试，并上传三份 TSV 和该 JSON。当前测试要求实际公开回包满足原数量和顺序检查，且 `goal_verified=true`；`3cd14b6e` 已实际通过，新的 `59fe5353` 整合仍待 CI。旧冻结版本中预期失败的测试与 `goal_verified=false` 报告不作为当前通过结果。CI 会把这份 JSON 原样写入日志，并保留 artifact。
+报告写入仓库根 `app/build/reports/phone-benchmark/`：三路线为 `core-runtime.tsv`、`plan-runtime.tsv`、`read-plan-runtime.tsv`；额外尝试为 `collect-until-attempt.json`。现有 JVM CI 自动发现新测试，并上传三份 TSV 和该 JSON。当前测试要求实际公开回包满足原数量和顺序检查，且 `goal_verified=true`；`3cd14b6e` 已实际通过；本记录编写时，新 `59fe5353` 整合的 CI 尚未运行（NOT_RUN），最新验证状态见该 [PR 的 CI 记录](https://github.com/ccch1mneyyy/dsh-Go/pull/2484/checks)。旧冻结版本中预期失败的测试与 `goal_verified=false` 报告不作为当前通过结果。CI 会把这份 JSON 原样写入日志，并保留 artifact。
 
 在已编译的测试 classpath 上，`PhoneDeviceBenchmarksKt --runtime`、`--runtime --plans`、`--runtime --read-plans` 输出三表；`PhoneCollectUntilBenchmarkTestKt` 输出额外尝试 JSON。额外入口退出码表示执行是否完成，任务是否等价请读 `goal_verified`。
 
