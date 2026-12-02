@@ -219,7 +219,42 @@ class PhoneInterpreterTest {
         for (condition in listOf(result.steps.single().satisfiedExpect, result.steps.single().satisfiedUntil)) {
             val literal = (condition as PlanCondition.Exists).selector as PlanSelector.Literal
             assertEquals(parsedLiteral(literal), literal)
+            assertEquals(ConditionCheck.Met, RuntimeConditions.check(condition, current, null))
         }
+    }
+
+    @Test fun aPublishedGoneConditionMustStillHoldAfterBackgroundNameProjection() {
+        val raw = "x".repeat(47) + "1234567890123"
+        val short = BackgroundTree.cap(BackgroundTree.label(raw, "", filled = false, password = false, secret = false))
+        val before = backgroundFrame("b1", listOf(short, raw))
+        val after = backgroundFrame("b2", listOf(raw))
+        val host = Host(before).apply { nextFrames += after }
+        val plan = PhonePlan(listOf(PlanStep(PlanAction.Tap(PlanSelector.Literal(text = "Sort")),
+            expect = PlanCondition.Gone(PlanSelector.Id("b1", 2)))), PhoneScreen.BACKGROUND)
+        val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now })
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(1, host.actions.size)
+        assertEquals(1, host.observes)
+        val published = result.steps.single().satisfiedExpect
+        val actual = published?.let { RuntimeConditions.check(it, after, before) }
+        assertTrue("published=$published, actual=$actual", published == null || actual == ConditionCheck.Met)
+    }
+
+    @Test fun aPublishedUntilConditionMustStillHoldAfterBackgroundNameProjection() {
+        val raw = "x".repeat(47) + "1234567890123"
+        val short = BackgroundTree.cap(BackgroundTree.label(raw, "", filled = false, password = false, secret = false))
+        val before = backgroundFrame("b1", listOf(raw, short))
+        val after = backgroundFrame("b2", listOf(short))
+        val host = Host(before).apply { nextFrames += after }
+        val plan = PhonePlan(listOf(PlanStep(PlanAction.Tap(PlanSelector.Literal(text = "Sort"))),
+            PlanStep(PlanAction.Wait(PlanCondition.Exists(PlanSelector.Id("b1", 3))))), PhoneScreen.BACKGROUND)
+        val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now })
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(1, host.actions.size)
+        assertEquals(2, host.observes)
+        val published = result.steps.last().satisfiedUntil
+        val actual = published?.let { RuntimeConditions.check(it, after, before) }
+        assertTrue("published=$published, actual=$actual", published == null || actual == ConditionCheck.Met)
     }
 
     private fun parsedLiteral(selector: PlanSelector.Literal): PlanSelector.Literal =
