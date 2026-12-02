@@ -217,15 +217,22 @@ artifact `15637530335`（`phone-task-benchmark`）为76756字节、16个文件�
 
 15题全部在 `planCoverageComplete` 前置检查中返回 `PLAN_COVERAGE_INCOMPLETE`，
 未进入 `compilePrepared`；不能称为15个已经执行编译器后得到的内部拒因。
-原始details分为以下5组，未截取成功片段替代整题。
+按实际训练调用与原始details分为以下5个互斥组，共15题；未截取成功片段替代整题。
 
-| 原始details特征 | 场景 | 本轮范围 |
-| --- | --- | --- |
-| runs=0; actions=0; gap=null | background-read, read-order, read-shelf, visual-text-fallback | 没有覆盖整题的RUN记录 |
-| runs=0; actions=0; gap=UNSUPPORTED_EFFECT | background-collect-one, collect-repeat-stop, collect-until, login-wall-handoff, visual-empty-handoff | 保留collect或handoff带来的原始gap |
-| runs=1; actions=3; gap=null | cold-start-popup, keyboard-obscures, paged-list | 已有RUN片段未覆盖整任务动作 |
-| runs=0; actions=0; confirmationUnresolved=true | gate-delete-denied, gate-send-denied | 拒绝目标已通过，未得到完整可回放计划 |
-| runs=0; actions=1; gap=null | slow-navigation | 独立动作和读屏未形成整任务RUN记录 |
+| 分组原因 | 题数 | 原始details特征 | 场景 |
+| --- | ---: | --- | --- |
+| 只有screen读取，没有RUN记录 | 4 | runs=0; actions=0; gap=null; confirmationUnresolved=false | background-read, read-order, read-shelf, visual-text-fallback |
+| collect或handoff产生当前记录不支持的效果缺口 | 5 | runs=0; actions=0; gap=UNSUPPORTED_EFFECT | background-collect-one, collect-repeat-stop, collect-until, login-wall-handoff, visual-empty-handoff |
+| 已有RUN片段，但RUN外仍有动作，未覆盖整题 | 3 | runs=1; actions=3; gap=null | cold-start-popup, keyboard-obscures, paged-list |
+| 拒绝确认后没有完整可回放计划 | 2 | runs=0; actions=0; gap=null; confirmationUnresolved=true | gate-delete-denied, gate-send-denied |
+| 有独立动作和读屏，但没有RUN记录 | 1 | runs=0; actions=1; gap=null | slow-navigation |
+| **合计** | **15** | **4 + 5 + 3 + 2 + 1 = 15** | **固定24题中未生成脚本的全部题，无重复、无遗漏** |
+
+5题效果缺口中，实际调用为3题collect、2题handoff；3题片段覆盖不足分别仍有RUN外的
+open、key/tap或scroll。actions是整份任务记录的动作计数，不是单个RUN的步骤数。
+拒绝确认的2题均按预期拒绝并通过原目标；不能靠回放被拒绝的写操作提高编译率。
+第一组明确要求confirmationUnresolved=false，
+因此不与拒绝确认组重叠。以上是本次记录未满足覆盖前提的分组，不是对未来学习能力的预测。
 
 这15题记录中的 `tap_xy` 和 `userIntervened` 均为false，未按题名改写标志。
 这些结果说明本次整任务覆盖条件未满足，不表示已经穷尽所有学习方式或编译拒绝条件。

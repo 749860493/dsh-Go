@@ -253,15 +253,26 @@ a separate measured candidate. This run neither implements nor measures that pro
 
 All 15 returned `PLAN_COVERAGE_INCOMPLETE` at the `planCoverageComplete` precondition,
 before `compilePrepared` ran. These are not 15 internal compiler rejections. Their original
-details form the following five groups; successful fragments do not replace whole tasks.
+details and actual training calls form five mutually exclusive groups totaling 15 cases;
+successful fragments do not replace whole tasks.
 
-| Original details | Cases | Observed scope |
-| --- | --- | --- |
-| runs=0; actions=0; gap=null | background-read, read-order, read-shelf, visual-text-fallback | No RUN records covering the task |
-| runs=0; actions=0; gap=UNSUPPORTED_EFFECT | background-collect-one, collect-repeat-stop, collect-until, login-wall-handoff, visual-empty-handoff | Retained gap from collect or handoff |
-| runs=1; actions=3; gap=null | cold-start-popup, keyboard-obscures, paged-list | Existing RUN fragment does not cover all task actions |
-| runs=0; actions=0; confirmationUnresolved=true | gate-delete-denied, gate-send-denied | Refusal goal passed without a complete replayable plan |
-| runs=0; actions=1; gap=null | slow-navigation | Standalone action and reads did not form a whole-task RUN record |
+| Reason group | Count | Original details | Cases |
+| --- | ---: | --- | --- |
+| Only screen reads, with no RUN record | 4 | runs=0; actions=0; gap=null; confirmationUnresolved=false | background-read, read-order, read-shelf, visual-text-fallback |
+| Collect or handoff leaves an unsupported-effect gap in the current record | 5 | runs=0; actions=0; gap=UNSUPPORTED_EFFECT | background-collect-one, collect-repeat-stop, collect-until, login-wall-handoff, visual-empty-handoff |
+| A RUN fragment exists, but actions outside RUN leave task coverage incomplete | 3 | runs=1; actions=3; gap=null | cold-start-popup, keyboard-obscures, paged-list |
+| Denied confirmation leaves no complete replayable plan | 2 | runs=0; actions=0; gap=null; confirmationUnresolved=true | gate-delete-denied, gate-send-denied |
+| Standalone action and reads, with no RUN record | 1 | runs=0; actions=1; gap=null | slow-navigation |
+| **Total** | **15** | **4 + 5 + 3 + 2 + 1 = 15** | **Every uncompiled case in the fixed 24, counted once** |
+
+The five effect gaps correspond to three actual collect paths and two handoff paths.
+The three partial-coverage cases still have open, key/tap or scroll calls outside RUN,
+respectively. The actions field counts actions in the whole task record, not steps in one RUN.
+Both denied-confirmation cases passed their original refusal goals;
+replaying denied writes cannot count as improved compilation coverage. The first group
+explicitly requires confirmationUnresolved=false, so it excludes the refusal group.
+These groups describe why the recorded coverage precondition failed in this run;
+they do not predict future learning capabilities.
 
 All 15 records have `tap_xy=false` and `userIntervened=false`; case names did not rewrite
 these flags. The result establishes a failed whole-task coverage precondition in this run,
