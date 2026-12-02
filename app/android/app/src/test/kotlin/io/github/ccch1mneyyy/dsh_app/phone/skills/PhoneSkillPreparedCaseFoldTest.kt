@@ -72,7 +72,8 @@ class PhoneSkillPreparedCaseFoldTest {
             "  alice@example.test  " to "ALICE@EXAMPLE.TEST",
             "ＡＬＩＣＥ＠ＥＸＡＭＰＬＥ．ＴＥＳＴ" to "alice@example.test")
         for ((value, echo) in cases) {
-            val target = PlanSelector.Literal(text = echo, desc = "Account $echo", viewId = "example:id/$echo",
+            // A stable view id keeps the reduced target locatable; a role alone is refused (see RoleOnlyTargetTest).
+            val target = PlanSelector.Literal(text = echo, desc = "Account $echo", viewId = "example:id/account",
                 role = "button", index = 1,
                 within = PlanSelector.Literal(text = "Group $echo", role = "list", index = 1))
             val observed = mapOf("exists" to target.toJson())
@@ -81,7 +82,8 @@ class PhoneSkillPreparedCaseFoldTest {
                 val script = ready(records)
                 val step = script.bind(mapOf(script.parameters.single().name to "replacement"))
                     .steps.single { it.action is PlanAction.Tap }
-                val cleaned = PlanSelector.Literal(role = "button", within = PlanSelector.Literal(role = "list"))
+                val cleaned = PlanSelector.Literal(viewId = "example:id/account", role = "button",
+                    within = PlanSelector.Literal(role = "list"))
                 assertEquals(cleaned, (step.action as PlanAction.Tap).on)
                 assertEquals(PlanCondition.Exists(cleaned), step.expect)
                 assertFalse(retained(records).contains(value)); assertFalse(retained(records).contains(echo))
