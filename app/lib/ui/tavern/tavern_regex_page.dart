@@ -41,7 +41,7 @@ class TavernRegexPage extends ConsumerWidget {
     final l10n = context.l10n;
     final messenger = ScaffoldMessenger.maybeOf(context);
     final tavern = ref.read(tavernProvider);
-    for (final file in await ref.read(tavernChatPickerProvider)()) {
+    for (final file in await pickTavernFiles(context, ref)) {
       try {
         final result = await tavern.importRegexScripts(tavernTextOf(file.bytes));
         messenger?.showBriefNotice(l10n.tavernRegexImported(result.scripts.length));
