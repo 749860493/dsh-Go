@@ -65,7 +65,12 @@ remaining、子调用准入和最终 PhoneCallWork.run 提交时的期限检查�
 
 ## 执行
 
-从仓库根目录运行，使用本 checkout 的实际 Gradle Test 运行类路径。
+普通 PR 的 Android JVM 作业使用原 Gradle 命令，不加载本实验的 init 脚本、不生成运行类路径文件，也不运行延时矩阵。
+57 点复测位于独立的 [Phone delay benchmark 工作流](../../.github/workflows/phone-delay-benchmark.yml)，
+仅通过 `workflow_dispatch` 手动触发；全量 Git 历史和运行类路径导出只用于该工作流。
+手动运行绑定所选 ref 的实际 checkout，没有 PR base 时 scope 明确记为不适用。
+
+也可以从仓库根目录运行以下命令，使用本 checkout 的实际 Gradle Test 运行类路径。
 init 脚本只导出 :app:testArm64DebugUnitTest 已配置的类路径、测试类目录、
 Java 启动器和 Git 来源；不猜编译输出目录，不将独立编译的旧生产类混入。
 下面的必跑示例启用可选 read-plan，实际执行四条路线。
@@ -89,7 +94,7 @@ python3 tooling/phone_task_benchmark/delay_sensitivity.py \
 负控必须真的尝试 task，且原最终 Search results 仍不能通过。
 失败和未知仍输出全部行；每项比较的资格按下节规则分别判断。
 
-CI 保留原 Android JVM 检查的退出状态。即使某项 JUnit 失败，已生成运行类路径时，
+独立手动工作流保留其 Android JVM 检查的退出状态。即使某项 JUnit 失败，已生成运行类路径时，
 仍可执行测量并保存失败记录；测量不会把原检查变绿。
 产物保存原始请求、返回、计数、断言、参数、账本、命令和源码标识，
 同时把紧凑参数结果与逐题快请求排序输出到 job 日志。尚未实际执行的参数点没有数值结果。
@@ -182,14 +187,20 @@ python3 tooling/phone_task_benchmark/delay_sensitivity.py --suite coarse --plan-
 
 ## 同批 57 点与可选 read-plan
 
-下一批从现有 `points_for("coarse")` 规则生成 34 点，与上表 23 点取联合集合，实际执行
-57 个唯一点，包含 A–D；不是把历史数据拼入新表。CI 使用 `--suite points --include-read-plans`。
+该批从现有 `points_for("coarse")` 规则生成 34 点，与上表 23 点取联合集合，实际执行
+57 个唯一点，包含 A–D；不是把历史数据拼入新表。独立手动工作流保留 `--suite points --include-read-plans` 复测入口。
 每个点真实执行 task；single、run、read_plan 分别按本批的路线/M 缓存，legacy 与持续 Loading
-负控重新执行。read_plan 的成功数、请求数和耗时均待真实执行，不由历史 41 或 38 次请求推算。
+负控重新执行。read_plan 的成功数、请求数和耗时取本批实际执行，不由历史 41 或 38 次请求推算。
 
 本批接入新的主线生产源，全部已选路线必须使用同一实际 checkout。上述粗网格与 63 点细化
 保留各自固定来源，不当作本批的执行结果。新增 read-plan 可能失败，四路线完整性与各项比较资格
 分别输出；原三路线仍按原条件报告，不能为新增比较删题或放宽断言。
 
-本记录编写时，57 点及新增 read-plan 基线尚未执行（NOT_RUN）；最新状态与原始结果见
-[PR 的 CI 记录](https://github.com/ccch1mneyyy/dsh-Go/pull/2516/checks)。
+57 点与 read-plan 已在 [实际 CI run 46859846583](https://github.com/ccch1mneyyy/dsh-Go/actions/runs/46859846583/job/143386011407) 完成，
+对应源头 `c7005a8bf128e7f3baac80f288a79148dc85b30f`、实际 checkout `aa1152a97b68b2eeff93cf3da0185fa3e182c521`。
+固定 24 题中，B/C/D 的 read-plan 总时长分别为 89,745/203,745/317,745 ms，task 分别为
+97,565/207,365/314,960 ms；A 四路线均因 slow-navigation 未完成而不可比较。
+完整逐题表、六段账本、相邻实测变号区间与失败记录保留在该 run 的日志及 artifact。
+
+这些是上述固定源码的结果，不是后来主线或新工作流的执行证据。本次仅把同一测量接线移入
+独立手动工作流；新工作流尚未触发（NOT_RUN），普通 PR CI 不会自动重复 57 点实验。

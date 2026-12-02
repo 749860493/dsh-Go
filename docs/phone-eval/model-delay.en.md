@@ -74,7 +74,13 @@ recovery limit is unchanged; uniform A never silently restores the old 500 ms ex
 
 ## Execute
 
-Run from the repository root with the actual Gradle Test runtime classpath.
+The ordinary PR Android JVM job keeps its original Gradle command. It does not load this experiment's
+init script, generate runtime metadata, or run the delay matrix. The separate
+[Phone delay benchmark workflow](../../.github/workflows/phone-delay-benchmark.yml) runs the 57-point
+experiment only through manual `workflow_dispatch`; full Git history and runtime export belong there.
+A manual run identifies the selected ref's actual checkout and marks PR scope not applicable when there is no PR base.
+
+Alternatively, run the following commands from the repository root with the actual Gradle Test runtime classpath.
 The init script exports the configured :app:testArm64DebugUnitTest classpath, test-class
 directories, Java launcher, and Git identity. It does not guess build directories or mix
 older standalone production classes into the run.
@@ -100,7 +106,7 @@ negative control. Each baseline route with the same M is executed once within a 
 Search-results assertion remains false. Failures and unknowns still emit every case;
 each comparison has its own eligibility rule below.
 
-CI preserves the Android JVM check's original exit status. If runtime metadata was
+The separate manual workflow preserves its Android JVM check's exit status. If runtime metadata was
 produced, measurement can still record results after a JUnit failure; this does not turn
 that failed check green. Artifacts retain raw requests, responses, counts, assertions,
 parameters, ledgers, commands, and source identity. Compact parameter results and the
@@ -201,12 +207,13 @@ identity cannot be assumed.
 
 ## One 57-point batch with optional read-plan
 
-The next batch generates 34 points from the existing `points_for("coarse")` rule and unions
+This batch generates 34 points from the existing `points_for("coarse")` rule and unions
 them with the 23 inputs above, actually executing 57 distinct points including A–D. Historical
-measurements are not inserted into the new table. CI uses `--suite points --include-read-plans`.
+measurements are not inserted into the new table. The separate manual workflow retains the
+`--suite points --include-read-plans` entry point for reruns.
 Task actually runs at every point; single, run, and read_plan each cache their own route/M
 baseline only within the batch. Legacy and persistent Loading run again. New read-plan goal
-counts, request counts, and timings require execution; they are not extrapolated from the
+counts, request counts, and timings come from this actual batch; they are not extrapolated from the
 historical 41 or 38 requests.
 
 This batch integrates newer mainline production sources. Every selected route must use the
@@ -215,5 +222,13 @@ and are not presented as executions of this batch. Read-plan may fail: four-rout
 and each comparison's eligibility are separate outputs. The original three routes retain
 their original comparison rule; no cases or assertions are removed to enable the new comparison.
 
-At the time this record was written, the 57-point batch and new read-plan baseline had not run
-(NOT_RUN). See the [PR's CI records](https://github.com/ccch1mneyyy/dsh-Go/pull/2516/checks) for current status and raw results.
+The 57-point batch and read-plan completed in [CI run 46859846583](https://github.com/ccch1mneyyy/dsh-Go/actions/runs/46859846583/job/143386011407),
+with source `c7005a8bf128e7f3baac80f288a79148dc85b30f` and actual checkout `aa1152a97b68b2eeff93cf3da0185fa3e182c521`.
+For the fixed 24 cases, B/C/D read-plan totals were 89,745/203,745/317,745 ms, versus task totals
+of 97,565/207,365/314,960 ms. A was ineligible on all four routes because slow-navigation did not finish.
+The run's logs and artifact retain the complete per-case tables, six-phase ledger, adjacent measured
+sign-change intervals, and failures.
+
+Those results belong to that fixed source, not a later mainline or the new workflow. This change only
+moves the same measurement wiring to a separate manual workflow. The new workflow has not been
+triggered (NOT_RUN); ordinary PR CI no longer repeats the 57-point experiment automatically.
