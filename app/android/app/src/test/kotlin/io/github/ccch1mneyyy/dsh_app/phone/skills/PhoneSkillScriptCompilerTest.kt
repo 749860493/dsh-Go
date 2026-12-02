@@ -151,16 +151,13 @@ class PhoneSkillScriptCompilerTest {
         assertEquals("replacement", (plan.steps.single().expect as PlanCondition.TextEquals).text)
     }
 
-    @Test fun partialInputIsRemovedFromAllLiteralAttributesIncludingContainers() {
+    @Test fun removingPrivateAttributesCannotLeaveAnAllRoleActionTarget() {
         val value = "private-query-417"
         val target = PlanSelector.Literal(text = "Results for $value", desc = "Description $value",
             viewId = "example:id/$value", role = "input",
             within = PlanSelector.Literal(text = "Container $value", viewId = "example:id/container_$value", role = "list"))
-        val script = ready(one(mapOf("do" to "type", "text" to value), target, PlanCondition.Exists(target), "Query"))
-        val on = script.steps.single()["on"] as Map<*, *>
-        assertEquals(mapOf("role" to "input", "in" to mapOf("role" to "list")), on)
-        assertEquals(mapOf("exists" to on), script.steps.single()["expect"])
-        assertFalse(Json.write(script.toMap()).contains(value))
+        assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.EMPTY_SELECTOR),
+            compile(one(mapOf("do" to "type", "text" to value), target, PlanCondition.Exists(target), "Query")))
     }
 
     @Test fun exactViewIdAndTextBecomeParameterReferencesUnderTheLiteralRule() {
