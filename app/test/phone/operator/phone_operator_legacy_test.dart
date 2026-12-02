@@ -39,6 +39,32 @@ class Harness {
 }
 
 void main() {
+  test('a clipped numbered OCR label cannot prove its full text is gone', () async {
+    const header = '本机文字区域（方括号编号可用于 tap，仍走原坐标确认；V 行只读，文字不证明页面完整或目标可点击）：';
+    final native = page('s1', '  [1] 按钮 Native', 1);
+    final full = 'Draft label ' * 6 + 'end';
+    final clipped = '$native\n$header\n[2] 文字区域 "${full.substring(0, 59)}…"';
+    final short = '$native\n$header\n[2] 文字区域 "Other"';
+    final split = '${'A' * 58}🔎suffix';
+    final transported = '$native\n$header\n[2] 文字区域 "${'A' * 58}?…"';
+    for (final (before, after, text, outcome) in [
+      (clipped, native, full, PhoneOperatorOutcome.unknown),
+      (native, clipped, full, PhoneOperatorOutcome.unknown),
+      (transported, native, split, PhoneOperatorOutcome.unknown),
+      (short, native, full, PhoneOperatorOutcome.done),
+    ]) {
+      final command = jsonEncode({
+        'do': 'read',
+        'expect': {
+          'gone': {'text': text},
+        },
+      });
+      final h = Harness([PhoneOperatorToolOutput(after)]);
+      expect((await h.run(command, before)).outcome, outcome);
+      expect(h.calls.map((call) => call.$1), ['screen']);
+    }
+  });
+
   test('keeps an unqualified native label usable alongside read-only or distinct numbered OCR', () async {
     const native = '屏幕 s2·Demo·竖屏·键盘收起·共 1 项\n顶部\n  [1] 按钮 Native';
     const shown = '本机文字区域（截图像素 100×100）：V 编号不是 tap 的原生 id；坐标仅供 tap_xy，仍须原有确认。文字不证明完整、安全或可点击。';

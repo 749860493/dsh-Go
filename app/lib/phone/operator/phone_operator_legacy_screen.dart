@@ -110,6 +110,19 @@ class _OcrAppendix {
 
   bool mentions(Object? text) => truncated || coordinateLabels.contains(text) || readOnlyLabels.contains(text);
 
+  // LocalOcrVisual.numbered applies ScreenFormat.LABEL_CAP to each coordinate
+  // label without marking the appendix truncated. V records keep their full text.
+  bool couldBeClipped(String text) {
+    const cap = 60;
+    if (text.length <= cap) return false;
+    final prefix = text.substring(0, cap - 1);
+    if (coordinateLabels.contains('$prefix…')) return true;
+    // UTF-8 transport can replace a high surrogate clipped away from its low surrogate.
+    if (prefix.codeUnitAt(prefix.length - 1) & 0xfc00 != 0xd800) return false;
+    final intact = prefix.substring(0, prefix.length - 1);
+    return coordinateLabels.contains('$intact?…') || coordinateLabels.contains('$intact�…');
+  }
+
   bool readLine(String line) {
     if (line.isEmpty) return true;
     if (line == '文字识别列表已截断，结果不完整；不能据此证明页面安全。') {
@@ -276,11 +289,14 @@ bool _matches(Map<String, Object?> condition, _Frame frame, _Frame before) {
     case 'exists':
     case 'gone':
       final selector = entry.value as Map<String, Object?>;
+      final text = selector['text'];
       // A later native-only read cannot disprove a visual match from the earlier capture.
       if (entry.key == 'gone' &&
           selector['role'] == null &&
-          before.ocr?.mentions(selector['text']) == true &&
-          selector['text'] != null) {
+          text is String &&
+          (before.ocr?.mentions(text) == true ||
+              before.ocr?.couldBeClipped(text) == true ||
+              frame.ocr?.couldBeClipped(text) == true)) {
         throw _unsupported;
       }
       final present = _conditionTarget(selector, frame, before, membership: true) != null;
