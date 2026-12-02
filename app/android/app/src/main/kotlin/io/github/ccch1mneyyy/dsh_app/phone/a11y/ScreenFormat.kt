@@ -92,6 +92,8 @@ class ScreenElement(
     internal val enabled: Boolean = true,
     /** Positive native description check for automatic dismissal, independent of ordinary confirmation. */
     internal val nativeDismissAllowed: Boolean = true,
+    /** Original masked background name; other screens do not give fullText selector semantics. */
+    internal val selectorName: String? = null,
 )
 
 class FormattedScreen(
