@@ -6,9 +6,9 @@ package io.github.ccch1mneyyy.dsh_app.phone.a11y
  * Element ids are handed out in reading order, so when the new screen has the same elements in
  * the same order their ids are the previous screen's ids. Then unchanged lines can be left out —
  * the model still holds the previous screen (or an earlier result in the same turn). When the
- * count differs, a unique-key match may reuse exactly equal observations, with an explicit
- * old-to-current id mapping. Ambiguous matches, large changes or a longer digest send the full
- * screen; no current id has to be guessed from a previous reading order.
+ * count grows, unique keys may prove that every old element still has its old id and new ids
+ * only follow them. Deletions, moved ids, ambiguous matches or a longer digest send the full
+ * screen, keeping the existing "ids unchanged" protocol meaningful to every consumer.
  */
 internal object ScreenDigest {
     // l10n:keep agent screen format
@@ -22,7 +22,7 @@ internal object ScreenDigest {
     fun text(previousId: String?, previous: FormattedScreen?, currentId: String, current: FormattedScreen, canReuse: Boolean = true, observationChanged: Boolean = false): String {
         val full = current.text
         if (previous == null || previousId == null || !canReuse || previous.elements.isEmpty() || current.elements.isEmpty()) return full
-        if (previous.elements.size != current.elements.size) return aligned(previousId, previous, currentId, current) ?: full
+        if (previous.elements.size != current.elements.size) return appended(previousId, previous, current) ?: full
         if (previous.elements.map { it.packageName to it.windowId } != current.elements.map { it.packageName to it.windowId }) return full
         val before = previous.elements.map { it.observationKey }
         val now = current.elements.map { it.observationKey }
@@ -39,28 +39,26 @@ internal object ScreenDigest {
         return out.toString()
     }
 
-    private fun aligned(previousId: String, previous: FormattedScreen, currentId: String, current: FormattedScreen): String? {
+    private fun appended(previousId: String, previous: FormattedScreen, current: FormattedScreen): String? {
         // A budget omission is not an element removal. Only align one element-window context,
         // without secret fields; canReuse already guards full capture/window/IME changes.
-        if (previous.hidden != 0 || current.hidden != 0) return null
+        if (current.elements.size <= previous.elements.size || previous.hidden != 0 || current.hidden != 0) return null
         val context = previous.elements.first().let { it.packageName to it.windowId }
         if ((previous.elements + current.elements).any { (it.packageName to it.windowId) != context || it.password || it.secret }) return null
         val oldByKey = previous.elements.associateBy { it.key }
         val newByKey = current.elements.associateBy { it.key }
         if (oldByKey.size != previous.elements.size || newByKey.size != current.elements.size) return null
+        // The text consumer retains old ids only for the existing "ids unchanged" suffix.
+        // Matching by label alone must never rename or remove one of those retained targets.
+        if (previous.elements.any { old -> newByKey[old.key]?.id != old.id }) return null
 
-        fun relatedKey(screen: FormattedScreen, id: Int?) = id?.let { screen.element(it)!!.key }
-        val reuse = current.elements.mapNotNull { now ->
-            val old = oldByKey[now.key] ?: return@mapNotNull null
-            if (old.observationKey == now.observationKey &&
-                relatedKey(previous, old.listId) == relatedKey(current, now.listId) &&
-                relatedKey(previous, old.parentId) == relatedKey(current, now.parentId)) old.id to now.id else null
+        val changed = current.elements.filter { now ->
+            val old = oldByKey[now.key]
+            old == null || old.observationKey != now.observationKey || old.listId != now.listId ||
+                old.parentId != now.parentId || old.sensitiveWord != now.sensitiveWord
         }
-        val removed = previous.elements.filter { it.key !in newByKey }
-        val changedCount = current.elements.size - reuse.size
-        if ((changedCount + removed.size) * 3 > maxOf(previous.elements.size, current.elements.size)) return null
+        if (changed.size * 3 > current.elements.size) return null
 
-        val reusedIds = reuse.map { it.second }.toSet()
         val keep = mutableSetOf<Int>()
         fun include(id: Int?) {
             if (id == null || !keep.add(id)) return
@@ -68,28 +66,11 @@ internal object ScreenDigest {
             include(element.listId)
             include(element.parentId)
         }
-        current.elements.filter { it.id !in reusedIds }.forEach { include(it.id) }
+        changed.forEach { include(it.id) }
         val out = changedLines(current, keep)
         // l10n:keep agent screen format
-        out.append("（沿用 $previousId 内容，旧→新编号（逐项）：${mapping(reuse)}")
-        // l10n:keep agent screen format
-        if (removed.isNotEmpty()) out.append("；本屏消失的旧编号：${removed.joinToString("、") { "[${it.id}]" }}")
-        // l10n:keep agent screen format
-        out.append("。请用 $currentId 的新编号）")
+        out.append("（只列变化：其余 ${current.elements.size - changed.size} 项与 $previousId 相同，编号不变）")
         return out.toString().takeIf { it.length < current.text.length }
-    }
-
-    /** Consecutive old/new runs are pairwise mappings, not interchangeable target ranges. */
-    private fun mapping(pairs: List<Pair<Int, Int>>): String {
-        fun range(first: Int, last: Int) = if (first == last) "[$first]" else "[$first–$last]"
-        val runs = mutableListOf<String>()
-        var start = 0
-        for (i in 1..pairs.size) {
-            if (i < pairs.size && pairs[i].first == pairs[i - 1].first + 1 && pairs[i].second == pairs[i - 1].second + 1) continue
-            runs += "${range(pairs[start].first, pairs[i - 1].first)}→${range(pairs[start].second, pairs[i - 1].second)}"
-            start = i
-        }
-        return runs.joinToString("、")
     }
 
     private fun changedLines(current: FormattedScreen, keep: Set<Int>): StringBuilder {

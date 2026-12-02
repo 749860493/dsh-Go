@@ -1,5 +1,9 @@
 package io.github.ccch1mneyyy.dsh_app.phone.a11y
 
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneToolCatalog
+import io.github.ccch1mneyyy.dsh_app.phone.ToolOutput
+import io.github.ccch1mneyyy.dsh_app.phone.benchmark.ModelStep
+import io.github.ccch1mneyyy.dsh_app.phone.benchmark.ScriptedPhoneModel
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -15,88 +19,79 @@ class ScreenDigestAlignmentTest {
             listOf(UiWindow(windowId, WindowKind.APP, pkg, null, frame, UiNode(bounds = frame, children = nodes))), charBudget = budget, previousKeys = previousKeys))
     private fun digest(before: FormattedScreen, after: FormattedScreen) = ScreenDigest.text("s7", before, "s8", after, observationChanged = true)
 
-    /** Expand the published mapping, then check it against the real current element table. */
-    private fun assertCompleteMapping(before: FormattedScreen, after: FormattedScreen, text: String) {
-        val mapping = linkedMapOf<Int, Int>()
-        val ranges = Regex("""\[(\d+)(?:–(\d+))?]→\[(\d+)(?:–(\d+))?]""")
-        for (match in ranges.findAll(text)) {
-            val oldStart = match.groupValues[1].toInt()
-            val oldEnd = match.groupValues[2].toIntOrNull() ?: oldStart
-            val newStart = match.groupValues[3].toInt()
-            val newEnd = match.groupValues[4].toIntOrNull() ?: newStart
-            assertEquals(text, oldEnd - oldStart, newEnd - newStart)
-            for (offset in 0..oldEnd - oldStart) {
-                val oldId = oldStart + offset
-                val newId = newStart + offset
-                assertNull(text, mapping.put(newId, oldId))
-                assertEquals(text, before.element(oldId)!!.observationKey, after.element(newId)!!.observationKey)
-                assertEquals(text, before.element(oldId)!!.key, after.element(newId)!!.key)
-            }
-        }
-        assertTrue(text, mapping.isNotEmpty())
+    /** Check the existing unchanged-id claim against the actual current element table. */
+    private fun assertStableIds(before: FormattedScreen, after: FormattedScreen, text: String) {
         val printed = text.lines().flatMap { line ->
             val first = Regex("""^\s*(?:列表\s+|[+⚠]*)\[(\d+)]""").find(line)?.groupValues?.get(1)?.toIntOrNull()
             listOfNotNull(first) + Regex(""" {3}[+⚠]*\[(\d+)]""").findAll(line).map { it.groupValues[1].toInt() }.toList()
         }.toSet()
-        assertEquals(text, after.elements.map { it.id }.toSet(), mapping.keys + printed)
-        assertTrue(text, text.contains("请用 s8 的新编号"))
-        assertFalse(text, text.contains("编号不变"))
+        for (old in before.elements) assertEquals(text, old.key, after.element(old.id)!!.key)
+        for (current in after.elements.filter { it.id !in printed }) {
+            val old = before.element(current.id)!!
+            assertEquals(text, old.observationKey, current.observationKey)
+            assertEquals(text, old.listId, current.listId)
+            assertEquals(text, old.parentId, current.parentId)
+            assertEquals(text, old.sensitiveWord, current.sensitiveWord)
+        }
+        assertTrue(text, text.endsWith("编号不变）"))
+        assertFalse(text, text.contains("旧→新"))
         assertTrue(text, text.length < after.text.length)
     }
 
-    @Test fun insertionKeepsCurrentIdsAndExplicitlyRemapsEveryUnchangedElement() {
+    @Test fun onlyAnAppendCanReuseOldIdsWhileOtherInsertionPositionsSendTheFullScreen() {
         val before = screen(nodes(), "s7")
         for (gap in 0..12) {
             val added = node(99, "新增目标：当前屏幕中的独立按钮", top = 140 + gap * 80)
             val after = screen(nodes() + added, "s8", previousKeys = before.keys)
             val text = digest(before, after)
             assertTrue(text, text.contains("+[${gap + 1}] 按钮 新增目标"))
-            assertFalse(text, text.contains(label(1)))
-            assertCompleteMapping(before, after, text)
+            if (gap == 12) {
+                assertFalse(text, text.contains(label(1)))
+                assertStableIds(before, after, text)
+            } else assertEquals(after.text, text)
         }
     }
 
-    @Test fun removalInvalidatesTheOldIdAndRemapsSurvivingElements() {
+    @Test fun removalAlwaysSendsTheFullScreenInsteadOfRetainingStaleTargets() {
         val before = screen(nodes(), "s7")
         for (removed in 1..12) {
             val after = screen((1..12).filter { it != removed }.map { node(it) }, "s8")
             val text = digest(before, after)
-            assertTrue(text, text.contains("本屏消失的旧编号：[$removed]"))
             assertFalse(text, text.contains(label(removed)))
-            assertCompleteMapping(before, after, text)
+            assertEquals(after.text, text)
         }
     }
 
     @Test fun sameKeyWithChangedStateIsPrintedInsteadOfReused() {
         val before = screen(nodes(), "s7")
-        val after = screen((1..12).map { node(it, enabled = it != 6) } + node(99, "新增目标", top = 140), "s8")
+        val after = screen((1..12).map { node(it, enabled = it != 6) } + node(99, "新增目标", top = 1100), "s8")
         val text = digest(before, after)
-        assertEquals(before.element(6)!!.key, after.element(7)!!.key)
-        assertNotEquals(before.element(6)!!.observationKey, after.element(7)!!.observationKey)
-        assertTrue(text, text.contains("[7] 按钮 ${label(6)} · 不可用"))
-        assertCompleteMapping(before, after, text)
+        assertEquals(before.element(6)!!.key, after.element(6)!!.key)
+        assertNotEquals(before.element(6)!!.observationKey, after.element(6)!!.observationKey)
+        assertTrue(text, text.contains("[6] 按钮 ${label(6)} · 不可用"))
+        assertStableIds(before, after, text)
     }
 
     @Test fun clippedKeyCannotHideDifferentFullContent() {
         val prefix = "固定内容".repeat(20)
         val before = screen(nodes().drop(1) + node(1, prefix + "甲"), "s7")
-        val after = screen(nodes().drop(1) + node(1, prefix + "乙") + node(99, "新增目标", top = 140), "s8")
-        assertEquals(before.element(1)!!.key, after.element(2)!!.key)
+        val after = screen(nodes().drop(1) + node(1, prefix + "乙") + node(99, "新增目标", top = 1100), "s8")
+        assertEquals(before.element(1)!!.key, after.element(1)!!.key)
         val text = digest(before, after)
-        assertTrue(text, text.contains("[2] 按钮 ${after.element(2)!!.label}"))
-        assertCompleteMapping(before, after, text)
+        assertTrue(text, text.contains("[1] 按钮 ${after.element(1)!!.label}"))
+        assertStableIds(before, after, text)
     }
 
     @Test fun movedGeometryIsNotReusedJustBecauseTheKeyMatches() {
         val before = screen(nodes(), "s7")
-        val after = screen((1..12).map { node(it, top = 120 + it * 80) } + node(99, "新增目标", top = 140), "s8")
+        val after = screen((1..12).map { node(it, top = 120 + it * 80) } + node(99, "新增目标", top = 1200), "s8")
         assertEquals(after.text, digest(before, after))
     }
 
     @Test fun duplicateKeysOnEitherSideRequireTheFullScreen() {
         val ordinary = nodes()
         val duplicate = ordinary.drop(1) + node(1, label(2))
-        val added = node(99, "新增目标", top = 140)
+        val added = node(99, "新增目标", top = 1100)
         for ((oldNodes, newNodes) in listOf(duplicate to ordinary + added, ordinary to duplicate + added)) {
             val before = screen(oldNodes, "s7")
             val after = screen(newNodes, "s8")
@@ -106,7 +101,7 @@ class ScreenDigestAlignmentTest {
 
     @Test fun changedContextAndUnavailableComparisonStillSendTheFullScreen() {
         val before = screen(nodes(), "s7")
-        val newNodes = nodes() + node(99, "新增目标", top = 140)
+        val newNodes = nodes() + node(99, "新增目标", top = 1100)
         for (after in listOf(screen(newNodes, "s8", pkg = "another.app"), screen(newNodes, "s8", windowId = 2))) {
             assertEquals(after.text, digest(before, after))
         }
@@ -124,17 +119,17 @@ class ScreenDigestAlignmentTest {
     }
 
     @Test fun bracketedTextCannotStandInForAnUnprintedCurrentElement() {
-        val labelled = nodes().drop(1) + node(1, "标签内的 [1] 和 [99999999999999999999] 不是元素编号")
+        val labelled = nodes().drop(1) + node(1, "标签内的 [13] 和 [99999999999999999999] 不是元素编号")
         val before = screen(labelled, "s7")
-        val after = screen(labelled + node(99, "新增目标", top = 140), "s8")
-        assertCompleteMapping(before, after, digest(before, after))
+        val after = screen(labelled + node(99, "新增目标", top = 1100), "s8")
+        assertStableIds(before, after, digest(before, after))
     }
 
     @Test fun hiddenBudgetIsNotMistakenForElementsAppearingOrDisappearing() {
         val all = nodes()
         for ((oldBudget, newBudget) in listOf(250 to 3000, 3000 to 250)) {
             val before = screen(all, "s7", budget = oldBudget)
-            val after = screen(all + node(99, "新增目标", top = 140), "s8", budget = newBudget)
+            val after = screen(all + node(99, "新增目标", top = 1100), "s8", budget = newBudget)
             assertNotEquals(before.elements.size, after.elements.size)
             assertTrue(before.hidden > 0 || after.hidden > 0)
             assertEquals(after.text, digest(before, after))
@@ -146,7 +141,7 @@ class ScreenDigestAlignmentTest {
             val secret = UiNode(className = "android.widget.EditText", hint = hint, text = "never-expose-secret",
                 editable = true, password = password, bounds = Box(0, 20, 400, 60))
             val before = screen(nodes() + secret, "s7")
-            val after = screen(nodes() + secret + node(99, "新增目标", top = 140), "s8")
+            val after = screen(nodes() + secret + node(99, "新增目标", top = 1100), "s8")
             assertEquals(after.text, digest(before, after))
             assertFalse(after.text.contains("never-expose-secret"))
         }
@@ -160,10 +155,10 @@ class ScreenDigestAlignmentTest {
         val text = digest(before, after)
         assertTrue(text, text.contains("列表 [1] 候选清单 · 可下滑"))
         assertTrue(text, text.contains("新增目标"))
-        assertCompleteMapping(before, after, text)
+        assertStableIds(before, after, text)
     }
 
-    @Test fun changedParentCannotReuseAChildWithTheSameFingerprint() {
+    @Test fun changedParentAndMovedNumbersCannotReuseAChildWithTheSameFingerprint() {
         val child = node(99, "子控件目标", top = 130)
         fun parent(name: String, children: List<UiNode>) = UiNode(className = "android.widget.Button", text = name,
             clickable = true, bounds = Box(0, 80, 400, 170), children = children)
@@ -174,18 +169,60 @@ class ScreenDigestAlignmentTest {
         assertEquals(oldChild.observationKey, newChild.observationKey)
         assertNotEquals(before.element(oldChild.parentId!!)!!.key, after.element(newChild.parentId!!)!!.key)
         val text = digest(before, after)
-        assertTrue(text, text.contains("[${newChild.id}] 按钮 子控件目标"))
-        assertTrue(text, text.contains("[${newChild.parentId}] 按钮 父行乙"))
-        assertCompleteMapping(before, after, text)
+        assertEquals(after.text, text)
     }
 
     @Test fun mergedNewRowsKeepEveryCurrentNumberAndWarning() {
-        val left = UiNode(className = "android.widget.Button", text = "左侧", clickable = true, bounds = Box(0, 80, 150, 120))
-        val right = UiNode(className = "android.widget.Button", text = "发送", clickable = true, bounds = Box(220, 80, 400, 120))
+        val left = UiNode(className = "android.widget.Button", text = "左侧", clickable = true, bounds = Box(0, 1100, 150, 1140))
+        val right = UiNode(className = "android.widget.Button", text = "发送", clickable = true, bounds = Box(220, 1100, 400, 1140))
         val before = screen(nodes() + left, "s7")
         val after = screen(nodes() + left + right, "s8")
         val text = digest(before, after)
-        assertTrue(text, text.contains("[1] 按钮 左侧   ⚠[2] 按钮 发送"))
-        assertCompleteMapping(before, after, text)
+        assertTrue(text, text.contains("[13] 按钮 左侧   ⚠[14] 按钮 发送"))
+        assertStableIds(before, after, text)
+    }
+
+    @Test fun aChangedParentRelationshipIsPrintedEvenWhenTheNumberAndFingerprintStayTheSame() {
+        val child = node(99, "子控件目标", top = 130)
+        fun parent(children: List<UiNode>) = UiNode(className = "android.widget.Button", text = "父行",
+            clickable = true, bounds = Box(0, 80, 400, 170), children = children)
+        val before = screen(listOf(parent(listOf(child))) + nodes(), "s7")
+        val after = screen(listOf(parent(emptyList()), child) + nodes() + node(98, "新增目标", top = 1100), "s8")
+        assertEquals(before.element(2)!!.observationKey, after.element(2)!!.observationKey)
+        assertEquals(1, before.element(2)!!.parentId)
+        assertNull(after.element(2)!!.parentId)
+        val text = digest(before, after)
+        assertTrue(text, text.contains("[2] 按钮 子控件目标"))
+        assertStableIds(before, after, text)
+    }
+
+    @Test fun existingTextConsumerCanSelectRetainedChangedAndAppendedTargets() {
+        val before = screen(nodes(), "s7")
+        val after = screen((1..12).map { node(it, enabled = it != 6) } + node(99, "新增目标", top = 1100), "s8", previousKeys = before.keys)
+        val text = digest(before, after)
+        assertStableIds(before, after, text)
+        assertFalse(text, text.contains(label(1)))
+        val model = ScriptedPhoneModel()
+        model.receive(ToolOutput(before.text), ModelStep(PhoneToolCatalog.SCREEN))
+        model.receive(ToolOutput(text), ModelStep(PhoneToolCatalog.TAP))
+        for ((label, expectedId) in listOf(label(1) to 1, "不可用" to 6, "新增目标" to 13)) {
+            val request = model.request(ModelStep(PhoneToolCatalog.TAP, label = label))
+            assertEquals("s8", request["screen"])
+            assertEquals(after.element(expectedId)!!.id, request["id"])
+        }
+    }
+
+    @Test fun newlyActionableSensitiveTextMustShowItsCurrentWarning() {
+        fun tab(clickable: Boolean) = UiNode(className = "android.widget.TabView", text = "发送", selected = true,
+            clickable = clickable, bounds = Box(0, 20, 400, 60))
+        val before = screen(nodes() + tab(false), "s7")
+        val after = screen(nodes() + tab(true) + node(99, "新增目标", top = 1100), "s8")
+        assertEquals(before.element(1)!!.key, after.element(1)!!.key)
+        assertEquals(before.element(1)!!.observationKey, after.element(1)!!.observationKey)
+        assertNull(before.element(1)!!.sensitiveWord)
+        assertEquals("发送", after.element(1)!!.sensitiveWord)
+        val text = digest(before, after)
+        assertTrue(text, text.contains("⚠[1] 标签 发送 · 已选"))
+        assertStableIds(before, after, text)
     }
 }
