@@ -971,11 +971,11 @@
     "phone-task-dispatch-seq.diff": {
       "0.2.2-rc.1": {
         "node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js": {
-          "after": "3abd45aab38efe2972c707a1354e5e5662514696c9958dd154af7ffb8eaa4545",
+          "after": "8dbba90e0272a8e77c3debcceb7bae266a380be60f129ebc5d98b2c0ed59beba",
           "before": "9de568c80e1475cb77bb3cb44b117b540e5b8d99966031d6d98e11692e6ff9aa"
         },
         "node_modules/@deepseek-ai/dsh-tools/lib/types/batch.js": {
-          "after": "fc93b05e4f74bbf1ff1daddb594da0f1b45acbd620b8607081fcfe5c502fa631",
+          "after": "68c210fbbe6c2aacad6c6afca05543df4a43908fe93fd444bbd1c995ade3947d",
           "before": "2cc768ad7e841eb96806b1b0ef144a2fdd73d11e869a58948908aa1909ccf0c9"
         },
         "node_modules/@deepseek-ai/dsh-tools/lib/types/contracts.d.ts": {
@@ -2605,8 +2605,8 @@
           "before": "0ddd2b2fe82241455fefbf7ab61d6305d5553997433277de9e22a1b08b60595e"
         },
         "node_modules/@deepseek-ai/dsh-tools/lib/pipeline.js": {
-          "after": "f2044c9c2a7f483688c5a513c80e92db4b3cf57ac23b78548549386b8a5a6097",
-          "before": "3abd45aab38efe2972c707a1354e5e5662514696c9958dd154af7ffb8eaa4545"
+          "after": "2f070a0b9849d1ebf6bb40e3fd44963a46941e176a00e4c82a72653b397a0c78",
+          "before": "8dbba90e0272a8e77c3debcceb7bae266a380be60f129ebc5d98b2c0ed59beba"
         }
       }
     },

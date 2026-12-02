@@ -5,7 +5,7 @@
  		callSeqs[index] = settlement.start(call.block);
  		started++;
 +		const dispatchSeq = callSeqs[index];
-+		if (call.exec.name === "mcp__phone__task" && call.exec.phoneCaller !== void 0 && dispatchSeq !== void 0) {
++		if (call.exec.name === "mcp__phone__task" && call.exec.phoneCaller !== void 0) {
 +			call.exec = { ...call.exec, phoneCaller: Object.freeze({ ...call.exec.phoneCaller, dispatchSeq }) };
 +		}
  		const prepared = await pipeline.prepare(call.exec);
@@ -18,7 +18,7 @@
          callSeqs[index] = settlement.start(call.block);
          started++;
 +        const dispatchSeq = callSeqs[index];
-+        if (call.exec.name === "mcp__phone__task" && call.exec.phoneCaller !== undefined && dispatchSeq !== undefined) {
++        if (call.exec.name === "mcp__phone__task" && call.exec.phoneCaller !== undefined) {
 +            call.exec = { ...call.exec, phoneCaller: Object.freeze({ ...call.exec.phoneCaller, dispatchSeq }) };
 +        }
          const prepared = await pipeline.prepare(call.exec);
