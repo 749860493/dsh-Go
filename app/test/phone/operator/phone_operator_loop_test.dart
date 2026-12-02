@@ -41,6 +41,26 @@ class _Run {
 }
 
 void main() {
+  test('a predicted row completes in the action response after its first number changes', () async {
+    final run = _Run();
+    const actual = '    [2] 文本 Saved';
+    final result = await run.run(
+      (_) => Stream.value(
+        '{"do":"tap","on":{"text":"保存","role":"button"}}\n'
+        '{"done":true,"evidence_rows":[" [1] 文本 Saved "]}\n',
+      ),
+      (_, _) => PhoneOperatorStepResult(
+        PhoneOperatorOutcome.done,
+        PhoneOperatorScreen('屏幕 s2 · App\n  [1] 文本 Other\n$actual'),
+      ),
+    );
+    expect(result.completed, true);
+    expect(result.evidence, [actual]);
+    expect(result.confirmedActions, ['tap']);
+    expect(run.actions, hasLength(1));
+    expect(run.requests, hasLength(1));
+  });
+
   test('literal read and wait failures retain the same target when unrelated screen text changes', () async {
     const target = '{"exists":{"text":"changed","in":{"role":"list"}}}';
     for (final plan in ['{"do":"read","expect":$target}', '{"do":"wait","until":{"any":[$target]}}']) {
