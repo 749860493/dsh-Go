@@ -86,13 +86,15 @@ class PhonePlanResultTest {
         for (completed in listOf(true, false)) {
             val step = PlanStepResult(1, "tap", completed = completed,
                 waitEventCount = 123, treeNodeVisits = 456, packageAfter = "internal.package",
-                satisfiedExpect = expected, targetSensitive = false, inputLabel = "internal input name")
+                satisfiedExpect = expected, targetSensitive = false, inputLabel = "internal input name",
+                expectMetAtDispatch = true)
             assertEquals(123L, step.waitEventCount)
             assertEquals(456L, step.treeNodeVisits)
             assertEquals("internal.package", step.packageAfter)
             assertEquals(expected, step.satisfiedExpect)
+            assertEquals(true, step.expectMetAtDispatch)
             val publicOnly = step.copy(waitEventCount = null, treeNodeVisits = null,
-                packageAfter = null, satisfiedExpect = null, targetSensitive = null, inputLabel = null)
+                packageAfter = null, satisfiedExpect = null, targetSensitive = null, inputLabel = null, expectMetAtDispatch = null)
             assertEquals(publicOnly.toJson(), step.toJson())
             val result = PhonePlanResult(PlanOutcome.DONE, steps = listOf(step)).toJson()
             val publicResult = PhonePlanResult(PlanOutcome.DONE, steps = listOf(publicOnly)).toJson()
@@ -100,7 +102,8 @@ class PhonePlanResultTest {
             val json = Json.write(result)
             for (field in listOf("waitEventCount", "wait_event_count", "treeNodeVisits", "tree_node_visits",
                 "packageAfter", "package_after", "satisfiedExpect", "satisfied_expect",
-                "targetSensitive", "target_sensitive", "inputLabel", "input_label")) {
+                "targetSensitive", "target_sensitive", "inputLabel", "input_label",
+                "expectMetAtDispatch", "expect_met_at_dispatch")) {
                 assertFalse(field, json.contains(field))
             }
             assertFalse(json.contains("internal.package"))
