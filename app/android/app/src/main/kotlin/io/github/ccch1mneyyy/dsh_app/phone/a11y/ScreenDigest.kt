@@ -81,6 +81,8 @@ internal object ScreenDigest {
         val out = StringBuilder()
         var zone: String? = null
         for ((index, line) in current.text.split('\n').withIndex()) {
+            // l10n:keep a middle list is its own header, even when its row is unchanged
+            if (line.startsWith("列表 [")) zone = null
             val id = ELEMENT_LINE.find(line)?.groupValues?.get(1)?.toIntOrNull()
             when {
                 index == 0 || line.startsWith(NOTE) -> out.append(line).append('\n')
