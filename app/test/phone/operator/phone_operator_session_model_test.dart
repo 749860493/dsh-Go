@@ -62,8 +62,8 @@ void main() {
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     var reads = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {
-      expect(call.method, 'read');
-      expect(call.arguments['key'], 'phone_operator_binding_broken');
+      expectSync(call.method, 'read');
+      expectSync(call.arguments['key'], 'phone_operator_binding_broken');
       reads++;
       throw PlatformException(code: 'fixture_read_failed');
     });
@@ -122,7 +122,7 @@ void main() {
     final failure = DshRemoteException('fixture/credential-status', 'unavailable');
     var fail = true;
     carrier.handlers['credentials/describe'] = (args) {
-      expect(args['refs'], ['DEEPSEEK_BASE_URL']);
+      expectSync(args['refs'], ['DEEPSEEK_BASE_URL']);
       if (fail) throw failure;
       return {
         'DEEPSEEK_BASE_URL': {'configured': false, 'writable': true},
