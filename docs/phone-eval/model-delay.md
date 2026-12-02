@@ -16,8 +16,8 @@
 | C | 5,000 ms | 800 ms |
 | D | 8,000 ms | 1,200 ms |
 
-这四组是统一覆盖规则：主侧所有 MCP 请求，包括后台预读、handoff、再次 task 和恢复读取，
-都使用 M；每次真实 localhost HTTP 请求都使用 F。原慢导航主侧读取的 500 ms 和
+这四组是统一覆盖规则：前两路线的每次脚本工具请求使用 M；task 路线的每次 MCP 请求，
+包括后台预读、handoff、再次 task 和恢复读取，也使用 M。每次真实 localhost HTTP 请求使用 F。原慢导航主侧读取的 500 ms 和
 第 2 个快请求的 500 ms 也被替换。legacy 单独重新执行，保留这两条旧规则；
 因此 A 与 legacy 是两个不同实验，不能把旧数字换成 A 标签。
 
@@ -30,6 +30,32 @@
 无法完整计时的重叠时，elapsed 保持未知。真实 Dart Timer/Stopwatch 仍作为生产
 宿主期限和回执时间来源；它们不是六项夹具时间。真机、真实 provider 和 Flutter codec
 仍不在本实验范围。
+
+## 哪些期限随参数推进
+
+逻辑 advance 直接推进 BenchmarkClock。Fixture 的 PhoneEnv.nowMs、PhoneTasks、
+SerialWorker、PhoneTaskSessions 和原生 PhoneOperatorBridge 都接入该钟；
+RuntimeWaiter 的读屏等待、解释器 remaining 和原生准入剩余期限因此读取新时间。
+
+task 路线的主侧 M 在解析 MCP 后、当前调用的 Sessions/Bridge admit 前推进，当前调用的
+640,000 ms 总期限从随后准入起算。快侧 F 在已启动 task 内推进，会影响其原生
+remaining、子调用准入和最终 PhoneCallWork.run 提交时的期限检查。新参数仍可能改变
+设备事件何时已发生、原观察是否成立及路径是否完成，不能假定只增加一项常数。
+
+以下部分仍按真实墙钟运行：
+
+| 部分 | 本实验保留的实际行为 |
+|---|---|
+| Dart Bridge | requestLog.now 来自 Stopwatch，入口 Timer 和配置阶段剩余时间按墙钟 |
+| Dart operator loop | Bridge 未传虚拟 now，使用默认 Stopwatch 和真实 Timer |
+| HTTP/SSE | 发送响应头的 Future.timeout 为 30 秒，SSE 空闲超时默认 45 秒 |
+| JVM 协调 | SerialWorker 预算值读逻辑钟，但 Future.get 的 50 ms 轮询和 monitor wait 仍是实际线程等待 |
+| 外层传输 | peer 直接调用 PhoneCallWork.run；Android 宿主的 schedule 定时递送与真实引擎 socket 未执行 |
+
+夹具收到 HTTP 请求后立即通过 RPC 推进逻辑 F，不实际休眠 F 毫秒。
+因此大 F 的逻辑总时间不是 provider 响应延时、网络超时或完整端到端 task deadline 的等价模拟。
+这里得到的平衡区间只属于上述设备事件、模型输入和混合时钟契约；真实线程/进程故障也会
+作为执行错误保留。控制器的四次慢导航恢复上限保持不变，不为统一 A 自动恢复旧 500 ms。
 
 ## 执行
 
@@ -70,7 +96,8 @@ summary.md 汇总总时间和各分项。
 
 只有三路线在固定 24 题上全部通过原目标，而且全部 elapsed 已知、账本完整时，
 才计算 task−逐步和 task−run。任务失败但仍有计数的行属于描述性前缀，不能算完整收益；
-未知不会转成 0。主请求是脚本 MCP 入口计数；快请求来自生产 HTTP client.send。
+未知不会转成 0。主请求在前两路线按原 ScriptedPhoneModel 请求计，在 task 路线按 MCP 入口计；
+它们都不是物理主模型 POST。快请求来自生产 HTTP client.send。
 正文范围沿用 task 基准的主侧 ToolOutput UTF-16 和快档实际观测正文两列，不以完整
 prompt、JSON 包装或 token 替换。
 

@@ -17,9 +17,9 @@ and unfinished cases remain in their parameter point.
 | C | 5,000 ms | 800 ms |
 | D | 8,000 ms | 1,200 ms |
 
-These are uniform overrides. Every scripted main MCP request, including background
-pre-reads, handoff, a resumed task, and recovery reads, uses M. Every actual localhost
-HTTP request uses F. This also replaces the old slow-navigation 500 ms main-read rule
+These are uniform overrides. Each scripted model request in the first two routes uses M.
+Every task-route MCP request, including background pre-reads, handoff, a resumed task,
+and recovery reads, also uses M. Every actual localhost HTTP request uses F. This also replaces the old slow-navigation 500 ms main-read rule
 and the 500 ms second-fast-request rule. A fresh legacy control retains those rules.
 A and legacy are different inputs; old results cannot simply be relabelled A.
 
@@ -34,6 +34,36 @@ is a separate seventh column. The actual logical-clock ledger must reconcile wit
 time. An incompletely timed overlap between model advancement and native execution keeps
 elapsed unknown. Production Dart Timer/Stopwatch behavior remains intact and is distinct
 from this fixture ledger. Real devices, real providers, and the Flutter codec are not run.
+
+## Which deadlines advance with the parameters
+
+Logical advancement changes BenchmarkClock. The fixture connects PhoneEnv.nowMs,
+PhoneTasks, SerialWorker, PhoneTaskSessions, and native PhoneOperatorBridge to that clock.
+RuntimeWaiter observation waits, interpreter remaining time, and native admission deadlines
+therefore read its advanced value.
+
+In the task route, M advances after MCP parsing but before the current Sessions/Bridge admission. That call's
+640,000 ms total deadline starts at the subsequent admission. F advances inside an already
+started task, affecting native remaining-time checks, child admission, and the final
+PhoneCallWork.run reply-commit check. Parameter changes can also change which device events
+have occurred and whether original observations or goals hold; they are not merely additive.
+
+The following still use wall time:
+
+| Component | Behavior retained in this experiment |
+|---|---|
+| Dart Bridge | requestLog.now uses Stopwatch; its entry Timer and configuration-time remaining budget use wall time |
+| Dart operator loop | Bridge supplies no virtual now, so the default Stopwatch and real Timer remain |
+| HTTP/SSE | Response-header Future.timeout is 30 seconds; default SSE idle timeout is 45 seconds |
+| JVM coordination | SerialWorker reads logical budget values, but its 50 ms Future.get polling and monitor waits remain real thread waits |
+| Outer transport | The peer directly calls PhoneCallWork.run; Android host schedule-based deadline delivery and the real engine socket are not run |
+
+After receiving HTTP, the fixture immediately asks the native peer to advance logical F;
+it does not actually sleep for F milliseconds. A large F is therefore not an equivalent
+simulation of provider response latency, network timeout, or the complete end-to-end task
+deadline. Measured boundaries apply only to this device-event, model-input, and mixed-clock
+contract. Real process/thread failures remain execution errors. The four-read slow-navigation
+recovery limit is unchanged; uniform A never silently restores the old 500 ms exceptions.
 
 ## Execute
 
@@ -79,7 +109,9 @@ unknowns last. summary.md contains totals and timing components.
 task-minus-single and task-minus-run are calculated only when all three routes pass all
 24 original goals with known elapsed values and complete ledgers. Counts from an unfinished
 task describe a prefix, not completed performance. Unknown never becomes zero.
-Main counts remain scripted MCP ingress; fast counts remain production HTTP client.send.
+Main counts use the original ScriptedPhoneModel request boundary in the first two routes
+and MCP ingress in the task route; none is a physical main-provider POST.
+Fast counts remain production HTTP client.send.
 Character columns retain main ToolOutput UTF-16 and actually delivered fast observations,
 not full prompts, JSON wrappers, or tokens.
 

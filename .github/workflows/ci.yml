@@ -46,7 +46,7 @@ jobs:
           # The paths outside each area's own are files its tests read.
           filters: |
             ci: &ci .github/workflows/ci.yml
-            app: [*ci, 'app/**', 'tooling/companion/**', 'packages/**', 'sdk/plugin-kit/**', 'runtime/tests/direct/**', 'site/share/**', 'docs/guide/**', 'THIRD_PARTY_NOTICES.md', 'tooling/fixtures/diagnostic-redaction.json']
+            app: [*ci, 'app/**', 'tooling/companion/**', 'tooling/phone_task_benchmark/**', 'packages/**', 'sdk/plugin-kit/**', 'runtime/tests/direct/**', 'site/share/**', 'docs/guide/**', 'THIRD_PARTY_NOTICES.md', 'tooling/fixtures/diagnostic-redaction.json']
             startup_policy: [*ci, 'app/android/**', 'runtime/tests/direct/**', '**/.gitattributes']
             packages: [*ci, 'packages/**']
             runtime: [*ci, 'runtime/**', 'app/assets/islands/island.js', 'app/test/plugins/islands/support/island_page_harness.mjs', 'app/assets/engine/auth/**', 'packages/dsh_client/test/fixtures/companion_signal_results.json', 'app/ohos/entry/src/main/ets/runtime/**', 'app/ohos/entry/src/main/ets/entryability/EntryAbility.ets', 'app/ohos/entry/src/main/ets/phone/PhoneBridge.ets', 'tooling/ohos/**', 'examples/**', 'sdk/plugin-kit/**', 'app/tool/engine_auth/**', 'app/test/plugin_config/fixtures/**', 'app/test/media/fixtures/**', 'app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/runtime/SafeMode.kt', 'app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/PhoneGuest.kt']
@@ -462,7 +462,11 @@ jobs:
     env:
       DSH_MAVEN_MIRRORS: 0 # The Aliyun mirrors are slow and unreliable from a US runner.
     steps:
-      - *checkout
+      # Full history is used only here to record the exact TASK04/PR diff hashes.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 0
       - &java
         uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
         with:
@@ -480,8 +484,14 @@ jobs:
           gradle-version: ${{ env.GRADLE_VERSION }}
       # Without the Flutter build task: it compiles the Dart side for the APK, close to a
       # minute, and the JVM tests read none of it.
-      - working-directory: app/android
-        run: gradle --stacktrace :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug
+      - name: Android JVM tests
+        id: android_jvm_tests
+        working-directory: app/android
+        run: >-
+          gradle --stacktrace
+          -I ../../tooling/phone_task_benchmark/ci-runtime.init.gradle
+          -PphoneBenchmarkRuntimeFile="$RUNNER_TEMP/phone-task/gradle-runtime.json"
+          :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug
       - name: Compare simulated phone wait policies
         run: |
           python3 tooling/phone_compare.py app/build/reports/phone-benchmark/core-baseline.tsv app/build/reports/phone-benchmark/core-runtime.tsv --format tsv --output app/build/reports/phone-benchmark/core-wait-comparison.tsv
@@ -491,6 +501,91 @@ jobs:
           python3 tooling/phone_compare.py app/build/reports/phone-benchmark/core-runtime.tsv app/build/reports/phone-benchmark/plan-runtime.tsv --format tsv --output app/build/reports/phone-benchmark/plan-comparison.tsv
           python3 tooling/phone_compare.py app/build/reports/phone-benchmark/core-runtime-events.tsv app/build/reports/phone-benchmark/plan-runtime-events.tsv --format tsv --output app/build/reports/phone-benchmark/plan-event-comparison.tsv
           python3 tooling/phone_compare.py app/build/reports/phone-benchmark/plan-refusal-single.tsv app/build/reports/phone-benchmark/plan-refusal-run.tsv --format tsv --output app/build/reports/phone-benchmark/plan-refusal-comparison.tsv
+      - name: Measure scripted phone task latency
+        if: ${{ !cancelled() }}
+        env:
+          PHONE_BENCHMARK_SOURCE_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          PHONE_BENCHMARK_BASE_HEAD: ${{ github.event.pull_request.base.sha || '' }}
+          PHONE_BENCHMARK_JVM_OUTCOME: ${{ steps.android_jvm_tests.outcome }}
+        run: |
+          python3 - <<'PY'
+          import hashlib
+          import json
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          root = Path(os.environ["RUNNER_TEMP"]) / "phone-task"
+          ci = root / "ci"
+          ci.mkdir(parents=True, exist_ok=True)
+          metadata_path = root / "gradle-runtime.json"
+          build = root / "build"
+          results = []
+
+          def git(*args):
+              return subprocess.check_output(["git", *args]).decode().strip()
+
+          checkout = git("rev-parse", "HEAD")
+          source = os.environ["PHONE_BENCHMARK_SOURCE_HEAD"]
+          base = os.environ["PHONE_BENCHMARK_BASE_HEAD"]
+          parents = git("show", "-s", "--format=%P", "HEAD").split()
+          tested_base = next((p for p in parents if p != source), None) if len(parents) == 2 and source in parents else None
+          diffs = []
+          for label, spec in [
+              ("task04_checkout", "04aab0ac3..." + checkout),
+              ("task04_event_source", "04aab0ac3..." + source),
+              *([("event_pull_request_scope", base + "..." + source)] if base else []),
+              *([("tested_base_scope", tested_base + "..." + source)] if tested_base else []),
+          ]:
+              command = ["git", "diff", "--abbrev=7", spec]
+              data = subprocess.check_output(command)
+              diffs.append({"name": label, "command": command, "sha256": hashlib.sha256(data).hexdigest()})
+          provenance = {
+              "checkout_head": checkout, "checkout_tree": git("rev-parse", "HEAD^{tree}"),
+              "checkout_parents": parents, "tested_base": tested_base,
+              "event_source_head": source, "event_source_tree": git("rev-parse", source + "^{tree}"),
+              "event_pull_request_base": base or None, "diffs": diffs,
+              "jvm_step_outcome": os.environ["PHONE_BENCHMARK_JVM_OUTCOME"],
+          }
+          (ci / "source.json").write_text(json.dumps(provenance, indent=2) + "\n")
+          print("PHONE_BENCHMARK_SOURCE " + json.dumps(provenance), flush=True)
+          if not metadata_path.is_file():
+              unavailable = {"status": "NOT_RUN", "reason": "Gradle Test runtime metadata was not produced"}
+              (ci / "infrastructure-error.json").write_text(json.dumps(unavailable, indent=2) + "\n")
+              print("PHONE_BENCHMARK_UNAVAILABLE " + json.dumps(unavailable), flush=True)
+              raise SystemExit("Gradle Test runtime metadata is missing")
+          metadata = json.loads(metadata_path.read_text())
+          if metadata["source_head"] != checkout or metadata["source_tree"] != provenance["checkout_tree"]:
+              raise SystemExit("Gradle runtime metadata belongs to another checkout")
+
+          def run(name, command):
+              stdout, stderr = ci / (name + ".stdout"), ci / (name + ".stderr")
+              with stdout.open("wb") as out, stderr.open("wb") as err:
+                  completed = subprocess.run(command, stdout=out, stderr=err)
+              row = {
+                  "name": name, "command": command, "exit_code": completed.returncode,
+                  "stdout_sha256": hashlib.sha256(stdout.read_bytes()).hexdigest(),
+                  "stderr_sha256": hashlib.sha256(stderr.read_bytes()).hexdigest(),
+              }
+              results.append(row)
+              (ci / "commands.json").write_text(json.dumps(results, indent=2) + "\n")
+              print("PHONE_BENCHMARK_COMMAND " + json.dumps(row), flush=True)
+              # The matrix prints compact point/boundary JSON and the complete request-count
+              # TSV here. Detailed screen/request payloads remain in the uploaded raw files.
+              print(stdout.read_text(errors="replace"), end="", flush=True)
+              print(stderr.read_text(errors="replace"), end="", file=sys.stderr, flush=True)
+              if completed.returncode != 0:
+                  raise SystemExit(completed.returncode)
+
+          run("python-tests", [sys.executable, "-m", "unittest", "discover",
+              "-s", "tooling/phone_task_benchmark", "-p", "test_*.py"])
+          run("dart-build", [sys.executable, "tooling/phone_task_benchmark/build.py",
+              "--part", "dart", "--packages", "app/.dart_tool/package_config.json", "--out", str(build)])
+          run("mandatory-matrix", [sys.executable, "tooling/phone_task_benchmark/delay_sensitivity.py",
+              "--build", str(build), "--native-classpath", str(metadata_path),
+              "--out", "app/build/reports/phone-task", "--suite", "mandatory"])
+          PY
       - name: Simulated phone counters
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -498,6 +593,18 @@ jobs:
           name: phone-device-benchmark
           path: app/build/reports/phone-benchmark/*.tsv
           if-no-files-found: ignore
+          retention-days: 7
+      - name: Keep phone task parameters and raw results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: phone-task-benchmark
+          path: |
+            app/build/reports/phone-task/
+            ${{ runner.temp }}/phone-task/gradle-runtime.json
+            ${{ runner.temp }}/phone-task/ci/
+            ${{ runner.temp }}/phone-task/build/dart-inputs.json
+          if-no-files-found: warn
           retention-days: 7
 
   # Two minutes that need kotlinc and a JVM but nothing of Flutter or Gradle: on a runner of

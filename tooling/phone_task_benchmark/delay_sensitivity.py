@@ -345,13 +345,12 @@ def main():
               "legacy_all_25": raw_legacy}
     write_json(args.out / "results.json", result)
     fields = ("profile", "main_delay_ms", "fast_delay_ms", "route", "scenario", "goal_verified",
-              *COUNTS, *PHASES, "execution_error", "assertion_failures")
+              *COUNTS, *PHASES)
     with (args.out / "cases.tsv").open("w") as output:
         writer = csv.DictWriter(output, fields, delimiter="\t", lineterminator="\n", extrasaction="ignore")
         writer.writeheader()
         for row in case_rows:
-            writer.writerow({**row, **(row.get("time_accounting_ms") or {}),
-                             "assertion_failures": json.dumps(row["assertion_failures"], ensure_ascii=False)})
+            writer.writerow({**row, **(row.get("time_accounting_ms") or {})})
     with (args.out / "fast-requests.tsv").open("w") as output:
         writer = csv.DictWriter(output, ("profile", "rank", "scenario", "fast_model_calls", "goal_verified", "elapsed_ms"),
                                 delimiter="\t", lineterminator="\n")
@@ -360,7 +359,7 @@ def main():
     lines = ["# 模型延时的实际参数实验", "",
              "固定同一批 24 个场景；失败、未知和未完成都保留，不因参数变化缩小集合。",
              "legacy 保留旧慢导航 500 ms；A/B/C/D 统一覆盖每次主、快请求，包括这两个特例。",
-             "主侧是脚本 MCP 请求；快侧是实际 localhost HTTP send。时间来自事件夹具，不是真实模型或设备速度。",
+             "主侧按原脚本请求计，task 路线经过 MCP；快侧是实际 localhost HTTP send。时间是事件夹具逻辑时间。",
              "目标未全部通过或任一耗时未知时，只展示发生的计数，不报告整组胜负或阈值。", "",
              "| 参数 | 主/快 ms | 可比较 | 逐步 ms | run ms | task ms | task−逐步 | task−run |",
              "|---|---|---|---:|---:|---:|---:|---:|"]
@@ -394,9 +393,19 @@ def main():
     print("PHONE_DELAY_LEGACY_ALL25 " + json.dumps(legacy_all_totals, ensure_ascii=False), flush=True)
     print("PHONE_DELAY_A_VS_LEGACY " + json.dumps(a_vs_legacy, ensure_ascii=False), flush=True)
     print("PHONE_DELAY_BOUNDARIES " + json.dumps(result["observed_boundaries"], ensure_ascii=False), flush=True)
+    print("PHONE_DELAY_NEGATIVE " + json.dumps({
+        "scenario": "slow-navigation", "goal_verified": negative.get("native", {}).get("goal_verified"),
+        "original_checks": negative.get("native", {}).get("original_checks"),
+        "counts": negative.get("counts"),
+    }, ensure_ascii=False), flush=True)
+    print("PHONE_DELAY_CASES_TSV_BEGIN", flush=True)
+    print((args.out / "cases.tsv").read_text(), end="", flush=True)
+    print("PHONE_DELAY_CASES_TSV_END", flush=True)
     print("PHONE_DELAY_FAST_REQUESTS_TSV_BEGIN", flush=True)
     print((args.out / "fast-requests.tsv").read_text(), end="", flush=True)
     print("PHONE_DELAY_FAST_REQUESTS_TSV_END", flush=True)
+    print("PHONE_DELAY_ARTIFACTS " + json.dumps({name: hashlib.sha256((args.out / name).read_bytes()).hexdigest()
+        for name in ("plan.json", "results.json", "cases.tsv", "fast-requests.tsv", "summary.md", "source.json")}), flush=True)
     print(json.dumps({"source_head": source_head, "parameter_points": len(points),
                       "cohort_size": len(CASES), "execution_errors": errors,
                       "results": str(args.out / "results.json")}, ensure_ascii=False))
