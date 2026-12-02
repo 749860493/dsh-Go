@@ -85,6 +85,8 @@ class ScreenElement(
     /** Existing peer sensitivity evidence when the matching word itself is not transmitted. */
     internal val nativeSensitive: Boolean = false,
     internal val enabled: Boolean = true,
+    /** Positive native description check for automatic dismissal, independent of ordinary confirmation. */
+    internal val nativeDismissAllowed: Boolean = true,
 )
 
 class FormattedScreen(
@@ -318,6 +320,8 @@ object ScreenFormat {
                 else -> content
             },
             focused = kind == ElementKind.INPUT && node.focused,
+            nativeDismissAllowed = SensitiveWords.confirmHit(node.desc, null) == null &&
+                SensitiveWords.secretHit(null, node.desc, null) == null,
             enabled = node.enabled,
         )
     }

@@ -48,6 +48,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
 import io.github.ccch1mneyyy.dsh_app.phone.VisualScope
 import io.github.ccch1mneyyy.dsh_app.phone.VisualTarget
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.ConditionCheck
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.LocalDismissCandidates
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeDispatch
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeDriverResult
@@ -1006,7 +1007,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val cap = capture(typed = typedNavigation && el.packageName == MarkorNavigation.PACKAGE)
         val hit = locate(cap, el)
         val node = hit?.let { cap.native(it.ref) }
-        if (hit == null || node == null) {
+        val localChanged = runtimeWaits.current()?.request?.localDismissAction == true &&
+            LocalDismissCandidates.find(runtimeCapture(cap, observation(cap)))?.fingerprint != el.fingerprint
+        if (hit == null || node == null || localChanged) {
             val now = try { publish(cap, false).let { toSnapshot(it) } } finally { cap.recycle() }
             // l10n:keep agent screen result
             return ActionResult(false, "目标 [$elementId]「${short(el.label.ifEmpty { el.role })}」变了，没有执行；看新屏幕再选。", now)
@@ -1329,7 +1332,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val note = if (ok) ScreenVerdict.note(comparable = comparable, changed = changed, keyboard = keyboard, scrolled = scrolled, appReported = appReported)
                 else unconfirmedActionNote(comparable, changed, keyboard)
             val canReuse = comparable && observation.sameContext(old) && observation.keyboardShown == old.keyboardShown
-            val text = if (snap.focus != null) snap.screen.text else ScreenDigest.text(previous?.id, previous?.screen, snap.id, snap.screen, canReuse = canReuse, observationChanged = changed)
+            val text = if (snap.focus != null || runtimeWaits.current()?.request?.fullResultScreen == true) snap.screen.text
+                else ScreenDigest.text(previous?.id, previous?.screen, snap.id, snap.screen, canReuse = canReuse, observationChanged = changed)
             var ocrText = if (snap.screen.poorTree) "\n" + LocalOcrBoundary.message(shooter.localTextWithoutFrame()) else ""
             var nextImage: ImageObservation? = null
             var screenshotSecure = false

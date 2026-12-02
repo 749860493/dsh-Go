@@ -46,7 +46,7 @@ class PhoneLocalDismissTest {
         }
     }
 
-    private inner class Fixture : AutoCloseable {
+    private inner class Fixture(private val which: PhoneScreen = PhoneScreen.MAIN) : AutoCloseable {
         val clock = Clock()
         val tasks = PhoneTasks(clock = clock::nowMs)
         val worker = SerialWorker("local-dismiss-test", clock::nowMs) { false }
@@ -61,6 +61,7 @@ class PhoneLocalDismissTest {
         var afterCollect: () -> Unit = { driver.nodes = popup() }
         var afterLaunch: () -> Unit = { driver.nodes = popup() }
         var launches = 0
+        var backgroundOpenConfirmed = true
         var collections = 0
         var collectSources = setOf("sample.app")
         var dismissalPackage: String? = "sample.app"
@@ -72,7 +73,7 @@ class PhoneLocalDismissTest {
         val driver = Driver()
 
         inner class Driver : PhoneDriver {
-            override val screen = PhoneScreen.MAIN
+            override val screen = which
             var nodes = listOf(button("Continue"))
             var latest: RuntimeFrame? = null
             var counter = 0
@@ -82,13 +83,14 @@ class PhoneLocalDismissTest {
             var nextCaptureDelayMs = 0L
             var digestActions = false
             var resultNote = ""
+            val localDispatchFlags = mutableListOf<Boolean>()
             val waiting = RuntimeDriverWait()
             val waitLimits = mutableListOf<Long>()
             var defaultWaitMs = 1000L
             var onRuntimeFrame: (() -> Unit)? = null
             override fun availability() = Availability(true)
             override fun foregroundPackage() = "sample.app"
-            private fun capture(id: String = "s${++counter}"): RuntimeFrame {
+            private fun capture(id: String = "${screen.prefix}${++counter}"): RuntimeFrame {
                 captures++
                 clock.time.addAndGet(nextCaptureDelayMs)
                 nextCaptureDelayMs = 0
@@ -103,7 +105,7 @@ class PhoneLocalDismissTest {
                     hasSecretFields = secretFieldBounds(windows).isNotEmpty(), treeNodeVisits = count)
             }
             private fun publish() = capture().also { latest = it }.snapshot
-            override fun runtimeBaseline() = capture("s0")
+            override fun runtimeBaseline() = capture("${screen.prefix}0")
             override fun observe(detail: Boolean, image: Boolean) = publish()
             override fun runtimeFrame(screenId: String) = latest?.takeIf { it.snapshot.id == screenId }
                 ?.also { onRuntimeFrame?.invoke() }
@@ -162,12 +164,18 @@ class PhoneLocalDismissTest {
 
             override fun perform(action: PhoneAction): ActionResult {
                 val previous = latest
+                localDispatchFlags += waiting.current()?.request?.localDismissAction == true
                 val label = when (action) {
                     is PhoneAction.Tap -> checkNotNull(target(action.screenId, action.elementId)).label
                     is PhoneAction.Type -> checkNotNull(target(action.screenId, action.elementId)).label
                     else -> error("Unexpected action $action")
                 }
                 val before = runtimeBaseline()
+                if (waiting.current()?.request?.localDismissAction == true &&
+                    LocalDismissCandidates.find(before)?.fingerprint != previous?.formatted?.elements?.singleOrNull { it.label == label }?.fingerprint) {
+                    latest = before
+                    return ActionResult(false, "Auxiliary target changed; no tap", before.snapshot)
+                }
                 waiting.current()?.request?.onBeforeDispatch?.invoke(before)
                 actions += action
                 tapped += label
@@ -195,7 +203,15 @@ class PhoneLocalDismissTest {
                     readPackages = collectSources)
             }
 
-            override fun open(target: PhoneAppIdentity): ActionResult = error("Main open uses SystemApi")
+            override fun open(target: PhoneAppIdentity): ActionResult {
+                check(screen == PhoneScreen.BACKGROUND) { "Main open uses SystemApi" }
+                launches++
+                afterLaunch()
+                val scope = waiting.current()
+                if (scope == null) publish() else settle(scope, null)
+                return ActionResult(true, "background opened", checkNotNull(latest).snapshot,
+                    backgroundOpenConfirmed = backgroundOpenConfirmed)
+            }
         }
 
         val core = PhoneCore(object : PhoneEnv {
@@ -359,6 +375,43 @@ class PhoneLocalDismissTest {
             assertEquals(listOf("Continue", "Skip"), f.tapped)
             assertEquals(false, result.steps.single().localActions.single().closed)
             assertFalse(f.last!!.text.contains("本机关了"))
+        }
+    }
+
+    @Test fun anUnconfirmedBackgroundOpenDoesNotGainConfirmationFromADismissal() {
+        for (confirmed in listOf(false, true)) Fixture(PhoneScreen.BACKGROUND).use { f ->
+            f.backgroundOpenConfirmed = confirmed
+            val out = f.call(PhoneToolCatalog.OPEN, mapOf("app" to "sample.app", "background" to true))
+            assertFalse(out.text, out.isError)
+            assertEquals(1, f.launches)
+            assertEquals(listOf("Skip"), f.tapped)
+            assertEquals(true, out.nativePlanResult!!.steps.single().localActions.single().closed)
+            assertEquals(if (confirmed) "sample.app" else null, out.openedPackage)
+        }
+    }
+
+    @Test fun aDescriptionChangedDuringConfirmationIsRejectedByTheFreshCapture() {
+        Fixture().use { f ->
+            f.answer = {
+                if (f.prompts.size == 2) f.driver.nodes = listOf(popup().single().copy(desc = "支付"))
+                Decision.ALLOW_ONCE
+            }
+            val result = f.run(tap())
+            assertEquals(listOf(false, true), f.driver.localDispatchFlags)
+            assertEquals(listOf("Continue"), f.tapped)
+            assertNotEquals(PlanOutcome.DONE, result.outcome)
+            assertNull(result.steps.single().localActions.single().closed)
+        }
+    }
+
+    @Test fun theAuxiliaryDispatchFlagDoesNotLeakIntoTheNextOriginalStep() {
+        Fixture().use { f ->
+            f.afterTap = { label -> f.driver.nodes = if (label == "Continue") popup() else page() }
+            val result = f.call(PhoneToolCatalog.RUN, mapOf("steps" to listOf(tap(),
+                mapOf("do" to "tap", "on" to mapOf("text" to "Ready"))))).nativePlanResult!!
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(listOf("Continue", "Skip", "Ready"), f.tapped)
+            assertEquals(listOf(false, true, false), f.driver.localDispatchFlags)
         }
     }
 

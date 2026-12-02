@@ -12,7 +12,8 @@ class BackgroundRuntimeTest {
                      secret: Boolean = false, marked: Boolean = false, sensitive: Boolean = false) = BackgroundRuntime.Fact(
         Element(id, if (list) "列表" else if (input) "输入框" else "按钮", label, Region.MIDDLE,
             indent = indent, isScrollable = list, isEditable = input, isPassword = password,
-            isSecretField = secret, isNew = marked, sensitive = sensitive), clickable = !list && !input, longClickable = false, focused = focused)
+            isSecretField = secret, isNew = marked, sensitive = sensitive), clickable = !list && !input, longClickable = false, focused = focused,
+        dismissDescriptionSafe = true)
 
     private fun frame(facts: List<BackgroundRuntime.Fact>, complete: Boolean = true, hidden: Int = 0,
                       id: String = "b1", keyboard: Boolean? = false, secure: Boolean = false) =
@@ -113,6 +114,22 @@ class BackgroundRuntimeTest {
         assertNull(current.formatted.elements.single().sensitiveWord)
         assertNull(LocalDismissCandidates.find(current))
         assertNotNull(LocalDismissCandidates.find(frame(listOf(fact(1, "我知道了")))))
+    }
+
+    @Test fun onlyAPositiveNativeDescriptionCheckAllowsAutomaticDismissal() {
+        val raw = fact(1, "Skip")
+        for (description in listOf<String?>(null, "", "ordinary hint", "支付", "verification code")) {
+            val safe = BackgroundLocalDismiss.descriptionSafe(description)
+            val current = frame(listOf(raw.copy(dismissDescriptionSafe = safe)))
+            assertEquals(safe, LocalDismissCandidates.find(current) != null)
+            assertFalse(current.formatted.elements.single().nativeSensitive)
+            assertNull(current.formatted.elements.single().description)
+            assertFalse(BackgroundPolicy.needsConfirm(Proto.FLAG_CLICKABLE, "Skip", false, false))
+        }
+        // An old peer never established this fact, even when its bounded tree is complete.
+        val oldPeer = frame(listOf(BackgroundRuntime.Fact(raw.element, true, false, false)))
+        assertTrue(oldPeer.complete)
+        assertNull(LocalDismissCandidates.find(oldPeer))
     }
 
     @Test fun aBackgroundCheckRoleIsNotPromotedToAnOrdinaryButton() {

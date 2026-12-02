@@ -89,6 +89,15 @@ class LocalDismissCandidatesTest {
         assertNotNull(LocalDismissCandidates.find(frame(button("跳过", viewId = "example.app:id/buyer_hint"))))
     }
 
+    @Test fun descriptionClippingCannotHideTheNativeSensitiveVerdict() {
+        val current = frame(button("Skip", description = "x".repeat(1000) + " 支付"))
+        val element = current.formatted.elements.single()
+        assertFalse(element.description.orEmpty().contains("支付"))
+        assertFalse(element.nativeDismissAllowed)
+        assertNull(element.sensitiveWord)
+        assertNull(LocalDismissCandidates.find(current))
+    }
+
     @Test fun aSecretOrProtectedCaptureCannotYieldADismissal() {
         assertNull(LocalDismissCandidates.find(frame(button("跳过"), secure = true)))
         assertNull(LocalDismissCandidates.find(frame(button("跳过"), secret = true)))

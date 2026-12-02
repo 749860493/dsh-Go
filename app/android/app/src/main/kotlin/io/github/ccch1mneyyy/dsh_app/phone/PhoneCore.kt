@@ -736,6 +736,7 @@ class PhoneCore(
             private fun guarded(wait: RuntimeWait, refused: AtomicReference<RuntimeStop?>): RuntimeWait = wait.copy(
                 remainingMs = { if (interrupted() == null) wait.remainingMs() else 0L },
                 stopOnSensitive = call.name == PhoneToolCatalog.RUN,
+                fullResultScreen = true,
                 condition = wait.condition?.let { condition -> { current: RuntimeFrame ->
                     val snap = current.snapshot
                     val blocked = when {
@@ -754,6 +755,16 @@ class PhoneCore(
 
             private fun localKey(element: ScreenElement): List<String?> = listOf(element.packageName,
                 element.windowId.toString(), element.viewId, element.role, element.label)
+
+            // A recreated window does not establish that the same visible prompt disappeared.
+            private fun sameLocalControl(first: ScreenElement, second: ScreenElement): Boolean =
+                first.packageName == second.packageName && first.viewId == second.viewId &&
+                    first.role == second.role && first.label == second.label
+
+            private fun preserveReceipt(initial: RuntimeDispatch, completed: RuntimeDispatch): RuntimeDispatch =
+                if (initial.outcome == PlanOutcome.DONE && completed.outcome != PlanOutcome.DONE && completed.localActions.isNotEmpty())
+                    completed.copy(message = listOfNotNull(initial.message, completed.message).distinct().joinToString("\n"))
+                else completed
 
             private fun localWait(wait: RuntimeWait, attempted: Set<List<String?>>): RuntimeWait = wait.copy(
                 onLocalAction = { frame ->
@@ -777,7 +788,8 @@ class PhoneCore(
                 }, actual, stop?.message ?: readRefused?.message ?: out.text, observed.waitMs, observed.waitedFor,
                     candidates = if (readRefused == null) observed.candidates else emptyList(),
                     waitEventCount = observed.waitEventCount, treeNodeVisits = observed.treeNodeVisits,
-                    yieldedForLocalAction = observed.yieldedForLocalAction)
+                    yieldedForLocalAction = observed.yieldedForLocalAction,
+                    localDecision = out.decision.takeIf { out.error })
             }
 
             private fun waitResult(driver: PhoneDriver, result: RuntimeDispatch,
@@ -806,10 +818,11 @@ class PhoneCore(
                 fun accept(next: RuntimeDispatch) {
                     result = next.copy(waitMs = result.waitMs + next.waitMs,
                         message = if (next.outcome == PlanOutcome.DONE) initial.message else next.message,
-                        output = initial.output.takeIf { next.outcome == PlanOutcome.DONE },
+                        output = initial.output,
                         waitEventCount = add(result.waitEventCount, next.waitEventCount),
                         treeNodeVisits = add(result.treeNodeVisits, next.treeNodeVisits), localActions = actions.toList(),
-                        targetSensitive = initial.targetSensitive, inputLabel = initial.inputLabel)
+                        targetSensitive = initial.targetSensitive, inputLabel = initial.inputLabel,
+                        localDecision = next.localDecision ?: result.localDecision)
                 }
                 fun remainingWait() = wait.timeoutMs?.let { (it - result.waitMs).coerceAtLeast(0) }
                 fun nextWait(automatic: Boolean) = wait.copy(timeoutMs = remainingWait(), onBeforeDispatch = null,
@@ -817,12 +830,16 @@ class PhoneCore(
                 while (result.outcome == PlanOutcome.DONE) {
                     interrupted()?.let { return result.copy(outcome = it.outcome, message = it.message, localActions = actions.toList()) }
                     val frame = result.frame ?: break
+                    // The driver measured this read finishing after its deadline. Do not re-evaluate
+                    // its late frame as a newly satisfied condition in another clock domain.
+                    if (result.waitedFor == WaitedFor.TIMEOUT) return result.copy(
+                        yieldedForLocalAction = false, localActions = actions.toList())
                     val check = wait.condition?.invoke(frame)
                     refused.get()?.let { return result.copy(outcome = it.outcome, message = it.message, localActions = actions.toList()) }
                     if (check != null && check != ConditionCheck.Pending) return result.copy(
                         waitedFor = WaitedFor.EXPECT, yieldedForLocalAction = false, localActions = actions.toList(),
                         candidates = (check as? ConditionCheck.Ambiguous)?.candidates.orEmpty())
-                    if (result.waitedFor == WaitedFor.TIMEOUT || remainingWait() == 0L) return result.copy(
+                    if (remainingWait() == 0L) return result.copy(
                         waitedFor = WaitedFor.TIMEOUT, yieldedForLocalAction = false, localActions = actions.toList())
                     val candidate = if (allowMore && attempted.size < 3 && returnedCollectionPolicy?.autoDismissEnabled != false)
                         LocalDismissCandidates.find(frame) else null
@@ -849,7 +866,8 @@ class PhoneCore(
                     attempted += key
                     actions += LocalActionResult(target.label)
                     localCheckpoint(actions)
-                    val child = nextWait(automatic = true).copy(stopOnSensitive = true)
+                    val child = nextWait(automatic = true).copy(stopOnSensitive = true,
+                        fullResultScreen = true, localDismissAction = true)
                     returnedCollectionPolicy = null
                     val observed = driver.withRuntimeWait(child) {
                         act(PhoneToolCatalog.TAP, Args(mapOf("screen" to frame.snapshot.id, "id" to target.id)), scope, owner,
@@ -858,7 +876,7 @@ class PhoneCore(
                     val dispatched = localResult(observed, refused)
                     val after = dispatched.frame
                     val closed = if (dispatched.outcome != PlanOutcome.DONE || after == null) null
-                        else if (after.formatted.elements.any { localKey(it) == key }) false
+                        else if (after.formatted.elements.any { sameLocalControl(it, target) }) false
                         else if (after.complete && after.formatted.hidden == 0 &&
                             after.snapshot.packageName == frame.snapshot.packageName) true else null
                     if (closed == true) {
@@ -897,7 +915,8 @@ class PhoneCore(
                 val refused = AtomicReference<RuntimeStop?>(null)
                 val attempted = mutableSetOf<List<String?>>()
                 val detected = localWait(wait, attempted)
-                val request = if (legacy) detected else guarded(detected, refused)
+                val request = if (legacy) detected.copy(fullResultScreen = call.name == PhoneToolCatalog.KEY)
+                    else guarded(detected, refused)
                 val driver = env.driver(plan.screen, owner)
                 fun invoke(): Out {
                     if (legacy) return when (call.name) {
@@ -975,14 +994,13 @@ class PhoneCore(
                         waitEventCount = observed.waitEventCount, treeNodeVisits = observed.treeNodeVisits,
                         targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null && inputReadable },
                         yieldedForLocalAction = observed.yieldedForLocalAction)
-                    val completed = completeLocalWait(driver, initial, request, attempted, refused)
+                    val completed = preserveReceipt(initial, completeLocalWait(driver, initial, request, attempted, refused))
                     if (completed.localActions.isNotEmpty() || completed.outcome != initial.outcome) lastOut = checkNotNull(lastOut).copy(
-                        text = listOf(if (completed.outcome == PlanOutcome.DONE) out.text
-                            else if (call.name == PhoneToolCatalog.OPEN) listOf(out.text, completed.message.orEmpty()).distinct().joinToString("\n")
-                            else completed.message.orEmpty(),
+                        text = listOf(completed.message ?: out.text,
                             localActionSummary(completed.localActions)).filter { it.isNotEmpty() }.joinToString("\n"),
                         error = completed.outcome != PlanOutcome.DONE, screen = latestShown,
-                        openedPackage = latestShown?.packageName.takeIf { call.name == PhoneToolCatalog.OPEN && completed.outcome == PlanOutcome.DONE })
+                        decision = if (completed.outcome == PlanOutcome.DONE) out.decision else completed.localDecision ?: completed.outcome.wire,
+                        openedPackage = out.openedPackage?.takeIf { it == latestShown?.packageName })
                     return completed
                 }
                 rememberStep(action, out)
@@ -999,10 +1017,11 @@ class PhoneCore(
                     observed.waitEventCount, observed.treeNodeVisits,
                     targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null && inputReadable && !sensitiveResult },
                     yieldedForLocalAction = observed.yieldedForLocalAction)
-                val completed = completeLocalWait(driver, initial, request, attempted, refused)
+                val completed = preserveReceipt(initial, completeLocalWait(driver, initial, request, attempted, refused))
                 if (call.name != PhoneToolCatalog.RUN && completed.localActions.isNotEmpty()) {
-                    lastOut = out.copy(text = listOf(out.text, localActionSummary(completed.localActions)).joinToString("\n"),
-                        screen = latestShown)
+                    lastOut = out.copy(text = listOf(completed.message ?: out.text, localActionSummary(completed.localActions)).joinToString("\n"),
+                        error = completed.outcome != PlanOutcome.DONE, screen = latestShown,
+                        decision = if (completed.outcome == PlanOutcome.DONE) out.decision else completed.localDecision ?: completed.outcome.wire)
                 }
                 return completed
             }

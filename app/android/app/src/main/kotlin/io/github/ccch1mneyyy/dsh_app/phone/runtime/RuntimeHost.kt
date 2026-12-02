@@ -36,6 +36,8 @@ data class RuntimeWait(
     val onLocalAction: ((RuntimeFrame) -> Boolean)? = null,
     /** The action result must not reuse a screen that was only observed inside this call. */
     val fullResultScreen: Boolean = false,
+    /** Only this auxiliary tap must revalidate the dismissal rules on its normal fresh capture. */
+    val localDismissAction: Boolean = false,
 ) {
     internal fun shouldStopForSensitive(hidden: Boolean, hasSecretFields: () -> Boolean): Boolean =
         stopOnSensitive && (hidden || hasSecretFields())
@@ -63,6 +65,8 @@ data class RuntimeDispatch(
     val inputLabel: String? = null,
     val yieldedForLocalAction: Boolean = false,
     internal val localActions: List<LocalActionResult> = emptyList(),
+    /** Audit decision of a refused auxiliary action; never serialized into a model selector. */
+    internal val localDecision: String? = null,
 )
 
 /** Platform failures return an explicit dispatch; interruption may throw and stops the plan. */

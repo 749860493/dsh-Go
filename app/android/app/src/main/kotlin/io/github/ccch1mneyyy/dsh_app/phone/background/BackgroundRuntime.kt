@@ -14,7 +14,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.WaitedFor
 
 /** Adapts the existing flat wire elements; missing description/value/window metadata stays unknown. */
 internal object BackgroundRuntime {
-    data class Fact(val element: Element, val clickable: Boolean, val longClickable: Boolean, val focused: Boolean)
+    data class Fact(val element: Element, val clickable: Boolean, val longClickable: Boolean, val focused: Boolean,
+                    val dismissDescriptionSafe: Boolean = false)
 
     /** Only an already-required fresh baseline can add this refusal; no callback means no new read. */
     fun <T> beforeDispatch(wait: RuntimeWait?, read: () -> T?, frame: (T) -> RuntimeFrame,
@@ -40,7 +41,8 @@ internal object BackgroundRuntime {
             val fields = listOf(e.role, e.label, e.viewId.orEmpty(), e.bounds.toString(), e.region.name,
                 e.indent.toString(), e.states.joinToString("\u0001"), e.isPassword.toString(),
                 e.isSecretField.toString(), e.isEditable.toString(), e.isScrollable.toString(),
-                fact.clickable.toString(), fact.longClickable.toString(), fact.focused.toString(), e.sensitive.toString())
+                fact.clickable.toString(), fact.longClickable.toString(), fact.focused.toString(), e.sensitive.toString(),
+                fact.dismissDescriptionSafe.toString())
             val key = fields.joinToString("|") { "${it.length}:$it" }
             ScreenElement(e.id, 0, e.packageName, e.id - 1,
                 when { e.isEditable -> ElementKind.INPUT; e.isScrollable -> ElementKind.LIST; else -> ElementKind.ITEM },
@@ -49,7 +51,8 @@ internal object BackgroundRuntime {
                 checkable = false, scroll = 0, horizontal = false, viewId = e.viewId, sensitiveWord = null,
                 listId = parent, parentId = null, fingerprint = key, key = key,
                 description = null, value = null, focused = e.isEditable && fact.focused,
-                nativeSensitive = e.sensitive, enabled = "不可用" !in e.states) // l10n:keep native state matcher
+                nativeSensitive = e.sensitive, enabled = "不可用" !in e.states, // l10n:keep native state matcher
+                nativeDismissAllowed = fact.dismissDescriptionSafe)
         }
         // The wire selects one application window. Zero groups that window locally; it is not a native window id.
         val formatted = FormattedScreen(snapshot.text, elements, elements.count { it.label.isNotEmpty() },

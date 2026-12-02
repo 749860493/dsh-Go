@@ -146,6 +146,8 @@ class BackgroundDisplay internal constructor(
     override fun open(target: PhoneAppIdentity): ActionResult = open(target) { true }
 
     override fun open(target: PhoneAppIdentity, allowed: () -> Boolean): ActionResult {
+        // The IO lane does not inherit the invocation's ThreadLocal runtime scope.
+        val detailedPostRead = runtimeWaits.current()?.request?.onLocalAction != null
         return try {
             if (allowed()) runtimeBeforeDispatch()?.let { return it }
             val response = resourceIo.call {
@@ -166,6 +168,7 @@ class BackgroundDisplay internal constructor(
                     putString(Proto.VIEWPORT_PRESET, viewport.preset)
                     putBoolean(Proto.LOCAL_VISUAL, true)
                     putInt(Proto.WANT_IMAGE, 0)
+                    if (detailedPostRead) putBoolean(Proto.DETAIL, true)
                 }
                 val response = if (resourceIo.peer() == null) {
                     // Optional features only: a missing field turns that feature off, never the screen.
@@ -547,6 +550,8 @@ class BackgroundDisplay internal constructor(
         val after = AfterRead(started, epoch, target, afterVisualSupported && epoch != null && localReadAllowed(target))
         val request = Bundle().apply {
             if (after.requested) putInt(Proto.AFTER_LOCAL_VISUAL, 1)
+            if (collecting.get() != true && runtimeWaits.current()?.request?.onLocalAction != null)
+                putBoolean(Proto.DETAIL, true)
             putString(Proto.OWNER, ownerToken)
             putTarget(this, target)
             putOpened(this)
@@ -554,6 +559,7 @@ class BackgroundDisplay internal constructor(
         when (action) {
             is PhoneAction.Tap -> {
                 request.putString(Proto.OP, Proto.OP_TAP)
+                if (runtimeWaits.current()?.request?.localDismissAction == true) putInt(Proto.LOCAL_DISMISS, 1)
                 request.putBoolean(Proto.LOCAL_VISUAL, true)
                 request.putInt(Proto.ELEMENT, action.elementId)
                 request.putBoolean(Proto.LONG, action.long)
@@ -930,7 +936,8 @@ class BackgroundDisplay internal constructor(
         val facts = elements.mapIndexed { index, element ->
             val f = flags?.getOrNull(index) ?: 0
             BackgroundRuntime.Fact(element, f and Proto.FLAG_CLICKABLE != 0,
-                f and Proto.FLAG_LONGCLICK != 0, f and Proto.FLAG_FOCUSED != 0)
+                f and Proto.FLAG_LONGCLICK != 0, f and Proto.FLAG_FOCUSED != 0,
+                dismissDescriptionSafe = f and Proto.FLAG_DISMISS_DESCRIPTION_SAFE != 0)
         }
         val count = response.getInt(Proto.COUNT, 0)
         val complete = response.get(Proto.TREE_COMPLETE) == true && response.get(Proto.FRAME_NOT_READY) != true &&
