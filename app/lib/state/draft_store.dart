@@ -123,6 +123,7 @@ class DraftStore extends Notifier<DraftState> {
     _write?.cancel();
     _write = null;
     // Writing before the saved drafts are in would drop them.
+    await _restored;
     if (_restored == null) {
       if (!ref.mounted) return;
       state = DraftState(drafts: state.drafts, loaded: false);

@@ -24,10 +24,12 @@ class _ReadFailurePreferences extends InMemorySharedPreferencesStore {
 
   bool failRead = true;
   Completer<void>? readGate;
+  int reads = 0;
   int writes = 0;
 
   @override
   Future<Map<String, Object>> getAll() async {
+    reads++;
     await readGate?.future;
     if (failRead) throw StateError('preferences unreadable');
     return super.getAll();
@@ -151,6 +153,32 @@ void main() {
     await Future.wait([first, second]);
     expect((await backend.saved()).keys, unorderedEquals(['a', 'b', 'c']));
   });
+
+  for (final recovers in [false, true]) {
+    test('a flush waiting for the first read retries once when recovers=$recovers', () async {
+      final firstRead = Completer<void>();
+      backend
+        ..failRead = !recovers
+        ..readGate = firstRead;
+      final container = ProviderContainer();
+      addTearDown(container.dispose);
+      final store = container.read(draftStoreProvider.notifier);
+      store.save('c', 'new C', const []);
+      final saving = store.flush();
+      expect(backend.reads, 1);
+      expect(backend.writes, 0);
+
+      backend.readGate = null;
+      firstRead.completeError(StateError('initial preferences read failed'));
+      await saving;
+
+      expect(backend.reads, 2);
+      expect(backend.writes, recovers ? 1 : 0);
+      expect((await backend.saved()).keys, unorderedEquals(recovers ? ['a', 'b', 'c'] : ['a', 'b']));
+      expect(container.read(draftStoreProvider).drafts['c']!.text, 'new C');
+      expect(container.read(draftStoreProvider).loaded, isTrue);
+    });
+  }
 
   testWidgets('recovery fills an untouched current composer before switching away', (tester) async {
     usePhoneView(tester);
