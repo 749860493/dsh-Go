@@ -1,0 +1,93 @@
+package io.github.ccch1mneyyy.dsh_app.phone.skills
+
+import io.github.ccch1mneyyy.dsh_app.phone.Json
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
+import org.junit.Assert.*
+import org.junit.Test
+
+class PhoneSkillObservedConditionTest {
+    private val pkg = "example.observed"
+    private val input = PlanSelector.Literal(viewId = "$pkg:id/query", role = "input")
+    private val page = PlanCondition.Exists(PlanSelector.Literal(text = "Result page"))
+    private val apps = listOf(PhoneSkillScript.App(pkg))
+
+    private fun compile(step: Map<String, Any?>, candidates: List<PlanCondition>, required: PlanCondition? = null,
+                        resolved: PlanSelector.Literal? = null): List<PhoneSkillScriptCompiler.Result> {
+        val plan = PhonePlanParser.parse(mapOf("steps" to listOf(step)))
+        val result = PhonePlanResult(PlanOutcome.DONE, steps = listOf(PlanStepResult(1,
+            plan.steps.single().action.name, resolved, packageAfter = pkg, satisfiedExpect = required,
+            observedPostconditions = candidates)))
+        val trace = PhoneTaskTrace.Snapshot(PhoneTaskTrace.OwnerKey(1, 1), listOf(
+            PhoneTaskTrace.Step(PhoneTaskTrace.Action.TAP, PhoneScreen.MAIN, PhoneTaskTrace.Role.BUTTON,
+                null, PhoneTaskTrace.Receipt.RETURNED_OK, postObservationAvailable = true)),
+            ended = true, eligible = true, gap = null)
+        val direct = PhoneSkillScriptCompiler.compile(trace, listOf(PhoneSkillScriptCompiler.Run(plan, result)), apps)
+        val prepared = PhoneSkillScriptCompiler.prepareRun(plan, result).record
+        val preparedResult = prepared.rejection?.let { PhoneSkillScriptCompiler.Result.Rejected(it) }
+            ?: PhoneSkillScriptCompiler.Result.Ready(checkNotNull(prepared.script))
+        return listOf(direct, preparedResult)
+    }
+
+    private fun ready(result: PhoneSkillScriptCompiler.Result): PhoneSkillScript {
+        assertTrue(result.toString(), result is PhoneSkillScriptCompiler.Result.Ready)
+        return (result as PhoneSkillScriptCompiler.Result.Ready).script
+    }
+
+    @Test fun requiredExpectationsAndObservedAlternativesAreConjoinedWithoutDuplication() {
+        val original = PlanCondition.App(pkg)
+        for (result in compile(mapOf("do" to "read", "expect" to original.toJson()), listOf(page), original)) {
+            assertEquals(PlanCondition.AllOf(listOf(original, page)), ready(result).bind(emptyMap()).steps.single().expect)
+        }
+        for (result in compile(mapOf("do" to "read", "expect" to page.toJson()), listOf(page), page)) {
+            assertEquals(page, ready(result).bind(emptyMap()).steps.single().expect)
+        }
+        for (result in compile(mapOf("do" to "read"), listOf(page))) {
+            assertEquals(page, ready(result).bind(emptyMap()).steps.single().expect)
+        }
+    }
+
+    @Test fun exactObservedInputEqualityBecomesAParameterReference() {
+        val value = "private-query-417"
+        for (result in compile(mapOf("do" to "type", "text" to value),
+            listOf(PlanCondition.TextEquals(input, value), PlanCondition.Changed), resolved = input)) {
+            val script = ready(result)
+            val name = script.parameters.single().name
+            assertFalse(Json.write(script.toMap()).contains(value))
+            assertEquals(PlanCondition.TextEquals(input, "replacement"),
+                script.bind(mapOf(name to "replacement")).steps.single().expect)
+        }
+    }
+
+    @Test fun anUnsafeDerivedLabelCanUseAnotherActuallyObservedCandidate() {
+        val value = "private-query-417"
+        val privatePage = PlanCondition.Exists(PlanSelector.Literal(text = "Results for $value"))
+        for (alternative in listOf(page, PlanCondition.Changed)) {
+            for (result in compile(mapOf("do" to "type", "text" to value),
+                listOf(privatePage, alternative), resolved = input)) {
+                val script = ready(result)
+                assertFalse(Json.write(script.toMap()).contains(value))
+                assertEquals(alternative, script.bind(mapOf(script.parameters.single().name to "replacement"))
+                    .steps.single().expect)
+            }
+        }
+    }
+
+    @Test fun unsafeRequiredConditionsAndAllUnsafeCandidatesNeverFallBackToApp() {
+        val value = "private-query-417"
+        val privatePage = PlanCondition.Exists(PlanSelector.Literal(text = "Results for $value"))
+        val inputs = listOf(
+            compile(mapOf("do" to "type", "text" to value, "expect" to privatePage.toJson()),
+                listOf(page, PlanCondition.Changed), privatePage, input),
+            compile(mapOf("do" to "type", "text" to value), listOf(privatePage), resolved = input),
+        ).flatten()
+        inputs.forEach { assertEquals(PhoneSkillScriptCompiler.Result.Rejected(
+            PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL), it) }
+    }
+
+    @Test fun aRequestedConditionWithoutItsSuccessfulObservationCannotUseNewFactsAsAReplacement() {
+        compile(mapOf("do" to "read", "expect" to page.toJson()), listOf(PlanCondition.Changed)).forEach {
+            assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.MISSING_OBSERVATION), it)
+        }
+    }
+}
