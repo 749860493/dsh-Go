@@ -46,6 +46,92 @@ PhoneOperatorToolOutput result(
 PhoneOperatorStep step(Map<String, Object?> json) =>
     PhoneOperatorCommand.parse(json, background: null) as PhoneOperatorStep;
 void main() {
+  group('indexed gone beside numbered OCR', () {
+    const ocr = '本机文字区域（方括号编号可用于 tap，仍走原坐标确认；V 行只读，文字不证明页面完整或目标可点击）：';
+    const readOnly = '本机文字区域（截图像素 100×100）：V 编号不是 tap 的原生 id；坐标仅供 tap_xy，仍须原有确认。文字不证明完整、安全或可点击。';
+    const truncated = '文字识别列表已截断，结果不完整；不能据此证明页面安全。';
+    String marked(String id, String rows, int count) =>
+        page(id, rows, count).replaceFirst('共 $count 项', '共 $count 项（歧义原文加引号）');
+    final native = marked('s1', '⚠[1] 按钮 Send\n[2] 按钮 Draft', 2);
+    final before = '$native\n$ocr\n[3] 文字区域 "Draft"';
+    final after = marked('s2', '[1] 文本 Completed', 1);
+
+    Future<PhoneOperatorStepResult> execute(
+      String source, {
+      int? index = 0,
+      String? post,
+      bool? expectMetAtDispatch,
+    }) async {
+      final calls = <String>[];
+      final adapter = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (name, _) async {
+          calls.add(name);
+          return result('tap', post ?? after, expectMetAtDispatch: expectMetAtDispatch);
+        },
+      );
+      final observed = await adapter.execute(
+        step({
+          'do': 'tap',
+          'on': {'text': 'Send'},
+          'expect': {
+            'gone': {'text': 'Draft', if (index != null) 'index': index},
+          },
+        }),
+        PhoneOperatorScreen(source),
+        PhoneOperatorCancellation(),
+      );
+      expect(calls, ['run']);
+      return observed;
+    }
+
+    test('a marked native prefix proves an indexed disappearance after one acknowledged tap', () async {
+      for (final (source, index) in [
+        (before, 0),
+        ('$native · 不可用\n$ocr\n[3] 文字区域 "Draft"', 0),
+        ('${marked('s1', '⚠[1] 按钮 Send\n[2] "按钮 Draft"\n[3] 按钮 Draft', 3)}\n$ocr\n[4] 文字区域 "Draft"', 0),
+        ('${marked('s1', '⚠[1] 按钮 Send\n[2] 按钮 "Draft · 不可用"\n[3] 按钮 Draft', 3)}\n$ocr\n[4] 文字区域 "Draft"', 0),
+        ('${marked('s1', '⚠[1] 按钮 Send\n[2] 按钮 Draft\n[3] 文本 Draft', 3)}\n$ocr\n[4] 文字区域 "Draft"', 1),
+      ]) {
+        final observed = await execute(source, index: index, expectMetAtDispatch: false);
+        expect(observed.outcome, PhoneOperatorOutcome.done, reason: source);
+        expect(observed.effectUnverified, isFalse);
+        expect(observed.screen.text, after);
+      }
+    });
+
+    test('an index cannot erase old label ambiguity, visual-only presence or an incomplete capture', () async {
+      final old = before.replaceAll('（歧义原文加引号）', '');
+      for (final (source, index, post) in [
+        (before, null, after),
+        (before, 1, after),
+        (before, 2, after),
+        (old, 0, after),
+        (old.replaceFirst('[2] 按钮 Draft', '[2] 按钮 Draft · 不可用'), 0, after),
+        (before.replaceFirst('[2] 按钮 Draft', '[2] "按钮 Draft"'), 0, after),
+        (before.replaceFirst('[2] 按钮 Draft', '[2] 按钮 "Draft · 不可用"'), 0, after),
+        (before.replaceFirst('[2] 按钮 Draft', '[2] Mystery Draft'), 0, after),
+        ('$before\nV1 "Draft" [只读文字，未提供点击点]', 0, after),
+        ('$native\n$readOnly\nV1 "Draft" [只读文字，未提供点击点]', 0, after),
+        ('$before\n$truncated', 0, after),
+        (before.replaceFirst('\n$ocr', '\n…另有 1 项\n$ocr'), 0, after),
+        (before, 0, '$after\n…另有 1 项'),
+        (before, 0, after.replaceFirst('（歧义原文加引号）', '')),
+        (before, 0, '$after\n$ocr\n[2] 文字区域 "Draft"'),
+        (before, 0, '$after\n$ocr\nV1 "Draft" [只读文字，未提供点击点]'),
+        (before, 0, '$after\n$ocr\n$truncated'),
+      ]) {
+        final observed = await execute(source, index: index, post: post);
+        expect(observed.outcome, PhoneOperatorOutcome.unknown, reason: '$source\nindex=$index\n$post');
+      }
+    });
+
+    test('a prior native index does not replace a new effect or the dispatch-time expectation fact', () async {
+      expect((await execute(before, post: before.replaceFirst('s1', 's2'))).outcome, PhoneOperatorOutcome.unknown);
+      expect((await execute(before, expectMetAtDispatch: true)).outcome, PhoneOperatorOutcome.unknown);
+    });
+  });
+
   test('an expectation already met at dispatch cannot confirm the effect of a risky tap', () async {
     for (final fact in [true, false, null]) {
       for (final markerAppears in [true, false]) {
