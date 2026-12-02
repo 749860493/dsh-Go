@@ -541,6 +541,30 @@ jobs:
               command = ["git", "diff", "--abbrev=7", spec]
               data = subprocess.check_output(command)
               diffs.append({"name": label, "command": command, "sha256": hashlib.sha256(data).hexdigest()})
+          # These hashes identify source differences, not additional test executions.
+          baseline = git("rev-parse", "04aab0ac3")
+          def follows_baseline(revision):
+              status = subprocess.run(["git", "merge-base", "--is-ancestor", baseline, revision], capture_output=True)
+              if status.returncode not in (0, 1): status.check_returncode()
+              return status.returncode == 0
+          integration = []
+          if follows_baseline(source):
+              nearest = git("rev-list", "--first-parent", "--merges", "--max-count=1", baseline + ".." + source).split()
+              if nearest:
+                  merge = nearest[0]
+                  integration = [("integration_merge", merge), *[
+                      ("integration_parent", p) for p in git("show", "-s", "--format=%P", merge).split()]]
+          else:
+              diffs.append({"name": "integration_merge", "source_head": source, "comparable": False, "reason": "baseline_not_ancestor"})
+          seen = set()
+          for label, revision in integration:
+              if revision in seen: continue
+              seen.add(revision)
+              command = ["git", "diff", "--abbrev=7", "04aab0ac3..." + revision]
+              row = {"name": label, "revision": revision, "command": command, "comparable": follows_baseline(revision)}
+              if row["comparable"]: row["sha256"] = hashlib.sha256(subprocess.check_output(command)).hexdigest()
+              else: row["reason"] = "baseline_not_ancestor"
+              diffs.append(row)
           provenance = {
               "checkout_head": checkout, "checkout_tree": git("rev-parse", "HEAD^{tree}"),
               "checkout_parents": parents, "tested_base": tested_base,
