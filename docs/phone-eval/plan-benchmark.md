@@ -122,6 +122,7 @@ gradle :app:testArm64DebugUnitTest \
   --tests 'io.github.ccch1mneyyy.dsh_app.phone.benchmark.*' \
   --tests 'io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWaiterTest' \
   -x :app:compileFlutterBuildArm64Debug
+cd ../..
 ```
 
 三组当前报告写入仓库根 `app/build/reports/phone-benchmark/`，名称分别是 `core-baseline.tsv`、`core-runtime.tsv`、`plan-runtime.tsv` 及各自 `-events.tsv`。测试先写实际报告，再逐字与六份当前资源比较。额外的 `plan-refusal-single.tsv` / `plan-refusal-run.tsv` 保存两个单动作 run 拒绝对照，不混入 25 场景总计。

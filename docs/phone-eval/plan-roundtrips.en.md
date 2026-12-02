@@ -1,5 +1,7 @@
 # Plan grouping: why the first script removed only six roundtrips
 
+For the rerun with collection stop text and its public-result boundary, see [the collection comparison](collect-until-benchmark.en.md).
+
 [中文](plan-roundtrips.md) · [Original individual/batched comparison](plan-benchmark.en.md)
 
 The original 58→52 result follows from script grouping: 11 tap/type steps became five run requests, while 47 steps remained separate requests. The old strategy accepted only tap/type without occurrence and split at intermediate response checks, expected errors or different thinkMs values. Twenty of 25 scenarios never attempted run; four already needed only one request. An unattempted route is not evidence of a failed locator, a timeout or a necessary extra model turn.
@@ -83,6 +85,7 @@ cd app/android
 gradle :app:testArm64DebugUnitTest \
   --tests 'io.github.ccch1mneyyy.dsh_app.phone.benchmark.*' \
   -x :app:compileFlutterBuildArm64Debug
+cd ../..
 ```
 
 Tests write `app/build/reports/phone-benchmark/read-plan-runtime.tsv` and compare it byte-for-byte with the new [read-plan resource](../../app/android/app/src/test/resources/phone/benchmark-read-plan-runtime.tsv). The existing JVM CI job discovers the class, and its TSV artifact wildcard includes the new report. The old [individual](../../app/android/app/src/test/resources/phone/benchmark-core-runtime.tsv) and [conservative-plan](../../app/android/app/src/test/resources/phone/benchmark-plan-runtime.tsv) resources remain unchanged.

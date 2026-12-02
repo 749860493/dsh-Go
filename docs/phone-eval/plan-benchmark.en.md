@@ -122,6 +122,7 @@ gradle :app:testArm64DebugUnitTest \
   --tests 'io.github.ccch1mneyyy.dsh_app.phone.benchmark.*' \
   --tests 'io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWaiterTest' \
   -x :app:compileFlutterBuildArm64Debug
+cd ../..
 ```
 
 The three current groups write reports under repository-root `app/build/reports/phone-benchmark/`: `core-baseline.tsv`, `core-runtime.tsv`, `plan-runtime.tsv` and the corresponding `-events.tsv` files. Tests write actual results before comparing them byte-for-byte with six current resource files. Additional `plan-refusal-single.tsv` / `plan-refusal-run.tsv` files preserve two single-action run refusal controls; they are excluded from the 25-scenario totals.

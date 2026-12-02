@@ -1,5 +1,7 @@
 # 合批脚本：原来为什么只减少 6 次往返
 
+本次原结果与新增 `collect.until` 的复跑边界见 [收集终止文本比较](collect-until-benchmark.md)。
+
 [English](plan-roundtrips.en.md) · [原始逐请求/批量对照](plan-benchmark.md)
 
 原 58→52 的结果由脚本分组规则决定：11 个原 tap/type 步骤合成 5 个 run 请求，另外 47 个步骤仍单独请求。旧策略只接受无 occurrence 的 tap/type，还会在中途输出断言、预期错误或不同 thinkMs 处切断。25 个场景中有 20 个没有尝试 run，其中 4 个原本就只有一次请求。没有尝试的路线不能作为定位失败、超时或必须再问模型的证据。
@@ -83,6 +85,7 @@ cd app/android
 gradle :app:testArm64DebugUnitTest \
   --tests 'io.github.ccch1mneyyy.dsh_app.phone.benchmark.*' \
   -x :app:compileFlutterBuildArm64Debug
+cd ../..
 ```
 
 测试产出 `app/build/reports/phone-benchmark/read-plan-runtime.tsv`，并与新增的 [read 计划资源](../../app/android/app/src/test/resources/phone/benchmark-read-plan-runtime.tsv) 逐字比较。已有 CI 的 JVM 测试自动发现本类，原 TSV 上传通配符包含新报告。旧 [单步](../../app/android/app/src/test/resources/phone/benchmark-core-runtime.tsv) 与 [保守计划](../../app/android/app/src/test/resources/phone/benchmark-plan-runtime.tsv) 资源不变。
