@@ -371,7 +371,8 @@ class PhoneSkillCoreTest {
                             bounds = Box(0, 100, 300, 150), clickable = true))
                     1 -> listOf(UiNode(ref = 3, className = "android.widget.Button", text = "Open result",
                         viewId = resultId, bounds = Box(0, 200, 300, 250), clickable = true))
-                    else -> listOf(UiNode(ref = 4, className = "android.widget.TextView", text = "Result details",
+                    else -> listOf(UiNode(ref = 4, className = "android.widget.TextView",
+                        text = if (input == oldInput) "12 results" else "3 results",
                         viewId = detailId, bounds = Box(0, 300, 300, 350)))
                 }
                 val labels = listOf("Catalog", "Recent searches", "Suggestions", "Help").mapIndexed { index, label ->
@@ -426,6 +427,7 @@ class PhoneSkillCoreTest {
                     }
                     val trained = f.core.call(PhoneToolCatalog.RUN, mapOf("steps" to steps), trainingOwner)
                     assertFalse(trained.text, trained.isError)
+                    assertTrue(trained.text, "12 results" in trained.text)
                     val trainingResult = checkNotNull(trained.nativePlanResult)
                     assertEquals(PlanOutcome.DONE, trainingResult.outcome)
                     assertEquals(3, trainingResult.steps.size)
@@ -509,15 +511,15 @@ class PhoneSkillCoreTest {
                     val replayed = f.core.call(PhoneToolCatalog.RUN,
                         mapOf("skill" to saved.document.name, "params" to mapOf(parameterName to newInput)), replayOwner)
                     assertFalse(replayed.text, replayed.isError)
+                    assertTrue(replayed.text, "3 results" in replayed.text)
+                    assertFalse(replayed.text, "12 results" in replayed.text)
                     val replayResult = checkNotNull(replayed.nativePlanResult)
                     assertEquals(PlanOutcome.DONE, replayResult.outcome)
                     assertEquals(3, replayResult.steps.size)
                     assertTrue(replayResult.steps.all { it.completed && !it.skipped })
                     assertEquals(PlanCondition.TextEquals(PlanSelector.Literal(viewId = queryId), newInput),
                         replayResult.steps.first().satisfiedExpect)
-                    assertEquals(PlanCondition.AllOf(listOf(detailExpected,
-                        PlanCondition.Exists(PlanSelector.Literal(text = "Result details", viewId = detailId, role = "text")))),
-                        replayResult.steps.last().satisfiedExpect)
+                    assertEquals(detailExpected, replayResult.steps.last().satisfiedExpect)
                     replayDevice.assertFinished() // DeviceTransition also checks the actual Type.text, not only the post-frame.
                     assertEquals(3, replayDevice.actions)
                     assertEquals(2, nativeCalls) // Native plan calls, not provider/model round trips.
@@ -608,9 +610,7 @@ class PhoneSkillCoreTest {
             f.runs.start(nextOwner, "chat", "repaired-replay")
             val replayed = f.invoke(mapOf("skill" to f.saved.document.name), nextOwner)
             assertEquals(PlanOutcome.DONE, replayed.outcome)
-            assertEquals(PlanCondition.AllOf(listOf(
-                PlanCondition.Exists(PlanSelector.Literal(viewId = f.id("Complete"))),
-                PlanCondition.Exists(PlanSelector.Literal(text = "Complete", viewId = f.id("Complete"), role = "button")))),
+            assertEquals(PlanCondition.Exists(PlanSelector.Literal(viewId = f.id("Complete"))),
                 replayed.steps.last().satisfiedExpect)
             f.worker.drained()
             f.device.assertFinished()
