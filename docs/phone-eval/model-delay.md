@@ -102,7 +102,7 @@ python3 tooling/phone_task_benchmark/delay_sensitivity.py \
 ## 输出与判断
 
 results.json 保存每组的固定 24 键、三路线描述性总量和是否可比较。
-cases.tsv 保留逐题三路的成功/失败、null、计数和七项账本；
+cases.tsv 保留全部已选路线的成功/失败、null、计数和七项账本；
 fast-requests.tsv 在每组内按快档请求次数降序排列全部 24 题，未知排最后。
 summary.md 汇总总时间和各分项。
 
