@@ -22,7 +22,7 @@ internal object BackgroundRuntime {
 
     fun validRequest(op: String?, present: Boolean, value: Any?): Boolean = !present ||
         supported(value) && op in setOf(Proto.OP_TAP,
-            Proto.OP_SCROLL, Proto.OP_KEY, Proto.OP_TEXT, Proto.OP_COORDINATE)
+            Proto.OP_SCROLL, Proto.OP_KEY, Proto.OP_TEXT)
 
     fun firstMs(op: String): Long = when (op) {
         Proto.OP_CREATE, Proto.OP_LAUNCH -> 300L

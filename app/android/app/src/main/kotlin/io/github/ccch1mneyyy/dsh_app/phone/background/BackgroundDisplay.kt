@@ -642,10 +642,6 @@ class BackgroundDisplay internal constructor(
                 putInt(Proto.DURATION_MS, action.durationMs.toInt())
             }
         }
-        // A fresh observe here would consume the coordinate nonce. Keep the original allowance.
-        if (runtimeWaitSupported && runtimeWaits.current() != null)
-            actionWaits.set(ActionWait(null, BackgroundRuntime.firstMs(Proto.OP_COORDINATE)))
-        requestRuntimeWait(request)
         val response = try {
             dispatch({ allowed() && coordinateEpochCurrent() }) { OwnerScopeProtocol.execute(channel(), ownerToken, request, it) }
         } catch (_: Exception) {
@@ -671,7 +667,7 @@ class BackgroundDisplay internal constructor(
         }
         if (snap == null) coordinateImage.invalidateScope()
         // l10n:keep agent coordinate protocol
-        return ActionResult(true, "后台坐标手势已结束（不表示业务成功）" + actionVisualNote(result.change), snap)
+        return ActionResult(true, "后台坐标手势已结束（不表示业务成功）" + backgroundVisualNote(result.change), snap)
     }
 
     override fun foregroundPackage(): String? = currentTarget?.packageName
@@ -888,7 +884,9 @@ class BackgroundDisplay internal constructor(
     private fun runtimeCondition() = collecting.get() != true && runtimeWaits.current()?.request?.condition != null
 
     private fun requestRuntimeWait(request: Bundle) {
-        if (runtimeWaitSupported && runtimeWaits.current() != null && collecting.get() != true &&
+        // Admission can resume after the pre-read check. Without this invocation's wait
+        // state the peer must retain its original delay, even if it supports the capability.
+        if (actionWaits.get() != null && runtimeWaitSupported && runtimeWaits.current() != null && collecting.get() != true &&
             BackgroundRuntime.validRequest(request.getString(Proto.OP), true, 1))
             request.putInt(Proto.RUNTIME_WAIT, 1)
     }

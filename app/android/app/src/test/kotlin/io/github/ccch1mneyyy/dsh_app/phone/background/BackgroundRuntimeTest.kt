@@ -310,12 +310,13 @@ class BackgroundRuntimeTest {
             assertFalse(BackgroundRuntime.supported(bad))
             assertFalse(BackgroundRuntime.validRequest(Proto.OP_TAP, true, bad))
         }
-        for (op in listOf(Proto.OP_TAP, Proto.OP_SCROLL,
-            Proto.OP_KEY, Proto.OP_TEXT, Proto.OP_COORDINATE)) {
+        for (op in listOf(Proto.OP_TAP, Proto.OP_SCROLL, Proto.OP_KEY, Proto.OP_TEXT)) {
             assertTrue(BackgroundRuntime.validRequest(op, true, 1))
             assertTrue(BackgroundRuntime.validRequest(op, false, null))
         }
-        for (op in listOf(null, Proto.OP_CREATE, Proto.OP_LAUNCH, Proto.OP_OBSERVE, Proto.OP_PROBE,
+        // An explicit condition can return immediately, so this capability cannot preserve
+        // the coordinate operation's mandatory original 250 ms post-injection allowance.
+        for (op in listOf(null, Proto.OP_COORDINATE, Proto.OP_CREATE, Proto.OP_LAUNCH, Proto.OP_OBSERVE, Proto.OP_PROBE,
             Proto.OP_RELEASE, Proto.OP_PREVIEW)) {
             assertFalse(BackgroundRuntime.validRequest(op, true, 1))
             assertTrue(BackgroundRuntime.validRequest(op, false, null))

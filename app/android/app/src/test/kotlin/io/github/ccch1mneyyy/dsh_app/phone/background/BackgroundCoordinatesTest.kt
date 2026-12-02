@@ -32,7 +32,7 @@ class BackgroundCoordinatesTest {
         assertNull(parse(request().apply { put(Proto.COORDINATE_OBSERVATION, "") }))
     }
 
-    @Test fun afterVisualMustBeExactVersionOne() {
+    @Test fun afterVisualIsTheOnlyNewOptionalCoordinateFieldAndMustBeExactVersionOne() {
         assertNotNull(parse(request() + (Proto.AFTER_LOCAL_VISUAL to 1)))
         for (bad in listOf<Any?>(null, true, 1L, "1", 0, 2))
             assertNull(parse(request() + (Proto.AFTER_LOCAL_VISUAL to bad)))
@@ -40,9 +40,9 @@ class BackgroundCoordinatesTest {
         assertNull(parse(request() + (Proto.AFTER_LOCAL_VISUAL to 1) + (Proto.WANT_IMAGE to true)))
     }
 
-    @Test fun runtimeWaitIsAnExactOptionalCapabilityAndDoesNotBroadenCoordinateArguments() {
-        assertNotNull(parse(request() + (Proto.RUNTIME_WAIT to 1)))
-        assertNotNull(parse(request() + (Proto.RUNTIME_WAIT to 1) + (Proto.AFTER_LOCAL_VISUAL to 1)))
+    @Test fun runtimeWaitCannotBypassTheOriginalCoordinateAllowance() {
+        assertNull(parse(request() + (Proto.RUNTIME_WAIT to 1)))
+        assertNull(parse(request() + (Proto.RUNTIME_WAIT to 1) + (Proto.AFTER_LOCAL_VISUAL to 1)))
         for (bad in listOf<Any?>(null, true, 1L, "1", 0, 2))
             assertNull(parse(request() + (Proto.RUNTIME_WAIT to bad)))
         assertNull(parse(request() + (Proto.RUNTIME_WAIT to 1) + (Proto.WANT_IMAGE to true)))

@@ -1767,7 +1767,7 @@ class PrivilegedDisplayCore internal constructor(
             "long" -> injectTap(action.x, action.y, true)
             "swipe" -> injectSwipe(action.x, action.y, checkNotNull(action.x2), checkNotNull(action.y2), action.durationMs)
         }
-        waitAfterAction(request)
+        sleepChecked(250)
         observeAfterAction(pkg, request, response, coordinatePost = observed)
     }
 
