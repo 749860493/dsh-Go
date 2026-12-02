@@ -2,6 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.skills
 
 import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -192,6 +193,73 @@ class PhoneSkillUnicodeInputEchoTest {
             val plan = script.bind(script.parameters.associate { it.name to "replacement" })
             assertEquals(target, (plan.steps.last().action as PlanAction.Tap).on)
             assertEquals(PlanCondition.Exists(target), plan.steps.last().expect)
+        }
+    }
+
+    private fun displayedEcho(value: String): Pair<PlanSelector.Literal, ScreenElement> {
+        val bounds = Box(0, 0, 400, 800)
+        val node = UiNode(ref = 1, className = "android.widget.Button", text = value, desc = value,
+            viewId = "example:id/result", bounds = Box(0, 20, 300, 80), clickable = true)
+        val formatted = ScreenFormat.format(ScreenInput("s1", "Example", "example.app", 400, 800, false,
+            listOf(UiWindow(1, WindowKind.APP, "example.app", null, bounds,
+                UiNode(bounds = bounds, children = listOf(node))))))
+        val element = formatted.elements.single { it.viewId == "example:id/result" }
+        val target = checkNotNull(PhoneSelector.bind(PlanSelector.Id("s1", element.id), "s1", formatted))
+        return target to element
+    }
+
+    @Test fun clippedDisplayEchoesAreRemovedFromObservedTargetsInBothOrders() {
+        for (value in listOf("hollowcypress ".repeat(26).trim(), "aspen  grove\u200B ".repeat(30).trim())) {
+            val (bound, element) = displayedEcho(value)
+            assertEquals(ScreenFormat.LABEL_CAP, element.label.length)
+            assertEquals(ScreenFormat.FULL_CAP, checkNotNull(element.description).length)
+            assertTrue(element.label.endsWith("…"))
+            val target = bound.copy(desc = element.description)
+            for (calls in listOf(listOf(typed(value), tap(target)), listOf(tap(target), typed(value)))) {
+                for (legacy in listOf(false, true)) {
+                    val script = ready(calls, legacy)
+                    val plan = script.bind(script.parameters.associate { it.name to "replacement" })
+                    val actual = (plan.steps.single { it.action is PlanAction.Tap }.action as PlanAction.Tap).on
+                    assertEquals(PlanSelector.Literal(viewId = "example:id/result", role = "button"), actual)
+                    assertFalse(Json.write(script.toMap()).contains(element.label))
+                    assertFalse(Json.write(script.toMap()).contains(checkNotNull(element.description)))
+                }
+                assertNotRetained(calls, value, element.label)
+                assertNotRetained(calls, value, checkNotNull(element.description))
+            }
+        }
+    }
+
+    @Test fun clippedDisplayConditionsStillRequireExactInputIdentity() {
+        val value = "hollowcypress ".repeat(26).trim()
+        val (target, element) = displayedEcho(value)
+        for (expect in listOf(equals(input, element.label), equals(input, checkNotNull(element.description)),
+                             mapOf("exists" to target.toJson()))) {
+            val calls = listOf(typed(value), tap(status, expect))
+            for (legacy in listOf(false, true)) {
+                assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL),
+                    compile(calls, legacy))
+            }
+            assertNotRetained(calls, value, element.label)
+        }
+    }
+
+    @Test fun equalClippedDisplaysDoNotMergeDistinctInputsOrUnrelatedLabels() {
+        val prefix = "hollowcypress ".repeat(8)
+        val first = prefix + "first"
+        val second = prefix + "second"
+        assertEquals(displayedEcho(first).second.label, displayedEcho(second).second.label)
+        val unrelated = status.copy(text = "Continue…")
+        val calls = listOf(typed(first, expect = equals(input, first)),
+            typed(second, otherInput, expect = equals(otherInput, second)), tap(unrelated))
+        for (legacy in listOf(false, true)) {
+            val script = ready(calls, legacy)
+            assertEquals(2, script.parameters.size)
+            val names = script.parameters.map { it.name }
+            val plan = script.bind(mapOf(names[0] to "first-new", names[1] to "second-new"))
+            assertEquals("first-new", (plan.steps[0].action as PlanAction.Type).text)
+            assertEquals("second-new", (plan.steps[1].action as PlanAction.Type).text)
+            assertEquals(unrelated, (plan.steps[2].action as PlanAction.Tap).on)
         }
     }
 }
