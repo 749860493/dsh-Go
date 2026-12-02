@@ -375,7 +375,7 @@ class PhoneCore(
         }
         val interrupted = if (outcome is SerialWorker.Outcome.Done) null else progress?.get()?.let {
             val result = PhonePlanResult(if (out.decision == "timeout") PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
-                it.currentStep, steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null) },
+                it.currentStep, steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null) },
                 message = out.text)
             Out("", error = true, summary = name, decision = out.decision, planResult = result)
         }
@@ -860,7 +860,7 @@ class PhoneCore(
             when {
                 !legacy && !current(owner) -> it.copy(outcome = if (it.outcome == PlanOutcome.TIMEOUT) PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
                     stoppedAt = it.stoppedAt ?: latestProgress?.currentStep, screen = null, candidates = emptyList(),
-                    steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null) }, message = PhoneTasks.STOPPED_MESSAGE)
+                    steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null) }, message = PhoneTasks.STOPPED_MESSAGE)
                 latestShown != null -> it.copy(screen = latestShown!!.text)
                 else -> it
             }

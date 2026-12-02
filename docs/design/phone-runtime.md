@@ -196,6 +196,7 @@
 | `treeNodeVisits: Long?` | 本步所有已记录 `Capture` 的节点访问次数，含解析观察、动作复核、等待及 OCR 复核的捕获。窗口元数据 root 访问和内容树遍历都计入，不可见节点及重复访问照计；不等同于保留元素数或 Binder 调用数。后台原生协议未提供此数时为 `null` |
 | `packageAfter: String?` | 本步通过最终校验后，有效新观察中的前台包名；失败、未完成或没有新观察时不沿用旧包名 |
 | `satisfiedExpect: PlanCondition?` | 只有本步显式 `expect` 已在最后有效观察中核实成立才记录；没有 `expect`、仅 `wait.until`、失败或未完成时为 `null` |
+| `satisfiedUntil: PlanCondition?` | 仅 `wait` 步骤在所有等待条件与显式 `expect` 均核实成立后，记录实际执行的已绑定 `until`；编号选择器已转成字面条件。失败、未完成或调用中断后为 `null`；与 `satisfiedExpect` 分开，不进入 JSON 或模型文字 |
 | `targetSensitive: Boolean?` | 实际派发取得成功回执后，使用确认与派发路径中同一个 `TargetInfo` 的既有秘密字段或敏感词分类；不从请求选择器推断。没有目标、未派发、拒绝或回执失败/不明时为 `null` |
 | `inputLabel: String?` | 成功输入步骤实际目标的字段名称，不是输入内容，也不以普通元素 `label` 或请求选择器作后备。驱动没有可靠名称时为 `null` |
 
