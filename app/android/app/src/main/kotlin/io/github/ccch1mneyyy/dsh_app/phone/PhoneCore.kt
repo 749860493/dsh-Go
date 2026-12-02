@@ -141,6 +141,8 @@ class PhoneCore(
         // Only Sessions reads/writes acquisition under its registry lock; never a Core-wide grant.
         internal var borrowedMainForBackgroundOpen = false
         @Volatile internal var backgroundOpenConfirmed = false
+        // The new plan approval exited before any interpreter step could dispatch.
+        @Volatile internal var planPreflightRejected = false
         val knownApp: PhoneAppIdentity? get() = (launch?.target as? SystemTarget.Known)?.app?.identity ?: replayApp
         val knownApps: Set<PhoneAppIdentity> get() = plannedApps + listOfNotNull(knownApp)
         val borrowsMainForBackgroundOpen: Boolean get() =
@@ -648,11 +650,13 @@ class PhoneCore(
             }
             if (apps.isNotEmpty()) {
                 interrupted()?.let { stop ->
+                    call.planPreflightRejected = true
                     return Out("", error = true, decision = stop.outcome.wire,
                         planResult = PhonePlanResult(stop.outcome, stoppedAt = 1, message = stop.message))
                 }
                 val approval = safety.resolve(safety.checkPlanApps(apps), scope, owner)
                 if (approval is SafetyGate.Result.No) {
+                    call.planPreflightRejected = true
                     val out = Out(approval.message, error = true, summary = PhoneToolCatalog.RUN, decision = approval.decision)
                     return out.copy(planResult = PhonePlanResult(runtimeOutcome(out), stoppedAt = 1, message = approval.message))
                 }

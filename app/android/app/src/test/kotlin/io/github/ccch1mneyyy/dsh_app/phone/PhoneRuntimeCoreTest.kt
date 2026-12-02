@@ -244,6 +244,25 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun taskModePlanAppApprovalDoesNotWaiveLaterSensitiveOrUnlistedActions() {
+        Fixture().use { f ->
+            f.policies = f.policies.copy(confirmMode = ConfirmMode.TASK)
+            assertEquals("done", f.run(mapOf("do" to "open", "app" to "sample.app"))["outcome"])
+            f.main.nodes = listOf(button("发送"))
+            assertEquals("done", f.run(tap("发送"), tap("发送"))["outcome"])
+            f.main.packageName = "other.app"
+            f.main.nodes = listOf(button("继续"))
+            assertEquals("done", f.run(tap("继续"))["outcome"])
+            assertEquals(4, f.prompts.size)
+            assertEquals(setOf("sample.app"), f.prompts.first().appPackages)
+            assertTrue(f.prompts.drop(1).all { it.appPackages.isEmpty() })
+            assertEquals("other.app", f.prompts.last().packageName)
+            assertFalse(f.tasks.isWaived)
+            assertEquals(1, f.launchCount)
+            assertEquals(3, f.actions.size)
+        }
+    }
+
     @Test fun declinedOrStoppedAppApprovalNeverStartsThePlan() {
         for (decision in listOf(Decision.DENY, Decision.STOP, Decision.UNAVAILABLE)) Fixture().use { f ->
             f.answer = { decision }

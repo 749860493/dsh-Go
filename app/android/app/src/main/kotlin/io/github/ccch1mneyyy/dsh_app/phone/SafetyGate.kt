@@ -398,11 +398,11 @@ class SafetyGate(
             }
             Decision.ALLOW_ONCE -> if (tasks.confirmIfCurrent(owner)) Result.Go("confirmed") else stopped()
             Decision.ALLOW_APP_FOR_TASK -> {
-                // 本轮允许: record this app + kind for the rest of the turn (or waive it in 本任务免确认 mode).
+                // A plan list grants only its displayed apps. Original action cards keep the TASK waiver.
                 val policy = policies()
                 val approved = (v.request.appPackages + listOfNotNull(v.packageName))
                     .filterNot { it in policy.confirmEveryWritePackages }.toSet()
-                val waive = policy.confirmMode == ConfirmMode.TASK
+                val waive = v.request.appPackages.isEmpty() && policy.confirmMode == ConfirmMode.TASK
                 if (tasks.confirmIfCurrent(owner, packages = approved, waiveTask = waive, grant = v.grant))
                     Result.Go("confirmed-app") else stopped()
             }

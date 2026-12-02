@@ -54,16 +54,31 @@ class PhonePlanApprovalTest {
         assertTrue(f.write("com.icbc") is SafetyGate.Verdict.Refuse)
     }
 
-    @Test fun taskAndAlwaysModesKeepTheirOriginalWaiverMeaning() {
+    @Test fun taskAndAlwaysModesKeepTheirOriginalActionWaiverMeaning() {
         for (mode in listOf(ConfirmMode.TASK, ConfirmMode.ALWAYS)) {
             val f = Fixture()
             f.policies = f.policies.copy(confirmMode = mode)
-            assertTrue(f.resolve(f.safety.checkPlanApps(mapOf("example.app" to "Example"))) is SafetyGate.Result.Go)
+            assertTrue(f.resolve(f.write("example.app")) is SafetyGate.Result.Go)
             assertEquals(if (mode == ConfirmMode.TASK) 1 else 0, f.prompts.size)
             assertSame(SafetyGate.Verdict.Allow, f.write("other.app", "发送"))
             assertTrue(f.write("com.icbc") is SafetyGate.Verdict.Refuse)
             assertSame(SafetyGate.Verdict.Allow, f.safety.checkPlanApps(mapOf("new.app" to "New")))
         }
+    }
+
+    @Test fun taskModePlanApprovalGrantsOnlyTheDisplayedApplications() {
+        val f = Fixture()
+        f.policies = f.policies.copy(confirmMode = ConfirmMode.TASK)
+        val apps = linkedMapOf("one.app" to "One", "two.app" to "Two")
+        assertTrue(f.resolve(f.safety.checkPlanApps(apps)) is SafetyGate.Result.Go)
+        assertEquals(1, f.prompts.size)
+        assertEquals(apps.keys, f.prompts.single().appPackages)
+        assertTrue(apps.keys.all(f.tasks::isApproved))
+        assertFalse(f.tasks.isWaived)
+        assertSame(SafetyGate.Verdict.Allow, f.write("one.app"))
+        assertTrue(f.write("one.app", "发送") is SafetyGate.Verdict.Confirm)
+        assertTrue(f.write("other.app") is SafetyGate.Verdict.Confirm)
+        assertTrue(f.write("other.app", "发送") is SafetyGate.Verdict.Confirm)
     }
 
     @Test fun allowOnceNeverCreatesAnApplicationGrant() {
@@ -80,7 +95,7 @@ class PhonePlanApprovalTest {
         val request = f.prompts.last()
         val content = PromptContent(PromptKind.NATIVE_CONFIRM, request.sentence, request)
         assertEquals(listOf(PromptChoice.ALLOW_APP, PromptChoice.REJECT), content.choices)
-        assertEquals(content.choices, content.notificationChoices)
+        assertEquals(listOf(PromptChoice.OPEN, PromptChoice.REJECT), content.notificationChoices)
     }
 
     @Test fun aLateBatchAnswerCannotAuthorizeTheReplacementTask() {

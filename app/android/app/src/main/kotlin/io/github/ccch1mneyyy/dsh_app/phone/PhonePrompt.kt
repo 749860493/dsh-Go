@@ -73,8 +73,11 @@ data class PromptContent(
         }
     }
 
-    /** Notification slots: the same choices, minus the visual grant that only the full card offers. */
-    val notificationChoices: List<PromptChoice> get() = choices.filterNot { it == PromptChoice.ALLOW_VISUAL }
+    /** A plan's app list may be clipped by notifications; approve it only on the full card. */
+    val notificationChoices: List<PromptChoice> get() =
+        if (kind == PromptKind.NATIVE_CONFIRM && !native?.appPackages.isNullOrEmpty())
+            listOf(PromptChoice.OPEN, PromptChoice.REJECT)
+        else choices.filterNot { it == PromptChoice.ALLOW_VISUAL }
 }
 
 data class PromptResult(val outcome: PromptOutcome, val presented: PromptSurface, val reason: String? = null) {
@@ -198,6 +201,8 @@ class PromptTicket internal constructor(
 
     internal fun choose(p: PromptPresentation, choice: PromptChoice): Boolean {
         if (!owns(p) || !p.shown || choice !in content.choices) return false
+        if (p.surface == PromptSurface.NOTIFICATION && choice == PromptChoice.ALLOW_APP &&
+            !content.native?.appPackages.isNullOrEmpty()) return false
         val outcome = when (choice) {
             PromptChoice.ALLOW_ONCE -> PromptOutcome.ALLOW_ONCE
             PromptChoice.ALLOW_APP -> PromptOutcome.ALLOW_APP
