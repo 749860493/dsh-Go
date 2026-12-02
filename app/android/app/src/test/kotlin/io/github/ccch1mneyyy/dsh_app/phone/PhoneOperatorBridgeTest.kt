@@ -1032,8 +1032,9 @@ class PhoneOperatorBridgeTest {
         if (dispatchFirst) actionResult = ActionResult(true, "action accepted", protected)
         else driver.observation = protected
         if (denySource) afterPhysicalAction = { policies = PhonePolicies(denyPackages = listOf("example.app")) }
-        val command = if (action == "tap") mapOf("do" to "tap", "on" to mapOf("text" to "Continue"))
-            else mapOf("do" to "key", "key" to "back")
+        val command = if (action == "tap") mapOf("do" to "tap", "on" to mapOf("text" to "Continue"),
+            "expect" to mapOf("changed" to true))
+            else mapOf("do" to "key", "key" to "back", "expect" to mapOf("changed" to true))
         val child = step(id, "run", mapOf("steps" to listOf(command)))
         val plan = checkNotNull(child.nativePlanResult)
         val acknowledged = dispatchFirst && !denySource
