@@ -189,8 +189,6 @@ void main() {
   });
 
   testWidgets('an accepted write with unreadable state keeps a labelled read-only retry', (tester) async {
-    final semantics = tester.ensureSemantics();
-    addTearDown(semantics.dispose);
     final native = dismissNative();
     await pumpPhone(
       tester,
