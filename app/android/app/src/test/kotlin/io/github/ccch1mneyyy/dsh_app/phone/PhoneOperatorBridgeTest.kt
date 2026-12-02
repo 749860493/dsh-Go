@@ -986,13 +986,26 @@ class PhoneOperatorBridgeTest {
         assertTrue(toolResult(reply.get(3, TimeUnit.SECONDS)).text.contains(result.text))
     }
 
+    @Test fun queuedStartUsesTheBudgetRemainingAtDelivery() {
+        val (_, reply) = startRun()
+        val id = invocation()
+        val budget = start.get().getValue("deadlineRemainingMs") as Long
+        clock.addAndGet(budget - 190)
+        assertEquals(190L, bridge.startBudgetMs(host, id))
+        clock.addAndGet(190)
+        assertNull(bridge.startBudgetMs(host, id))
+        finish(ToolOutput("stale"))
+        assertTrue(toolResult(reply.get(3, TimeUnit.SECONDS)).isError)
+        assertEquals(0, actions.get())
+    }
+
     @Test fun pendingMainStartCannotReachAReRegisteredClientForTheSameEngine() {
         val (_, reply) = startRun()
         val id = invocation()
-        assertTrue(bridge.canDeliverStart(host, id))
+        assertNotNull(bridge.startBudgetMs(host, id))
         bridge.detach(host)
         bridge.attach(host)
-        assertFalse(bridge.canDeliverStart(host, id))
+        assertNull(bridge.startBudgetMs(host, id))
         finish(ToolOutput("stale"))
         val out = toolResult(reply.get(3, TimeUnit.SECONDS))
         assertTrue(out.isError)
@@ -1015,7 +1028,7 @@ class PhoneOperatorBridgeTest {
         assertTrue(out.text.contains("tap → ok"))
         assertTrue(out.text.contains("[2] 已保存"))
         assertFalse(out.text.contains("[1] 公开屏幕"))
-        assertFalse(bridge.canDeliverStart(host, id))
+        assertNull(bridge.startBudgetMs(host, id))
         assertEquals(1, actions.get())
     }
 
@@ -1042,7 +1055,7 @@ class PhoneOperatorBridgeTest {
         assertTrue(tasks.finish(original))
         val successor = tasks.begin() as PhoneTasks.Begin.Go
         assertNotEquals(original, successor.taskId)
-        assertFalse(bridge.canDeliverStart(host, id))
+        assertNull(bridge.startBudgetMs(host, id))
         assertTrue(step(id, "screen").isError)
         assertTrue(toolResult(reply.get(3, TimeUnit.SECONDS)).isError)
         assertTrue(tasks.isCurrent(successor.owner))
@@ -1226,6 +1239,30 @@ class PhoneOperatorBridgeTest {
         assertFalse(result.text, "private-input-field" in result.text)
         assertFalse(result.text, "输入操作已获系统确认" in result.text)
         assertTrue(result.text, "输入步骤已停止" in result.text)
+    }
+
+    @Test fun aTimedOutTapReceiptCannotRetainARevokedLabelOrInventConfirmation() {
+        workerClock = { 1L }
+        val deadline = clock.get() + PhoneCore.MAX_TOTAL_MS
+        val (_, parentReply) = startRun()
+        val id = invocation()
+        clock.set(deadline - 2)
+        decision = Decision.ALLOW_ONCE
+        actionResult = ActionResult(false, "private-button-label：本次点击已停止", deadlineReached = true)
+        afterPhysicalAction = {
+            clock.addAndGet(4)
+            policies = PhonePolicies(denyPackages = listOf("example.app"))
+        }
+        val result = step(id, "tap", mapOf("screen" to "s1", "id" to 1))
+        finish(ToolOutput("done"))
+        parentReply.get(3, TimeUnit.SECONDS)
+        assertEquals(result.text, 1, confirms.get())
+        assertEquals(result.text, deadline + 2, clock.get())
+        assertEquals(result.text, 1, actions.get())
+        assertTrue(result.text, result.isError)
+        assertFalse(result.text, "private-button-label" in result.text)
+        assertFalse(result.text, "本步动作已获系统确认" in result.text)
+        assertTrue(result.text, "本步动作已停止" in result.text)
     }
 
     @Test fun anAcknowledgedTapKeepsOnlyItsGenericReceiptAfterTheSourceIsRevoked() {

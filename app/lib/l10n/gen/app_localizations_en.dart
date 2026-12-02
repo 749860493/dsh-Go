@@ -15453,6 +15453,13 @@ class L10nEn extends L10n {
       'Task completion records could not be saved or read. Retry; this does not mean background resources were released.';
 
   @override
+  String get phoneInterruptionCorrupt =>
+      'Previous actions may already have taken effect. Rebuilding only replaces this damaged record and does not repeat any action.';
+
+  @override
+  String get phoneInterruptionRebuild => 'Rebuild record';
+
+  @override
   String phoneInterruptionHint(int count) {
     return '$count tasks were interrupted or could not save completion. Actions may already have taken effect. Check first. Acknowledging only confirms you saw this notice; it does not resume actions or prove background resources were released.';
   }
@@ -15930,6 +15937,242 @@ class L10nEn extends L10n {
 
   @override
   String get searchKwPhoneSkills => 'skills, learn, habits, how-to, saved skills';
+
+  @override
+  String get phoneSkillScriptTitle => 'Replay script';
+
+  @override
+  String phoneSkillScriptStepCount(int count) {
+    String _temp0 = intl.Intl.pluralLogic(count, locale: localeName, other: '$count steps', one: '1 step');
+    return '$_temp0';
+  }
+
+  @override
+  String get phoneSkillScriptParameters => 'Parameters';
+
+  @override
+  String get phoneSkillScriptStepsTitle => 'Steps';
+
+  @override
+  String phoneSkillScriptParamFrom(String label) {
+    return 'From the “$label” field';
+  }
+
+  @override
+  String get phoneSkillScriptNote =>
+      'This script was learned from a task you completed. A replay runs the steps in order on the phone and hands over to the model at the first step that doesn\'t match.';
+
+  @override
+  String get phoneSkillScriptRelearn =>
+      'The app has been updated since. It will be relearned the next time a replay goes off track.';
+
+  @override
+  String phoneSkillStepOpen(String app) {
+    return 'Open $app';
+  }
+
+  @override
+  String phoneSkillStepTap(String target) {
+    return 'Tap $target';
+  }
+
+  @override
+  String phoneSkillStepLongPress(String target) {
+    return 'Long-press $target';
+  }
+
+  @override
+  String phoneSkillStepType(String target, String text) {
+    return 'Type $text into $target';
+  }
+
+  @override
+  String phoneSkillStepTypeFocused(String text) {
+    return 'Type $text';
+  }
+
+  @override
+  String get phoneSkillStepSubmit => ' and submit';
+
+  @override
+  String phoneSkillStepScroll(String dir) {
+    return 'Scroll $dir';
+  }
+
+  @override
+  String phoneSkillStepKey(String key) {
+    return 'Press $key';
+  }
+
+  @override
+  String phoneSkillStepWait(String condition) {
+    return 'Wait until $condition';
+  }
+
+  @override
+  String phoneSkillStepCollect(String target) {
+    return 'Collect the items in $target';
+  }
+
+  @override
+  String phoneSkillStepCollectUntil(String target, String until) {
+    return 'Collect the items in $target until $until appears';
+  }
+
+  @override
+  String get phoneSkillStepRead => 'Read the screen';
+
+  @override
+  String get phoneSkillStepOptional => ' (if present)';
+
+  @override
+  String phoneSkillStepExpect(String condition) {
+    return 'Then: $condition';
+  }
+
+  @override
+  String phoneSkillConditionExists(String target) {
+    return '$target appears';
+  }
+
+  @override
+  String phoneSkillConditionGone(String target) {
+    return '$target disappears';
+  }
+
+  @override
+  String phoneSkillConditionApp(String app) {
+    return '$app is open';
+  }
+
+  @override
+  String get phoneSkillConditionChanged => 'the screen changes';
+
+  @override
+  String phoneSkillConditionTextEquals(String target, String text) {
+    return '$target shows $text';
+  }
+
+  @override
+  String get phoneSkillConditionOr => ' or ';
+
+  @override
+  String get phoneSkillConditionAnd => ' and ';
+
+  @override
+  String phoneSkillQuoted(String text) {
+    return '“$text”';
+  }
+
+  @override
+  String get phoneSkillTargetAny => 'a control';
+
+  @override
+  String get phoneSkillTargetFocused => 'the focused field';
+
+  @override
+  String phoneSkillTargetWithin(String target, String container) {
+    return '$target in $container';
+  }
+
+  @override
+  String phoneSkillTargetIndex(String target, int n) {
+    return '$target #$n';
+  }
+
+  @override
+  String get phoneSkillRoleButton => 'button';
+
+  @override
+  String get phoneSkillRoleInput => 'text field';
+
+  @override
+  String get phoneSkillRoleList => 'list';
+
+  @override
+  String get phoneSkillRoleTab => 'tab';
+
+  @override
+  String get phoneSkillRoleSwitch => 'switch';
+
+  @override
+  String get phoneSkillRoleCheckbox => 'checkbox';
+
+  @override
+  String get phoneSkillRoleImage => 'image';
+
+  @override
+  String get phoneSkillRoleLink => 'link';
+
+  @override
+  String get phoneSkillDirUp => 'up';
+
+  @override
+  String get phoneSkillDirDown => 'down';
+
+  @override
+  String get phoneSkillDirLeft => 'left';
+
+  @override
+  String get phoneSkillDirRight => 'right';
+
+  @override
+  String get phoneSkillKeyBack => 'Back';
+
+  @override
+  String get phoneSkillKeyHome => 'Home';
+
+  @override
+  String get phoneSkillKeyEnter => 'Enter';
+
+  @override
+  String phoneSkillConditionGroup(String text) {
+    return '($text)';
+  }
+
+  @override
+  String phoneSkillStepPageCap(int pages) {
+    String _temp0 = intl.Intl.pluralLogic(
+      pages,
+      locale: localeName,
+      other: ', up to $pages pages',
+      one: ', up to 1 page',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneSkillStepScrollIn(String target, String dir) {
+    return 'Scroll $dir in $target';
+  }
+
+  @override
+  String get phoneSkillScriptRemove => 'Stop replaying';
+
+  @override
+  String get phoneSkillScriptRemoveTitle => 'Stop replaying this skill?';
+
+  @override
+  String get phoneSkillScriptRemoveBody =>
+      'The script is removed and the skill stays; the model will do it step by step. To bring it back, use Restore previous version on the skill page.';
+
+  @override
+  String get phoneSkillScriptRemoveConfirm => 'Stop replaying';
+
+  @override
+  String get phoneSkillScriptRemoved => 'The model will now do it step by step';
+
+  @override
+  String get phoneSkillScriptRenameTitle => 'Parameter name';
+
+  @override
+  String get phoneSkillScriptRenameHint => 'The model passes the value under this name when replaying';
+
+  @override
+  String get phoneSkillScriptRenamed => 'Renamed';
+
+  @override
+  String get phoneSkillScriptGone => 'This skill no longer has a replay script.';
 
   @override
   String get phoneModeTitle => 'How DSH confirms';

@@ -14637,6 +14637,12 @@ class L10nZh extends L10n {
   String get phoneInterruptionStorageError => '无法保存或读取任务结束记录。请重试；这不表示后台资源已清理。';
 
   @override
+  String get phoneInterruptionCorrupt => '旧操作可能已经生效。重建只处理这份损坏的任务记录，不会重放操作。';
+
+  @override
+  String get phoneInterruptionRebuild => '重建记录';
+
+  @override
   String phoneInterruptionHint(int count) {
     return '有 $count 个任务中断或未能保存结束状态，操作结果可能已发生。请先核对；确认仅表示看过提示，不会恢复操作或证明后台资源已清理。';
   }
@@ -15075,6 +15081,232 @@ class L10nZh extends L10n {
 
   @override
   String get searchKwPhoneSkills => '技能、学会、熟练、沉淀、存成技能、做法';
+
+  @override
+  String get phoneSkillScriptTitle => '回放脚本';
+
+  @override
+  String phoneSkillScriptStepCount(int count) {
+    return '$count 步';
+  }
+
+  @override
+  String get phoneSkillScriptParameters => '参数';
+
+  @override
+  String get phoneSkillScriptStepsTitle => '步骤';
+
+  @override
+  String phoneSkillScriptParamFrom(String label) {
+    return '来自「$label」输入框';
+  }
+
+  @override
+  String get phoneSkillScriptNote => '脚本是从你成功做过的一次任务里学来的。回放时手机按顺序执行，哪一步对不上就停下，交给模型接着做。';
+
+  @override
+  String get phoneSkillScriptRelearn => '应用更新过。下次回放偏离时会重新学。';
+
+  @override
+  String phoneSkillStepOpen(String app) {
+    return '打开$app';
+  }
+
+  @override
+  String phoneSkillStepTap(String target) {
+    return '点$target';
+  }
+
+  @override
+  String phoneSkillStepLongPress(String target) {
+    return '长按$target';
+  }
+
+  @override
+  String phoneSkillStepType(String target, String text) {
+    return '在$target输入$text';
+  }
+
+  @override
+  String phoneSkillStepTypeFocused(String text) {
+    return '输入$text';
+  }
+
+  @override
+  String get phoneSkillStepSubmit => '并提交';
+
+  @override
+  String phoneSkillStepScroll(String dir) {
+    return '向$dir滑';
+  }
+
+  @override
+  String phoneSkillStepKey(String key) {
+    return '按$key';
+  }
+
+  @override
+  String phoneSkillStepWait(String condition) {
+    return '等到$condition';
+  }
+
+  @override
+  String phoneSkillStepCollect(String target) {
+    return '采集$target里的内容';
+  }
+
+  @override
+  String phoneSkillStepCollectUntil(String target, String until) {
+    return '采集$target里的内容，直到出现$until';
+  }
+
+  @override
+  String get phoneSkillStepRead => '读一下屏幕';
+
+  @override
+  String get phoneSkillStepOptional => '（有就做）';
+
+  @override
+  String phoneSkillStepExpect(String condition) {
+    return '应看到：$condition';
+  }
+
+  @override
+  String phoneSkillConditionExists(String target) {
+    return '出现$target';
+  }
+
+  @override
+  String phoneSkillConditionGone(String target) {
+    return '$target消失';
+  }
+
+  @override
+  String phoneSkillConditionApp(String app) {
+    return '进入$app';
+  }
+
+  @override
+  String get phoneSkillConditionChanged => '界面变化';
+
+  @override
+  String phoneSkillConditionTextEquals(String target, String text) {
+    return '$target显示为$text';
+  }
+
+  @override
+  String get phoneSkillConditionOr => '或';
+
+  @override
+  String get phoneSkillConditionAnd => '且';
+
+  @override
+  String phoneSkillQuoted(String text) {
+    return '「$text」';
+  }
+
+  @override
+  String get phoneSkillTargetAny => '某个控件';
+
+  @override
+  String get phoneSkillTargetFocused => '当前输入框';
+
+  @override
+  String phoneSkillTargetWithin(String target, String container) {
+    return '$container里的$target';
+  }
+
+  @override
+  String phoneSkillTargetIndex(String target, int n) {
+    return '第 $n 个$target';
+  }
+
+  @override
+  String get phoneSkillRoleButton => '按钮';
+
+  @override
+  String get phoneSkillRoleInput => '输入框';
+
+  @override
+  String get phoneSkillRoleList => '列表';
+
+  @override
+  String get phoneSkillRoleTab => '标签';
+
+  @override
+  String get phoneSkillRoleSwitch => '开关';
+
+  @override
+  String get phoneSkillRoleCheckbox => '勾选框';
+
+  @override
+  String get phoneSkillRoleImage => '图片';
+
+  @override
+  String get phoneSkillRoleLink => '链接';
+
+  @override
+  String get phoneSkillDirUp => '上';
+
+  @override
+  String get phoneSkillDirDown => '下';
+
+  @override
+  String get phoneSkillDirLeft => '左';
+
+  @override
+  String get phoneSkillDirRight => '右';
+
+  @override
+  String get phoneSkillKeyBack => '返回键';
+
+  @override
+  String get phoneSkillKeyHome => '主页键';
+
+  @override
+  String get phoneSkillKeyEnter => '回车';
+
+  @override
+  String phoneSkillConditionGroup(String text) {
+    return '（$text）';
+  }
+
+  @override
+  String phoneSkillStepPageCap(int pages) {
+    return '，最多翻 $pages 页';
+  }
+
+  @override
+  String phoneSkillStepScrollIn(String target, String dir) {
+    return '在$target里向$dir滑';
+  }
+
+  @override
+  String get phoneSkillScriptRemove => '不再自动回放';
+
+  @override
+  String get phoneSkillScriptRemoveTitle => '不再自动回放这个技能？';
+
+  @override
+  String get phoneSkillScriptRemoveBody => '脚本会删掉，技能留着，之后由模型一步步做。想找回，可以在技能详情里点「恢复上一版」。';
+
+  @override
+  String get phoneSkillScriptRemoveConfirm => '不再回放';
+
+  @override
+  String get phoneSkillScriptRemoved => '已改为由模型一步步做';
+
+  @override
+  String get phoneSkillScriptRenameTitle => '参数名';
+
+  @override
+  String get phoneSkillScriptRenameHint => '模型回放时用这个名字传值';
+
+  @override
+  String get phoneSkillScriptRenamed => '已改名';
+
+  @override
+  String get phoneSkillScriptGone => '这个技能已经没有回放脚本了。';
 
   @override
   String get phoneModeTitle => '选择确认方式';

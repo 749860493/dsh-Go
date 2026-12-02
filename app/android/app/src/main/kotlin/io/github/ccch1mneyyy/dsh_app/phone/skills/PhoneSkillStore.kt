@@ -194,9 +194,44 @@ internal class PhoneSkillStore(
             status = old.status.copy(needsRelearn = script != null && old.status.needsRelearn)), hash, scriptHash(old.script)))
     }
 
+    fun removeScript(name: String): PhoneSkillSaved = changeScript(existing(name), null)
+
+    fun renameScriptParameter(name: String, parameter: String, newName: String): PhoneSkillSaved {
+        val old = existing(name)
+        val source = old.script ?: invalidSkill("This skill has no replay script.")
+        val renamed = try { PhoneSkillScript.parse(source).renameParameter(parameter, newName) }
+        catch (_: IllegalArgumentException) { invalidSkill("Invalid replay script or parameter name.") }
+        return changeScript(old, renamed.toMap())
+    }
+
+    private fun changeScript(old: Record, script: Map<String, Any?>?): PhoneSkillSaved {
+        val current = saved(old)
+        val bodyHash = guestHash(old.name)
+        val previousScript = scriptHash(old.script)
+        if (bodyHash != current.fingerprint || guestHash(old.name, "script.json") != previousScript) changedSkill()
+        if (script == old.script) return current
+        return saved(commit(old.copy(script = script, updated = now(), versions = archive(old),
+            status = old.status.copy(needsRelearn = script != null && old.status.needsRelearn)), bodyHash, previousScript))
+    }
+
     fun setEnabled(name: String, on: Boolean): PhoneSkillSaved {
         val old = existing(name)
         return changeStatus(old, old.status.enable(on))
+    }
+
+    /** Replace only a proven program, after its original use and any natural use were scored. */
+    fun repairScript(read: PhoneSkillReadStamp, script: PhoneSkillScript): PhoneSkillSaved {
+        val old = existing(read.name)
+        val current = saved(old)
+        if (current.readFingerprint != read.fingerprint) changedSkill()
+        val previous = old.script?.let { PhoneSkillScript.parse(it) } ?: changedSkill()
+        if (previous.revision == Int.MAX_VALUE || script.revision != previous.revision + 1) changedSkill()
+        val bodyHash = guestHash(read.name)
+        val previousScript = scriptHash(old.script)
+        if (bodyHash != current.fingerprint || guestHash(read.name, "script.json") != previousScript) changedSkill()
+        return saved(commit(old.copy(script = script.toMap(), status = old.status.copy(needsRelearn = false),
+            updated = now(), versions = archive(old)),
+            bodyHash, previousScript))
     }
 
     fun record(name: String, outcome: String, expectedDocument: PhoneSkillDocument? = null,

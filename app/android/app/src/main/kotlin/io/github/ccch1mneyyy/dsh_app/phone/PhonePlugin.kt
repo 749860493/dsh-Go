@@ -211,12 +211,14 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
             override fun start(arguments: Map<String, Any?>, complete: (Any?) -> Unit) {
                 main.post {
                     val id = arguments.getValue("invocation") as String
-                    if (!attached || operatorClient !== this || !bridge.canDeliverStart(this, id)) {
+                    val remaining = if (attached && operatorClient === this) bridge.startBudgetMs(this, id) else null
+                    if (remaining == null) {
                         complete(null)
                         return@post
                     }
                     try {
-                        channel.invokeMethod("operatorStart", arguments, object : MethodChannel.Result {
+                        val current = arguments + ("deadlineRemainingMs" to remaining)
+                        channel.invokeMethod("operatorStart", current, object : MethodChannel.Result {
                             override fun success(value: Any?) = complete(value)
                             override fun notImplemented() = complete(null)
                             override fun error(code: String, message: String?, details: Any?) = complete(null)
@@ -308,6 +310,7 @@ class PhonePlugin : FlutterPlugin, ActivityAware, MethodChannel.MethodCallHandle
                 control.background.setBackgroundViewport(if (args != null && args.keys == setOf("preset")) args["preset"] else null)
             }
             "skills.list", "skills.get", "skills.setLearn", "skills.accept", "skills.discard", "skills.save",
+            "skills.removeScript", "skills.renameScriptParameter",
             "skills.setEnabled", "skills.restore", "skills.delete" -> control.skillsCall(call.method, call.arguments) { value ->
                 main.post { result.success(value) }
             }
