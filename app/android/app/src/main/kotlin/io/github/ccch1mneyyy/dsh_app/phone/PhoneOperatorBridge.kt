@@ -233,6 +233,18 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             if (terminal == null || restricted || confirmedOpen) {
                 activeName = null
                 rememberStep(step, result, restricted)
+                return
+            }
+            // A hard stop can win between this single native execution and delivery to Dart.
+            // Preserve its acknowledgement without asserting that the intended effect was observed.
+            val plan = result.nativePlanResult ?: return
+            val row = plan.steps.singleOrNull() ?: return
+            if (step.name == PhoneToolCatalog.RUN && !result.isError && plan.outcome == PlanOutcome.DONE &&
+                plan.stoppedAt == null && row.step == 1 && row.action == step.action && row.completed && !row.skipped) {
+                activeName = null
+                val after = plan.confirmedPostScreen()
+                receipts += if (after == null) "${row.action} → 已执行，后屏未确认" else "${row.action} → 已执行" // l10n:keep
+                after?.let(::rememberScreen)
             }
         }
 

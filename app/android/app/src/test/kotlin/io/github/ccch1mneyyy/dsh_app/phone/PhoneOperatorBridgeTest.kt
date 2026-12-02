@@ -2,6 +2,10 @@ package io.github.ccch1mneyyy.dsh_app.phone
 
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenFormat
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenInput
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.UiNode
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.UiWindow
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.WindowKind
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.Box
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeFrame
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlanResult
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
@@ -32,8 +36,17 @@ class PhoneOperatorBridgeTest {
     private val pool = Executors.newSingleThreadExecutor()
     private inner class Driver(override val screen: PhoneScreen) : PhoneDriver {
         var reportPostFrame = false
+        var tapInput = false
         private val post = ScreenSnapshot("s2", "屏幕 s2 · Example\n[2] 已保存", "Example", "example.app")
         override fun runtimeFrame(screenId: String): RuntimeFrame? {
+            if (tapInput && screenId == "s1") {
+                val box = Box(0, 0, 400, 800)
+                val button = UiNode(ref = 1, className = "android.widget.Button", text = "Continue", clickable = true, bounds = box)
+                val frame = ScreenFormat.format(ScreenInput("s1", "Example", "example.app", 400, 800, false,
+                    listOf(UiWindow(1, WindowKind.APP, "example.app", null, box, UiNode(bounds = box, children = listOf(button))))))
+                val snapshot = ScreenSnapshot("s1", frame.text, "Example", "example.app")
+                return RuntimeFrame(snapshot, frame, frame.elements.map { it.observationKey }, true)
+            }
             if (!reportPostFrame || screenId != post.id) return null
             val formatted = ScreenFormat.format(ScreenInput(post.id, "Example", "example.app", 400, 800, false, emptyList()))
             return RuntimeFrame(post, formatted, emptyList(), true)
@@ -596,6 +609,54 @@ class PhoneOperatorBridgeTest {
         assertEquals(true, start.get()["supportsTargetSensitivity"])
         finish(ToolOutput("done"))
         assertFalse(toolResult(reply.get(3, TimeUnit.SECONDS)).isError)
+    }
+
+    @Test fun anAcknowledgedTapDuringAbortRemainsExecutedWithoutContinuingThePlan() =
+        stoppedRunReceipt(expire = false, post = true)
+
+    @Test fun anAcknowledgedKeyAtTheDeadlineKeepsExecutionSeparateFromAnUnknownPostScreen() =
+        stoppedRunReceipt(expire = true, post = false)
+
+    @Test fun anOptionalSkippedTapIsNotAnExecutedActionWhenTheDeadlineWins() =
+        stoppedRunReceipt(expire = true, post = true, skip = true)
+
+    private fun stoppedRunReceipt(expire: Boolean, post: Boolean, skip: Boolean = false) {
+        val driver = drivers.getValue(PhoneScreen.MAIN)
+        driver.tapInput = true
+        driver.reportPostFrame = post
+        decision = Decision.ALLOW_ONCE
+        val (work, reply) = startRun()
+        val id = invocation()
+        val task = sessions.all().single { it.sessionId == caller.sessionId }
+        val requested = if (post) mapOf("do" to "tap", "on" to mapOf("text" to if (skip) "absent" else "Continue"), "optional" to skip)
+            else mapOf("do" to "key", "key" to "back")
+        var deadlineReply: String? = null
+        var stoppedAfterReceipt = false
+        afterSessionChanged = {
+            val last = task.core.log.last()
+            if (!stoppedAfterReceipt && last?.tool == "run" && last.decision == "done") {
+                stoppedAfterReceipt = true
+                if (expire) {
+                    clock.addAndGet(PhoneCore.MAX_TOTAL_MS)
+                    deadlineReply = work.expire()
+                } else assertTrue(bridge.abort(host, id))
+            }
+        }
+        val child = step(id, "run", mapOf("steps" to listOf(requested)))
+        val ordinary = reply.get(3, TimeUnit.SECONDS)
+        assertTrue(stoppedAfterReceipt)
+        assertEquals(if (skip) 0 else 1, actions.get())
+        if (expire) assertNull(ordinary)
+        val handoff = toolResult(deadlineReply ?: ordinary)
+        for (out in listOf(handoff, child)) {
+            assertTrue(out.isError)
+            assertNull(out.nativePlanResult)
+            val execution = "${requested["do"]} → 已执行"
+            assertEquals(if (skip) 0 else 1, out.text.substringAfter("步骤及结果：").lineSequence().count { it.startsWith(execution) })
+            assertFalse("A stop is not proof of the requested effect", "→ done" in out.text)
+            if (!post) assertTrue("Missing post-screen must remain explicit", "后屏未确认" in out.text)
+        }
+        assertTrue(step(id, "screen").isError)
     }
 
     @Test fun runsKeepTheOriginalOwnerAndSaveTheActualActionAndPostScreenForNativeHandoff() {
