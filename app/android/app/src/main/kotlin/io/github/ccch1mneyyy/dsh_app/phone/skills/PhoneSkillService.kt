@@ -65,6 +65,7 @@ internal class PhoneSkillService(
                 if (completed.replayOnly) return emptyMap()
                 val followed = completed.followed
                 if (followed != null) {
+                    if (!completed.hasNaturalUse) return emptyMap()
                     val result = store.record(followed.name, completed.outcome, followed, completed.followedFingerprint)
                     result.change?.let { change -> event(mapOf("type" to "skillOutcome", "name" to followed.name,
                         "display" to followed.display, "state" to result.skill.status.state, "change" to change,
@@ -100,12 +101,8 @@ internal class PhoneSkillService(
         }
     }
 
-    private fun row(skill: PhoneSkillSaved) = mapOf(
-        "name" to skill.document.name, "display" to skill.document.display, "description" to skill.document.description,
-        "whenToUse" to skill.document.whenToUse, "apps" to skill.document.apps, "state" to skill.status.state,
-        "source" to skill.source, "fingerprint" to skill.fingerprint, "readFingerprint" to skill.readFingerprint,
-        "updatedAt" to skill.updatedAt,
-    )
+    private fun row(skill: PhoneSkillSaved) = skill.toMap(false) + mapOf(
+        "fingerprint" to skill.fingerprint, "readFingerprint" to skill.readFingerprint)
     private fun Map<*, *>.string(key: String) = this[key] as? String ?: invalidSkill(key)
     private fun Map<*, *>.optionalString(key: String): String? = if (containsKey(key)) string(key) else null
     private fun Map<*, *>.sections(key: String): Map<String, String>? {
