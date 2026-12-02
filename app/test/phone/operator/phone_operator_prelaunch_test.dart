@@ -172,6 +172,40 @@ void main() {
     expect(f.calls, ['open']);
   });
 
+  test('parent stop retains only the attested successful open and never runs a buffered key', () async {
+    const package = 'com.tencent.mm';
+    for (final (response, confirmed) in [
+      (const PhoneOperatorToolOutput(after, openedPackage: package), true),
+      (const PhoneOperatorToolOutput(after, openedPackage: 'other.app'), false),
+      (const PhoneOperatorToolOutput(after, isError: true, openedPackage: package), false),
+      (const PhoneOperatorToolOutput(after, readRestricted: true, openedPackage: package), false),
+      (const PhoneOperatorToolOutput('opened', openedPackage: package), false),
+      (PhoneOperatorToolOutput(after.replaceFirst('s2', 'b2'), openedPackage: package), false),
+      (const PhoneOperatorToolOutput('$after\n提示：页面元素太多', openedPackage: package), false),
+      (
+        const PhoneOperatorToolOutput(
+          '$after\n提示：这是系统权限 / 安全相关页面，DSH 只看不操作；需要的话用 handoff 交给用户。',
+          openedPackage: package,
+        ),
+        false,
+      ),
+      (const PhoneOperatorToolOutput(after, openedPackage: package, userInterjections: ['暂停']), false),
+    ]) {
+      final f = Fixture();
+      final work = f.run();
+      await f.opening.future;
+      f.server.add('{"do":"key","key":"back"}\n');
+      f.task.cancel();
+      f.release.complete(response);
+      final result = await work;
+      expect(result.completed, isFalse);
+      expect(result.reason, contains('任务已停止'));
+      expect(result.steps.single.contains('open $package → done'), confirmed);
+      if (confirmed) expect(result.screen.text, after);
+      expect(f.calls, ['open']);
+    }
+  });
+
   test('no first token is needed to reject failed, redirected, missing, truncated or wrong-plane opens', () async {
     for (final response in [
       const PhoneOperatorToolOutput(after, openedPackage: 'different.package'),
