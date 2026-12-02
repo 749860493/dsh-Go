@@ -14,6 +14,7 @@ const load = name => import(pathToFileURL(join(base, name, 'lib/index.js')));
 const { Context } = await load('cordis');
 const { NativeToolExecutor } = await load('dsh-tool-executor-native');
 const { PtcExecutor } = await load('dsh-tool-executor-ptc');
+const { executeToolBatch } = await import(pathToFileURL(join(base, 'dsh-tools/lib/types/batch.js')));
 let serial = 0;
 
 async function fixture(t, { enabled = true, supported = true, lifecycle = false, reconnect = false, extra = [], toolCallTimeoutMs } = {}) {
@@ -126,7 +127,7 @@ test('direct task start records the host caller and skipped calls never acquire 
   assert.equal('phoneRunId' in starts.at(-1).data, false);
 });
 
-test('each direct task keeps its own durable sequence across exclusive group boundaries', async t => {
+for (const implementation of ['native', 'batch module']) test(`each direct task keeps its own durable sequence across exclusive group boundaries: ${implementation}`, async t => {
   const f = await fixture(t), a = await f.create(), starts = [], results = [];
   a.ctx.on('session/event', (subject, event) => {
     if (subject !== a.session) return;
@@ -136,7 +137,9 @@ test('each direct task keeps its own durable sequence across exclusive group bou
   const calls = ['task', 'screen', 'task'].map(name => ({
     id: 'same', name: `mcp__phone__${name}`, arguments: '{"goal":"same","dispatchSeq":999}',
   }));
-  const batch = await f.native.execute({ agent: a, calls, log: { turn: 1, step: 1 }, signal: new AbortController().signal });
+  const input = { agent: a, calls, log: { turn: 1, step: 1 }, signal: new AbortController().signal };
+  const batch = implementation === 'native' ? await f.native.execute(input)
+    : await executeToolBatch(input, f.native.pipeline, () => 1);
   const peers = batch.results.map(({ result }) => {
     assert.equal(result.isError, false);
     return JSON.parse(result.value.content[0].text);
