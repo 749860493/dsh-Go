@@ -496,6 +496,7 @@ class PhoneSkillCoreTest {
         val recovery = (if (prefix) listOf("First", "Second") else listOf("First", "Second", "Third")).mapIndexed { i, label ->
             tap(label, if (i == (if (prefix) 1 else 2)) mapOf("exists" to mapOf("view_id" to id("Complete")))
                 else mapOf("app" to DeviceFrame.PACKAGE))
+        }
         val script = PhoneSkillScript.parse(mapOf("version" to 1, "revision" to 1,
             "parameters" to emptyList<Any>(), "apps" to listOf(mapOf("package" to DeviceFrame.PACKAGE)),
             "steps" to (if (prefix) listOf(tap("Start")) else emptyList()) + tap("Missing")))
