@@ -273,15 +273,25 @@ class PhoneSkillScriptCompilerTest {
     @Test fun inputMatchingStructureDoesNotRewriteOperationRoleOrApp() {
         for (value in listOf("type", "tap", "input", "a")) {
             val target = input.copy(viewId = "com.example.shop:id/query")
+            if (value == "a") {
+                assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.EMPTY_SELECTOR),
+                    compile(one(mapOf("do" to "type", "text" to value), target, PlanCondition.App("com.example.shop"), "Query")))
+                continue
+            }
             val script = ready(one(mapOf("do" to "type", "text" to value), target, PlanCondition.App("com.example.shop"), "Query"))
             val step = script.steps.single()
             assertEquals("type", step["do"])
             val on = step["on"] as Map<*, *>
             assertEquals("input", on["role"])
             assertEquals(mapOf("app" to "com.example.shop"), step["expect"])
-            if (value == "a") assertFalse(on.containsKey("view_id"))
-            else assertEquals("com.example.shop:id/query", on["view_id"])
+            assertEquals("com.example.shop:id/query", on["view_id"])
         }
+        val target = input.copy(viewId = "com.shop:id/query")
+        val step = ready(one(mapOf("do" to "type", "text" to "a"), target,
+            PlanCondition.App("com.example.shop"), "Query")).steps.single()
+        assertEquals("type", step["do"])
+        assertEquals(mapOf("view_id" to "com.shop:id/query", "role" to "input"), step["on"])
+        assertEquals(mapOf("app" to "com.example.shop"), step["expect"])
     }
 
     @Test fun normalizedEchoCannotBePersistedOrPretendToEqualTheOriginalInput() {
