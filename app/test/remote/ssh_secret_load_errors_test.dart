@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:dsh_app/remote/secret_store.dart';
+import 'package:dsh_app/state/connection_state.dart';
 import 'package:dsh_app/state/hosts_state.dart';
 import 'package:dsh_app/ui/remote/ssh_host_form.dart';
 import 'package:flutter/material.dart';
@@ -55,6 +56,7 @@ class _Secrets extends MemorySecretStore {
 class _Rig {
   final secrets = _Secrets();
   final returned = <SshHostConfig?>[];
+  int connections = 0;
 
   Future<void> mount(WidgetTester tester) async {
     usePhoneSurface(tester);
@@ -64,7 +66,13 @@ class _Rig {
     await tester.pumpWidget(
       goldenApp(
         brightness: Brightness.light,
-        overrides: [secretStoreProvider.overrideWithValue(secrets)],
+        overrides: [
+          secretStoreProvider.overrideWithValue(secrets),
+          sshTransportFactoryProvider.overrideWithValue((params, verifyHostKey) async {
+            connections++;
+            throw StateError('synthetic connection failure');
+          }),
+        ],
         home: Builder(
           builder: (context) => Scaffold(
             body: Center(
@@ -154,6 +162,13 @@ void main() {
       await tester.ensureVisible(rig.key);
       await tester.pumpAndSettle();
       await tester.enterText(rig.key, _privateKey);
+      final test = find.widgetWithText(FilledButton, '测试连接');
+      await tester.ensureVisible(test);
+      await tester.tap(test);
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pumpAndSettle();
+      expect(rig.connections, 1);
+      expect(find.textContaining('synthetic credential read failure'), findsOneWidget);
       await rig.save(tester);
       expect(find.byType(SshHostFormPage), findsOneWidget);
       expect(rig.returned, isEmpty);

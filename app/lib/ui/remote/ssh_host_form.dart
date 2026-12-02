@@ -226,7 +226,7 @@ class _SshHostFormPageState extends ConsumerState<SshHostFormPage> with FieldPas
     };
     setState(() {
       _errors = errors;
-      _formError = null;
+      if (!_editing || _secretsLoaded) _formError = null;
     });
     if (errors.isNotEmpty) {
       final first = _F.values.firstWhere(errors.containsKey);
