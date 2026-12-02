@@ -343,8 +343,15 @@ class PhoneLocalDismissTest {
             assertEquals(PlanOutcome.DENIED, result.outcome)
             assertTrue(result.steps.single().output.orEmpty().contains("row one"))
             assertTrue(result.steps.single().output.orEmpty().contains("row two"))
-            assertFalse(f.last!!.text, f.last!!.text.contains("row one"))
-            assertFalse(f.last!!.text, f.last!!.text.contains("row two"))
+            val out = checkNotNull(f.last)
+            val wire = Json.parseStrict(Json.write(McpServer.toolResult(out))) as Map<*, *>
+            val text = ((wire["content"] as List<*>).single() as Map<*, *>)["text"] as String
+            assertEquals(out.text, text)
+            val message = (Json.parseStrict(text) as Map<*, *>)["message"] as String
+            val body = checkNotNull(result.steps.single().output)
+            assertEquals(1, message.split(body).size - 1)
+            assertTrue(message, message.contains(PhoneTasks.CANCELLED_MESSAGE))
+            assertTrue(message, message.contains("Skip"))
             assertEquals("denied", f.log.last()?.decision)
         }
     }
@@ -962,8 +969,12 @@ class PhoneLocalDismissTest {
             val step = result.steps.single()
             assertTrue(step.output.orEmpty().contains("row one"))
             assertTrue(step.output.orEmpty().contains("row two"))
-            assertTrue(f.last!!.text.contains("Skip"))
-            assertFalse(f.last!!.text.contains("row one"))
+            val out = checkNotNull(f.last)
+            val wire = Json.parseStrict(Json.write(McpServer.toolResult(out))) as Map<*, *>
+            val text = ((wire["content"] as List<*>).single() as Map<*, *>)["text"] as String
+            assertEquals(out.text, text)
+            assertEquals(1, text.split(checkNotNull(step.output)).size - 1)
+            assertTrue(text, text.contains("本机关了「Skip」"))
             assertEquals("Skip", step.localActions.single().label)
         }
     }

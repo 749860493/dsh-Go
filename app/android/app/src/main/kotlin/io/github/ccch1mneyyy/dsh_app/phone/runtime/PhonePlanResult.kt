@@ -48,6 +48,8 @@ data class PlanStepResult(
     internal val targetSensitive: Boolean? = null,
     /** Name supplied by the actual input target; never the requested or entered text. */
     internal val inputLabel: String? = null,
+    /** Bound wait condition, published only after every check for that step succeeds. */
+    internal val satisfiedUntil: PlanCondition? = null,
     /** Auxiliary actions do not add user-plan steps or change their indices. */
     internal val localActions: List<LocalActionResult> = emptyList(),
 ) {
