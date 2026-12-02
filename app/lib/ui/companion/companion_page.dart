@@ -1590,7 +1590,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
 
   /// Ready to speak with [settings] (or silent when they are off).
   Future<void> _prepareVoice(CompanionVoiceSettings settings) async {
-    final current = _currentRoom();
+    // The phone's ready reply remains valid when this Page first binds its role.
+    final current = settings.source == CompanionVoiceSource.system ? () => _attachment.isAttached : _currentRoom();
     if (!current()) return;
     if (!settings.on) {
       _ttsReady = false;
@@ -1607,7 +1608,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _stage.command('quiet');
     }
     final ready = await preparing;
-    if (current()) _ttsReady = ready;
+    // A slow Host probe must not replace a newer voice's readiness.
+    if (current() && identical(ref.read(companionEffectiveVoiceProvider), settings)) _ttsReady = ready;
   }
 
   /// Reads [text] aloud when her voice is on; false when it isn't (then her
@@ -3525,7 +3527,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             label: l10n.companionMenuVoice,
             onTap: () => run(
               () => unawaited(
-                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CompanionVoicePage())),
+                Navigator.of(context)
+                    .push(MaterialPageRoute<void>(builder: (_) => CompanionVoicePage(beforePreview: _hush))),
               ),
             ),
           ),
