@@ -750,6 +750,59 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun aSuccessfulWaitReturnsTheBoundUntilInItsPrivateCoreReceipt() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to false))
+            val reference = checkNotNull(driver.latest).snapshot.id
+            val output = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to screen.name.lowercase(),
+                "steps" to listOf(mapOf("do" to "wait",
+                    "until" to mapOf("exists" to mapOf("screen" to reference, "id" to 1)),
+                    "expect" to mapOf("app" to "sample.app")))))
+            val result = checkNotNull(output.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            val receipt = result.steps.single()
+            assertNotNull(receipt.satisfiedUntil)
+            val target = (receipt.satisfiedUntil as PlanCondition.Exists).selector as PlanSelector.Literal
+            assertEquals("继续", target.text)
+            assertEquals(PlanCondition.App("sample.app"), receipt.satisfiedExpect)
+            assertEquals(3, driver.reads)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.prompts.isEmpty())
+            for (key in listOf("satisfiedUntil", "satisfied_until")) {
+                assertFalse(output.text.contains(key))
+                assertFalse(Json.write(result.toJson()).contains(key))
+                assertFalse(mcpText(output).contains(key))
+            }
+        }
+    }
+
+    @Test fun stoppingAfterACompletedWaitClearsItsPrivateUntilReceipt() {
+        Fixture().use { f ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val pool = Executors.newSingleThreadExecutor()
+            try {
+                f.afterAction = { entered.countDown(); release.await() }
+                val pending = pool.submit<ToolOutput> { f.core.call(PhoneToolCatalog.RUN,
+                    mapOf("steps" to listOf(mapOf("do" to "wait", "until" to mapOf("app" to "sample.app"),
+                        "expect" to mapOf("exists" to mapOf("text" to "继续"))), tap("继续"), tap("继续")))) }
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                f.tasks.stop("user stopped")
+                f.worker.interruptCurrent(f.tasks)
+                release.countDown()
+                val result = checkNotNull(pending.get(5, TimeUnit.SECONDS).nativePlanResult)
+                assertEquals(PlanOutcome.STOPPED, result.outcome)
+                assertEquals(2, result.stoppedAt)
+                assertEquals(2, result.steps.size)
+                assertTrue(result.steps.first().completed)
+                assertEquals(WaitedFor.EXPECT, result.steps.first().waitedFor)
+                assertTrue(result.steps.all { it.satisfiedUntil == null && it.satisfiedExpect == null })
+                assertEquals(1, f.actions.size)
+            } finally { release.countDown(); pool.shutdownNow() }
+        }
+    }
+
     @Test fun nativeStepMetadataStaysOutOfModelTextAndJson() {
         Fixture().use { f ->
             val expect = mapOf("exists" to mapOf("text" to "继续"))
