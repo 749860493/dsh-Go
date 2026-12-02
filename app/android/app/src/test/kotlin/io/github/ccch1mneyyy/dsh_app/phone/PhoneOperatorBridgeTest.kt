@@ -53,7 +53,9 @@ class PhoneOperatorBridgeTest {
     private var beforeConfirm: () -> Unit = {}
     private var locked = false
     private var afterSessionChanged: () -> Unit = {}
-    private val worker = SerialWorker("operator-test")
+    @Volatile private var workerClock: (() -> Long)? = null
+    private val worker = SerialWorker("operator-test", { workerClock?.invoke() ?: SerialWorker.now() },
+        { it.await(1000, TimeUnit.MILLISECONDS) })
     private val pool = Executors.newSingleThreadExecutor()
     private inner class Driver(override val screen: PhoneScreen) : PhoneDriver {
         var collectFrame: RuntimeFrame? = null
@@ -1092,6 +1094,39 @@ class PhoneOperatorBridgeTest {
             assertFalse(sessions.run(sessions.admit(caller), "screen", mapOf("image" to false)).isError)
             assertEquals(2, reads.get())
         } finally { release.countDown() }
+    }
+
+    @Test fun confirmationCrossingTheParentDeadlineCannotDispatchBeforeCancellationArrives() =
+        confirmationAtParentDeadline(remainingAtConfirmation = 2L, expectedActions = 0)
+
+    @Test fun confirmationWithinTheParentDeadlineStillDispatchesOnce() =
+        confirmationAtParentDeadline(remainingAtConfirmation = 20L, expectedActions = 1)
+
+    private fun confirmationAtParentDeadline(remainingAtConfirmation: Long, expectedActions: Int) {
+        // Keep the polling fallback unobserved while the authoritative admission clock advances.
+        // A positive worker time preserves Scope.userWait's waitingSince sentinel contract.
+        workerClock = { 1L }
+        val admittedAt = clock.get()
+        val (_, parentReply) = startRun()
+        val id = invocation()
+        val deadline = admittedAt + PhoneCore.MAX_TOTAL_MS
+        val confirmAt = deadline - remainingAtConfirmation
+        clock.set(confirmAt)
+        decision = Decision.ALLOW_ONCE
+        beforeConfirm = {
+            assertEquals(confirmAt, clock.get())
+            assertFalse(Thread.currentThread().isInterrupted)
+            clock.addAndGet(4L)
+        }
+        val child = step(id, "tap", mapOf("screen" to "s1", "id" to 1))
+        // Finish the in-time control normally; an expired parent still uses its real deadline check.
+        finish(ToolOutput("done"))
+        val parent = toolResult(parentReply.get(3, TimeUnit.SECONDS))
+        val diagnostic = "child: ${child.text}\nparent: ${parent.text}"
+        assertEquals(diagnostic, 1, confirms.get())
+        assertEquals(diagnostic, confirmAt + 4L, clock.get())
+        assertEquals(diagnostic, expectedActions, actions.get())
+        assertEquals(diagnostic, expectedActions == 0, parent.isError)
     }
 
     @Test fun deadlineDuringConfirmationCannotDispatchThePendingWrite() {
