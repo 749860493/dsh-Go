@@ -2,12 +2,15 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../l10n/l10n.dart';
+import '../../phone/phone_channel.dart';
 import '../../state/phone_skills_state.dart';
 import '../common/list_page_row.dart';
 import '../features/feature_kit.dart';
 import '../shell/page_frame.dart';
+import '../theme/app_icons.dart';
 import '../theme/theme.dart';
 import 'phone_skill_script_text.dart';
+import 'phone_skills_page.dart';
 import 'phone_widgets.dart';
 
 /// 回放脚本: a learned skill's script in plain words, its parameters and the
@@ -20,12 +23,34 @@ class PhoneSkillScriptPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final l10n = context.l10n;
-    final skill = ref.watch(phoneSkillDetailProvider(name)).value;
+    final detail = ref.watch(phoneSkillDetailProvider(name));
+    final skill = detail.value;
     final script = skill?.script;
     if (skill == null || script == null) {
       return AppPage.list(
         title: l10n.phoneSkillScriptTitle,
-        children: const [QuietSpinner(padding: EdgeInsets.symmetric(vertical: 32))],
+        children: [
+          // Same as the skill page: a failed load says why and offers a retry.
+          if (detail.hasError)
+            ListPageCard(
+              children: [
+                ListPageRow(
+                  icon: AppIcons.error,
+                  title: switch (detail.error) {
+                    final PhoneSkillException e => skillErrorText(context, e),
+                    _ => l10n.phoneSkillErrorUnavailable,
+                  },
+                  titleMaxLines: 3,
+                  trailing: TextButton(
+                    onPressed: () => ref.invalidate(phoneSkillDetailProvider(name)),
+                    child: Text(l10n.commonRetry),
+                  ),
+                ),
+              ],
+            )
+          else
+            const QuietSpinner(padding: EdgeInsets.symmetric(vertical: 32)),
+        ],
       );
     }
     final packages = {
