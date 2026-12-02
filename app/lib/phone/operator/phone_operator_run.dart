@@ -209,17 +209,15 @@ Future<PhoneOperatorStepResult> _runOne(
         return PhoneOperatorStepResult(
           read.outcome,
           read.screen,
-          detail: [
-            if (read.detail.isNotEmpty) read.detail,
-            if (read.outcome == PhoneOperatorOutcome.stopped && actionConfirmed && risk) effectNotice,
-          ].join('\n'),
+          detail: [if (read.detail.isNotEmpty) read.detail, if (actionConfirmed && risk) effectNotice].join('\n'),
           data: read.withholdCollected ? null : data,
           withholdCollected:
               read.withholdCollected ||
               read.outcome == PhoneOperatorOutcome.sensitive ||
               read.outcome == PhoneOperatorOutcome.denied,
-          actionConfirmed: read.outcome == PhoneOperatorOutcome.stopped && actionConfirmed,
-          effectUnverified: read.outcome == PhoneOperatorOutcome.stopped && actionConfirmed && risk,
+          sourceReadDenied: read.sourceReadDenied,
+          actionConfirmed: actionConfirmed,
+          effectUnverified: actionConfirmed && risk,
         );
       }
       final observed = read.screen;
@@ -261,6 +259,15 @@ Future<PhoneOperatorStepResult> _runOne(
           condition is! Map<String, Object?> ||
           !_matches(condition, after, before) ||
           !_newExpectedState(condition, after, before)) {
+        if (actionConfirmed) {
+          return PhoneOperatorStepResult(
+            PhoneOperatorOutcome.unknown,
+            screen,
+            detail: effectNotice,
+            actionConfirmed: true,
+            effectUnverified: true,
+          );
+        }
         return unknown();
       }
     }
