@@ -560,17 +560,19 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
                     onTap: () => _push(const PhoneSelfCheckPage()),
                   ),
                   if (state.policies?.autoDismissEnabled case final dismiss?)
-                    ListPageRow(
-                      icon: AppIcons.close,
-                      title: l10n.phoneAutoDismissTitle,
-                      subtitle: l10n.phoneAutoDismissSummary,
-                      subtitleMaxLines: 3,
-                      trailing: Switch(
-                        key: const ValueKey('phone-auto-dismiss-switch'),
-                        value: dismiss,
-                        onChanged: feelToggle(_dismissSaving ? null : (value) => unawaited(_setAutoDismiss(value))),
+                    MergeSemantics(
+                      child: ListPageRow(
+                        icon: AppIcons.close,
+                        title: l10n.phoneAutoDismissTitle,
+                        subtitle: l10n.phoneAutoDismissSummary,
+                        subtitleMaxLines: 3,
+                        trailing: Switch(
+                          key: const ValueKey('phone-auto-dismiss-switch'),
+                          value: dismiss,
+                          onChanged: feelToggle(_dismissSaving ? null : (value) => unawaited(_setAutoDismiss(value))),
+                        ),
+                        chevron: false,
                       ),
-                      chevron: false,
                     ),
                 ],
               ),
