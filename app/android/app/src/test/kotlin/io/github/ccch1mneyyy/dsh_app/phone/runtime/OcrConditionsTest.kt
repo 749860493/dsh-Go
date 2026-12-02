@@ -1,11 +1,131 @@
 package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
 import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
+import io.github.ccch1mneyyy.dsh_app.phone.VisualBounds
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
 import org.junit.Assert.*
 import org.junit.Test
 
 class OcrConditionsTest {
+    /** The real formatter produces a V line when downscaling leaves no integer hit point. */
+    private fun recognizedFrame(id: String, vararg lines: LocalOcrResult.Line): RuntimeFrame {
+        val native = ScreenFormat.format(ScreenInput(id, "Sample", "sample.app", 2, 2, false,
+            listOf(UiWindow(1, WindowKind.APP, "sample.app", null, Box(0, 0, 2, 2),
+                UiNode(bounds = Box(0, 0, 2, 2))))))
+        val ocr = LocalOcrVisual.format(LocalOcrResult.Recognized(lines.toList()), 2, 2,
+            VisualBounds(0, 0, 2, 2), ImageGeometry(0, 0, .5f, .5f, 1, 1))
+            .numbered(1, 1, "sample.app")
+        val text = native.text + "\n" + ocr.text
+        return RuntimeFrame(ScreenSnapshot(id, text, "Sample", "sample.app"),
+            ocr.appendTo(native, text), emptyList(), complete = true)
+    }
+
+    private fun visual(text: String) = LocalOcrResult.Line(text, 0, 0, 1, 1)
+    private fun readOnly(text: String) = LocalOcrResult.Line(text, 1, 1, 2, 2)
+
+    private class HistoryHost(publicFrames: List<RuntimeFrame>) : RuntimeHost {
+        val remainingFrames = java.util.ArrayDeque(publicFrames)
+        var reads = 0
+        var waits = 0
+        var time = 0L
+        val checks = mutableListOf<ConditionCheck>()
+        override fun nowMs() = time
+        override fun check(): RuntimeStop? = null
+        override fun observe(): RuntimeDispatch {
+            reads++
+            time++
+            return RuntimeDispatch(frame = remainingFrames.removeFirst(), waitEventCount = 0, treeNodeVisits = 1)
+        }
+        override fun reference(screenId: String): RuntimeFrame? = null
+        override fun dispatch(action: PlanAction, frame: RuntimeFrame?, target: ScreenElement?, wait: RuntimeWait): RuntimeDispatch =
+            error("read/wait must not dispatch input")
+        override fun await(frame: RuntimeFrame, wait: RuntimeWait): RuntimeDispatch {
+            waits++
+            // This accepted private sample has complete native coverage, but performs no OCR.
+            val native = RuntimeFrame(frame.snapshot.copy(id = "s0", text = "native sample"),
+                FormattedScreen("native sample", emptyList(), 0, true, emptySet(), 0),
+                emptyList(), complete = true)
+            val check = checkNotNull(wait.condition).invoke(native)
+            checks += check
+            time += 10
+            return RuntimeDispatch(frame = native, waitMs = 10,
+                waitedFor = if (check == ConditionCheck.Pending) WaitedFor.TIMEOUT else WaitedFor.EXPECT,
+                waitEventCount = 0, treeNodeVisits = 1)
+        }
+    }
+
+    @Test fun currentReadOnlyOcrTextPreventsAnUnqualifiedGoneWithoutCreatingATarget() {
+        val current = recognizedFrame("s1", readOnly("Footer"))
+        assertTrue(current.snapshot.text.contains("V1 \"Footer\""))
+        assertFalse(current.snapshot.text.contains("point="))
+        assertTrue(current.formatted.elements.isEmpty())
+        assertTrue(current.complete)
+        assertEquals(0, current.formatted.hidden)
+        val bare = PlanSelector.Literal(text = "Footer")
+        assertEquals(SelectorResolution.NotFound, PhoneSelector.resolve(bare, current.formatted))
+        assertEquals(ConditionCheck.Pending, RuntimeConditions.check(PlanCondition.Exists(bare), current, null))
+        assertEquals(listOf(ConditionCheck.Pending, ConditionCheck.Pending), listOf(null, 0).map { index ->
+            RuntimeConditions.check(PlanCondition.Gone(bare.copy(index = index)), current, null)
+        })
+    }
+
+    @Test fun unrelatedNumberedOcrCannotMakeAVisibleReadOnlyTextGoneInThePublicPrecheck() {
+        val current = recognizedFrame("s1", visual("Unrelated"), readOnly("Footer"))
+        assertEquals(listOf("Unrelated"), current.formatted.elements.map { it.label })
+        assertTrue(current.snapshot.text.contains("V2 \"Footer\""))
+        val host = HistoryHost(listOf(current))
+        val result = PhoneInterpreter(host).run(PhonePlan(listOf(PlanStep(
+            PlanAction.Wait(PlanCondition.Gone(PlanSelector.Literal(text = "Footer"))), timeoutMs = 10))), { 1000 - host.time })
+        assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+        assertEquals(1, host.reads)
+        assertEquals(1, host.waits)
+        assertEquals(listOf(ConditionCheck.Pending), host.checks)
+    }
+
+    private fun historyResult(first: RuntimeFrame, last: RuntimeFrame,
+                              selector: PlanSelector = PlanSelector.Literal(text = "Continue")): Pair<PhonePlanResult, HistoryHost> {
+        val host = HistoryHost(listOf(first, recognizedFrame("s2"), last))
+        val result = PhoneInterpreter(host).run(PhonePlan(listOf(
+            PlanStep(PlanAction.Read), PlanStep(PlanAction.Read),
+            PlanStep(PlanAction.Wait(PlanCondition.Gone(selector)), timeoutMs = 10))), { 1000 - host.time })
+        return result to host
+    }
+
+    @Test fun interveningReadsCannotEraseTheTargetOcrOriginBeforeNativePolling() {
+        val (result, host) = historyResult(recognizedFrame("s1", visual("Continue")), recognizedFrame("s3"))
+        assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+        assertEquals(3, result.stoppedAt)
+        assertEquals(3, host.reads)
+        assertEquals(1, host.waits)
+        assertEquals(listOf(ConditionCheck.Pending), host.checks)
+    }
+
+    @Test fun interveningReadsCannotEraseTheTargetOcrOriginBeforeThePublicPrecheck() {
+        val (result, host) = historyResult(recognizedFrame("s1", visual("Continue")),
+            recognizedFrame("s3", visual("Unrelated")))
+        assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+        assertEquals(3, result.stoppedAt)
+        assertEquals(3, host.reads)
+        assertEquals(1, host.waits)
+        assertEquals(listOf(ConditionCheck.Pending), host.checks)
+    }
+
+    @Test fun readOnlyOcrOriginAlsoSurvivesInterveningReads() {
+        val (result, host) = historyResult(recognizedFrame("s1", readOnly("Continue")), recognizedFrame("s3"))
+        assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+        assertEquals(3, host.reads)
+        assertEquals(1, host.waits)
+        assertEquals(listOf(ConditionCheck.Pending), host.checks)
+    }
+
+    @Test fun anUnrelatedOcrHistoryDoesNotRemoveNativeAbsenceEvidence() {
+        val (result, host) = historyResult(recognizedFrame("s1", visual("Unrelated")),
+            recognizedFrame("s3", visual("Other")))
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(3, host.reads)
+        assertEquals(0, host.waits)
+    }
+
     private fun frame(text: String? = null, ocr: Boolean = false, id: String = "s1", elementId: Int = 1): RuntimeFrame {
         val elements = text?.let { listOf(ScreenElement(
             id = elementId, windowId = 1, packageName = "sample.app", ref = if (ocr) -1 else 1,
