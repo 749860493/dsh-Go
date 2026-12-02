@@ -239,8 +239,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             // Preserve its acknowledgement without asserting that the intended effect was observed.
             val plan = result.nativePlanResult ?: return
             val row = plan.steps.singleOrNull() ?: return
-            val planAction = step.name == PhoneToolCatalog.RUN || step.name == PhoneToolCatalog.TAP
-            if (planAction && !result.isError && plan.outcome == PlanOutcome.DONE &&
+            if (step.name in planReceiptTools && !result.isError && plan.outcome == PlanOutcome.DONE &&
                 plan.stoppedAt == null && row.step == 1 && row.action == step.action && row.completed && !row.skipped) {
                 activeName = null
                 val after = plan.confirmedPostScreen()
@@ -419,6 +418,8 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
         private val screenHeader = Regex("""(?:\A|\n\n)(屏幕 (?:[sb]\d+ · |s\d+·))""") // l10n:keep native screen heading
         private val deltaMarker = Regex("""(?m)^（(?:与 |只列变化：其余 \d+ 项与 )[sb]\d+ 相同，编号不变）$""") // l10n:keep native digest
         private val runActions = setOf("read", "open", "tap", "type", "scroll", "key", "wait", "collect")
+        private val planReceiptTools = setOf(PhoneToolCatalog.RUN, PhoneToolCatalog.TAP, PhoneToolCatalog.TYPE,
+            PhoneToolCatalog.SCROLL, PhoneToolCatalog.KEY)
         private val stepNames = setOf("screen", "apps", "open", "tap", "type", "scroll", "key", "collect", "run")
         fun dartResult(value: Any?): ToolOutput? {
             val result = value as? Map<*, *> ?: return null

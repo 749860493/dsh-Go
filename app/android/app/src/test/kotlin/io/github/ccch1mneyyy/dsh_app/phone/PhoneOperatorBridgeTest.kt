@@ -62,7 +62,8 @@ class PhoneOperatorBridgeTest {
             return ScreenSnapshot(id, "屏幕 $id · Example\n[1] 公开屏幕", "Example", "example.app")
         }
         override fun target(screenId: String, elementId: Int) =
-            TargetInfo(screenId, elementId, "button", "Example", "example.app", "Example", false, false, false)
+            TargetInfo(screenId, elementId, if (elementId == 2) "输入框" else "button", "Example", "example.app",
+                "Example", false, false, isEditable = elementId == 2)
         override fun perform(action: PhoneAction): ActionResult { actions.incrementAndGet(); return ActionResult(true, "done", post) }
         override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?) =
             CollectResult(listOf("第一项", "第二项"), 2, "完成", ScreenSnapshot("s2",
@@ -511,15 +512,25 @@ class PhoneOperatorBridgeTest {
     }
 
     @Test fun aDirectTapReceiptIsReconciledBeforeReturningTheAbortedCall() =
-        stoppedDirectTap(Decision.ALLOW_ONCE, postFrame = true)
+        stoppedDirectWrite("tap", mapOf("screen" to "s1", "id" to 1))
 
     @Test fun aDirectTapWithoutAConfirmedPostScreenKeepsOnlyItsExecutionAtTheDeadline() =
-        stoppedDirectTap(Decision.ALLOW_ONCE, postFrame = false)
+        stoppedDirectWrite("tap", mapOf("screen" to "s1", "id" to 1), postFrame = false)
 
     @Test fun aDeniedDirectTapIsNotReportedAsExecutedWhenTheCallStops() =
-        stoppedDirectTap(Decision.DENY, postFrame = true)
+        stoppedDirectWrite("tap", mapOf("screen" to "s1", "id" to 1), answer = Decision.DENY)
 
-    private fun stoppedDirectTap(answer: Decision, postFrame: Boolean) {
+    @Test fun aDirectTypeReceiptSurvivesAbortWithoutReturningTheInput() =
+        stoppedDirectWrite("type", mapOf("screen" to "s1", "id" to 2, "text" to "sample-input"))
+
+    @Test fun aDirectScrollReceiptSurvivesAbort() =
+        stoppedDirectWrite("scroll", mapOf("screen" to "s1", "direction" to "down"), confirmations = 0)
+
+    @Test fun aDirectKeyReceiptSurvivesTheDeadlineWithoutClaimingAPostScreen() =
+        stoppedDirectWrite("key", mapOf("screen" to "s1", "key" to "back"), postFrame = false, confirmations = 0)
+
+    private fun stoppedDirectWrite(name: String, arguments: Map<String, Any?>, answer: Decision = Decision.ALLOW_ONCE,
+                                   postFrame: Boolean = true, confirmations: Int = 1) {
         val (work, reply) = startRun()
         val id = invocation()
         val record = sessions.all().single { it.sessionId == caller.sessionId }
@@ -528,7 +539,7 @@ class PhoneOperatorBridgeTest {
         var stopped = false
         var expired: String? = null
         afterSessionChanged = {
-            if (!stopped && record.core.log.last()?.tool == "tap") {
+            if (!stopped && record.core.log.last()?.tool == name) {
                 stopped = true
                 if (postFrame) assertTrue(bridge.abort(host, id))
                 else {
@@ -537,17 +548,18 @@ class PhoneOperatorBridgeTest {
                 }
             }
         }
-        val child = step(id, "tap", mapOf("screen" to "s1", "id" to 1))
+        val child = step(id, name, arguments)
         val parent = toolResult(expired ?: reply.get(3, TimeUnit.SECONDS))
         val executed = answer == Decision.ALLOW_ONCE
         assertTrue(stopped)
-        assertEquals(1, confirms.get())
+        assertEquals(confirmations, confirms.get())
         assertEquals(if (executed) 1 else 0, actions.get())
         for (output in listOf(parent, child)) {
             assertTrue(output.isError)
             assertNull(output.nativePlanResult)
+            if (name == "type") assertFalse(output.text.contains(arguments.getValue("text") as String))
             val rows = output.text.substringAfter("步骤及结果：").lineSequence()
-            assertEquals(output.text, if (executed) 1 else 0, rows.count { it.startsWith("tap → 已执行") })
+            assertEquals(output.text, if (executed) 1 else 0, rows.count { it.startsWith("$name → 已执行") })
             if (executed) {
                 assertFalse(output.text.contains("在途步骤"))
                 assertEquals(!postFrame, output.text.contains("后屏未确认"))
