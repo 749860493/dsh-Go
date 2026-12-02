@@ -61,7 +61,7 @@ class PhoneSkillObservedConditionTest {
 
     @Test fun anUnsafeDerivedLabelCanUseAnotherActuallyObservedCandidate() {
         val value = "private-query-417"
-        val privatePage = PlanCondition.Exists(PlanSelector.Literal(text = "Results for $value"))
+        val privatePage = PlanCondition.Exists(PlanSelector.Literal(text = "Results for $value", role = "text"))
         for (alternative in listOf(page, PlanCondition.Changed)) {
             for (result in compile(mapOf("do" to "type", "text" to value),
                 listOf(privatePage, alternative), resolved = input)) {
@@ -75,7 +75,7 @@ class PhoneSkillObservedConditionTest {
 
     @Test fun unsafeRequiredConditionsAndAllUnsafeCandidatesNeverFallBackToApp() {
         val value = "private-query-417"
-        val privatePage = PlanCondition.Exists(PlanSelector.Literal(text = "Results for $value"))
+        val privatePage = PlanCondition.Exists(PlanSelector.Literal(text = "Results for $value", role = "text"))
         val inputs = listOf(
             compile(mapOf("do" to "type", "text" to value, "expect" to mapOf("exists" to privatePage.selector.toJson())),
                 listOf(page, PlanCondition.Changed), privatePage, input),
