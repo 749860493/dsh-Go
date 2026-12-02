@@ -1126,22 +1126,27 @@ class PrivilegedDisplayCore internal constructor(
 
     private data class DispatchTree(val elements: List<BgNode>, val complete: Boolean, val hasSecrets: Boolean)
 
+    private fun dispatchReadPackages(packageName: String, elements: List<BgNode>): Array<String>? {
+        val sources = linkedSetOf(packageName)
+        for (element in elements) {
+            val pkg = element.packageName ?: return null
+            if (pkg.isBlank() || pkg.length > 255) return null
+            sources += pkg
+        }
+        return sources.toTypedArray()
+    }
+
     private fun attachDispatchObservation(response: Bundle, identity: PhoneAppIdentity?, tree: DispatchTree?) {
         if (identity == null || tree == null) return
         BackgroundDispatchObservation.attach(encode = encode@{
-            val sources = linkedSetOf(identity.packageName)
-            for (element in tree.elements) {
-                val pkg = element.packageName ?: return@encode null
-                if (pkg.isBlank() || pkg.length > 255) return@encode null
-                sources += pkg
-            }
+            val sources = dispatchReadPackages(identity.packageName, tree.elements) ?: return@encode null
             val payload = detailedElements(tree.elements, tree.complete).apply {
                 putInt(Proto.DISPATCH_OBSERVATION_VERSION, 1)
                 putInt(Proto.TARGET_IDENTITY_VERSION, 1)
                 putString(Proto.PKG, identity.packageName)
                 putInt(Proto.TARGET_UID, identity.uid)
                 putBoolean(Proto.DISPATCH_HAS_SECRETS, tree.hasSecrets)
-                putStringArray(Proto.DISPATCH_READ_PACKAGES, sources.toTypedArray())
+                putStringArray(Proto.DISPATCH_READ_PACKAGES, sources)
             }
             payload.takeIf { Bundles.marshal(it).size <= BackgroundTree.DETAIL_PARCEL_BYTES }
         }, publish = { response.putBundle(Proto.DISPATCH_OBSERVATION, it) })
@@ -1796,7 +1801,7 @@ class PrivilegedDisplayCore internal constructor(
         if (!tree.complete || tree.hasSecrets || tree.hasSensitive ||
             !observed.matches(scope, tree.visualWindow, tree.coordinateContext(), geometry, SystemClock.uptimeMillis()))
             throw Fault("targetChanged")
-        val before = detailedElements(tree.elements, tree.complete).apply {
+        var before = detailedElements(tree.elements, tree.complete).apply {
             putInt(Proto.COORDINATE_BEFORE_VERSION, 1)
             putInt(Proto.TARGET_IDENTITY_VERSION, 1)
             putString(Proto.PKG, scope.target.packageName)
@@ -1815,6 +1820,11 @@ class PrivilegedDisplayCore internal constructor(
             "long" -> injectTap(action.x, action.y, true)
             "swipe" -> injectSwipe(action.x, action.y, checkNotNull(action.x2), checkNotNull(action.y2), action.durationMs)
         }
+        BackgroundDispatchObservation.attach(encode = encode@{
+            val sources = dispatchReadPackages(scope.target.packageName, tree.elements) ?: return@encode null
+            Bundle(before).apply { putStringArray(Proto.DISPATCH_READ_PACKAGES, sources) }
+                .takeIf { Bundles.marshal(it).size <= BackgroundTree.DETAIL_PARCEL_BYTES }
+        }, publish = { before = it })
         response.putBundle(Proto.COORDINATE_BEFORE, before)
         sleepChecked(250)
         observeAfterAction(pkg, request, response, coordinatePost = observed)

@@ -27,10 +27,7 @@ internal object BackgroundDispatchObservation {
         if (overflow !in 0..600) return false
         val count = (value(Proto.COUNT) as? Int)?.takeIf { it in 0..600 } ?: return false
         if (count + overflow > 600) return false
-        val sources = value(Proto.DISPATCH_READ_PACKAGES) as? Array<*> ?: return false
-        if (sources.isEmpty() || sources.size > 601 ||
-            sources.any { it !is String || it.isBlank() || it.length > 255 } ||
-            expected.packageName !in sources) return false
+        if (readPackages(expected.packageName, value(Proto.DISPATCH_READ_PACKAGES)) == null) return false
         for (key in listOf(Proto.A_ROLE, Proto.A_LABEL, Proto.A_STATES, Proto.A_VIEW_ID, Proto.A_INPUT_LABEL)) {
             val array = value(key) as? Array<*> ?: return false
             val required = key == Proto.A_ROLE || key == Proto.A_LABEL || key == Proto.A_STATES
@@ -42,6 +39,14 @@ internal object BackgroundDispatchObservation {
         return true
     }
 
+    fun readPackages(expectedPackage: String, raw: Any?): Set<String>? {
+        val sources = raw as? Array<*> ?: return null
+        if (sources.isEmpty() || sources.size > 601 ||
+            sources.any { it !is String || it.isBlank() || it.length > 255 } ||
+            expectedPackage !in sources) return null
+        return sources.map { it as String }.toSet()
+    }
+
     /** No acknowledgement or malformed/missing facts means unknown. A serialized prefix
      * may prove a positive match, but cannot provide complete negative evidence. */
     fun <T> accept(wait: RuntimeWait?, expected: PhoneAppIdentity, acknowledged: Any?,
@@ -50,7 +55,7 @@ internal object BackgroundDispatchObservation {
         val before = if (acknowledged != true) null else try {
             attachment()?.takeIf { captured -> valid(expected) { key -> value(captured, key) } }?.let { captured ->
                 val observed = frame(captured)
-                val sources = (value(captured, Proto.DISPATCH_READ_PACKAGES) as Array<*>).filterIsInstance<String>().toSet()
+                val sources = checkNotNull(readPackages(expected.packageName, value(captured, Proto.DISPATCH_READ_PACKAGES)))
                 observed.copy(snapshot = observed.snapshot.copy(readPackages = sources),
                     complete = observed.complete && value(captured, Proto.TREE_COMPLETE) == true &&
                         value(captured, Proto.ELEMENT_OVERFLOW) == 0,
