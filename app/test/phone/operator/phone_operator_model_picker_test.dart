@@ -29,7 +29,7 @@ void main() {
       ),
     );
     await settle(tester);
-    await tester.tap(find.text(appL10n.viewModelSelect));
+    await tester.tap(find.text(appL10n.phoneOperatorModelTitle));
     await settle(tester);
     expect(find.text(appL10n.viewModelEnterKey), findsOneWidget);
     expect(find.byType(ProvidersPage), findsNothing);
