@@ -198,6 +198,7 @@ Future<PhoneOperatorResult> runPhoneOperator({
                     openStopNotice = result.detail;
                   }
                   if (result.outcome == PhoneOperatorOutcome.done) {
+                    context.confirmedActions.add('open');
                     heldOpen = launch.app;
                     previousRepeated = !seen.add(result.screen.identity);
                   }
