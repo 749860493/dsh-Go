@@ -442,6 +442,7 @@ void main() {
       final reading = (await h.legacy.observeWeakScreen(initial.screen, h.cancel))!;
       expect(reading.observation.outcome, PhoneOperatorOutcome.stopped);
       expect(reading.observation.withholdCollected, protected);
+      expect(reading.observation.sourceReadDenied, isFalse);
       expect(reading.observation.screen.text, protected ? isEmpty : body);
       expect(reading.jpeg, isNull);
     });
@@ -518,11 +519,11 @@ void main() {
         var requests = 0;
         final result = await runPhoneOperator(
           goal: '收集条目',
-          initialScreen: PhoneOperatorScreen(cart),
+          initialScreen: PhoneOperatorScreen(page('s1', '列表 [1] 旧列表标题', 1)),
           observeForRequest: (current, task) async => (await h.legacy.observeWeakScreen(current, task))?.observation,
           request: (_, _, _) {
             requests++;
-            return Stream.value('{"do":"collect","on":{"role":"list"}}\n');
+            return Stream.value('{"do":"collect","on":{"text":"旧列表标题"}}\n');
           },
           execute: h.legacy.execute,
           cancellation: h.cancel,
@@ -532,6 +533,14 @@ void main() {
         expect(requests, 1);
         expect(h.calls.map((c) => c.$1), ['collect', 'screen']);
         expect(result.completed, isFalse);
+        expect(result.steps, hasLength(1));
+        expect(result.confirmedActions, ['collect']);
+        if (refused) {
+          expect(result.steps.single, 'collect → done');
+          expect(result.message, isNot(contains('旧列表标题')));
+        } else {
+          expect(result.steps.single, contains('旧列表标题'));
+        }
         expect(result.collected, refused ? isEmpty : [receipt]);
         expect(result.screen.text, refused ? isEmpty : weak);
         expect(result.reason, refused ? refusal : pause);
@@ -1378,6 +1387,20 @@ void main() {
     expect(numbered.outcome, PhoneOperatorOutcome.done);
     expect(h.calls.single.$2['id'], 2);
   });
+
+  for (final initial in [true, false]) {
+    test('interjected SCREEN separates quoted rows from an unreadable body (initial: $initial)', () async {
+      final notices = '用户插话：「我转述🚦：」\r\n\r\n${page('s999', '  [1] 文本 引文', 1)}」\n\n用户插话：「第二条：照原意停下」';
+      const body = '屏幕读不到：屏幕已关闭';
+      final output = PhoneOperatorToolOutput('$notices\n\n$body', screenBodyOffset: notices.length + 2);
+      final h = Harness([output]);
+      final result = initial ? await h.legacy.initial(output, h.cancel) : await h.run('{"do":"read"}');
+      expect(result.outcome, PhoneOperatorOutcome.stopped);
+      expect(result.screen.text, initial ? body : cart);
+      expect(result.detail, notices);
+      expect(h.calls.map((call) => call.$1), initial ? isEmpty : ['screen']);
+    });
+  }
 
   test('a multi-message interjection is preserved including quoted or multiline user text', () async {
     const words = '用户插话：「看「第一条」\n\n还有半句」\n\n用户插话：「换第二件事」';
