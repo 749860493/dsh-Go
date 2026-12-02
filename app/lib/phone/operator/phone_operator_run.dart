@@ -86,14 +86,19 @@ Future<PhoneOperatorStepResult> _runOne(
         plan.containsKey('stopped_at') &&
         plan['stopped_at'] == null &&
         plan['candidates'] is List;
+    final risk =
+        step.json['submit'] == true ||
+        step.action == 'tap' && (outcome != PhoneOperatorOutcome.done || reply.targetSensitive != false);
+    const effectNotice = '动作已执行，效果未核实，勿重试';
     if (reply.userInterjected || task.isCancelled) {
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.stopped,
         screen,
-        detail: reply.userInterjected ? reply.text : '',
+        detail: [if (reply.userInterjected) reply.text, if (actionConfirmed && risk) effectNotice].join('\n'),
         data: data,
         withholdCollected: withholdCollected,
         actionConfirmed: actionConfirmed,
+        effectUnverified: actionConfirmed && risk,
       );
     }
     if (plan == null ||
@@ -167,13 +172,17 @@ Future<PhoneOperatorStepResult> _runOne(
         return PhoneOperatorStepResult(
           read.outcome,
           read.screen,
-          detail: read.detail,
+          detail: [
+            if (read.detail.isNotEmpty) read.detail,
+            if (read.outcome == PhoneOperatorOutcome.stopped && actionConfirmed && risk) effectNotice,
+          ].join('\n'),
           data: read.withholdCollected ? null : data,
           withholdCollected:
               read.withholdCollected ||
               read.outcome == PhoneOperatorOutcome.sensitive ||
               read.outcome == PhoneOperatorOutcome.denied,
           actionConfirmed: read.outcome == PhoneOperatorOutcome.stopped && actionConfirmed,
+          effectUnverified: read.outcome == PhoneOperatorOutcome.stopped && actionConfirmed && risk,
         );
       }
       final observed = read.screen;
@@ -197,7 +206,6 @@ Future<PhoneOperatorStepResult> _runOne(
     }
     if (after == null) return unknown();
     // Only the actual tap target classified by the native gate can exempt an acknowledged ordinary tap.
-    final risk = step.json['submit'] == true || step.action == 'tap' && (!done || reply.targetSensitive != false);
     if (risk && !(outcome == PhoneOperatorOutcome.notFound && matches && row['resolved'] == null)) {
       final condition = step.json['expect'];
       if (outcome != PhoneOperatorOutcome.done ||

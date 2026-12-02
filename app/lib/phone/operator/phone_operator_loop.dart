@@ -54,6 +54,7 @@ class PhoneOperatorStepResult {
     this.data,
     this.withholdCollected = false,
     this.actionConfirmed = false,
+    this.effectUnverified = false,
   });
 
   /// Use unknown for an uncertain commit. Only expectFailed/notFound allow replanning.
@@ -76,6 +77,9 @@ class PhoneOperatorStepResult {
 
   /// The native plan confirmed this action before a stop took precedence.
   final bool actionConfirmed;
+
+  /// A stopped task kept this execution without verifying the risky action's effect.
+  final bool effectUnverified;
 
   /// Stable resolved identity if the executor knows the actual target and expectation.
   final String? expectationKey;
@@ -315,8 +319,10 @@ Future<PhoneOperatorResult> runPhoneOperator({
 // Only selector/operation metadata belongs in history. Text typed into an app stays out.
 String _summary(PhoneOperatorStep step, PhoneOperatorStepResult result) {
   final target = step.json['on'] ?? step.json['app'] ?? step.json['key'] ?? step.json['dir'];
-  final outcome = result.actionConfirmed ? PhoneOperatorOutcome.done : result.outcome;
-  return '${step.action}${target == null ? '' : ' ${jsonEncode(target)}'} → ${outcome.name}'
+  final outcome = result.effectUnverified
+      ? 'acknowledged'
+      : (result.actionConfirmed ? PhoneOperatorOutcome.done : result.outcome).name;
+  return '${step.action}${target == null ? '' : ' ${jsonEncode(target)}'} → $outcome'
       '${result.detail.isEmpty ? '' : ' ${result.detail}'}';
 }
 
