@@ -1296,6 +1296,51 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun aTypedSystemStartKeepsItsNativeReceiptAndCompactSuccess() = typedSystemStartReceipt(false)
+    @Test fun aTypedSystemStartKeepsItsReceiptWhenThePostReadIsPaused() = typedSystemStartReceipt(true)
+
+    private fun typedSystemStartReceipt(pauseAfterRead: Boolean) {
+        Fixture().use { f ->
+            var originalOwner: PhoneTasks.Owner? = null
+            var started = 0
+            var settled = 0
+            f.afterLaunch = {
+                started++
+                originalOwner = checkNotNull(f.tasks.activeOwner())
+            }
+            f.afterAwaitSettled = {
+                settled++
+                if (pauseAfterRead) assertTrue(f.tasks.setPausedIfCurrent(checkNotNull(originalOwner), true))
+            }
+            val output = f.core.call(PhoneToolCatalog.RUN,
+                mapOf("steps" to listOf(mapOf("do" to "open", "app" to "sample.app"))))
+            val result = checkNotNull(output.nativePlanResult)
+            val diagnostic = output.text + "\n" + Json.write(result.toJson())
+            assertEquals(1, started)
+            assertEquals(1, f.launchCount)
+            assertEquals(1, f.main.reads)
+            assertEquals(0, f.background.reads)
+            assertEquals(1, f.prompts.size)
+            assertEquals(1, settled)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.tasks.isCurrent(checkNotNull(originalOwner)))
+            assertFalse(f.tasks.isStopped())
+            assertEquals(pauseAfterRead, f.tasks.isPaused)
+            assertEquals(pauseAfterRead, output.isError)
+            assertEquals(if (pauseAfterRead) PlanOutcome.STOPPED else PlanOutcome.DONE, result.outcome)
+            assertTrue(result.steps.single().completed)
+            assertTrue(diagnostic, result.message.orEmpty().contains("opened"))
+            if (pauseAfterRead) {
+                assertTrue(diagnostic, output.text.contains("opened"))
+                assertTrue(diagnostic, result.message.orEmpty().contains("用户已暂停本任务"))
+                assertTrue(diagnostic, output.text.contains("用户已暂停本任务"))
+            } else {
+                assertTrue(diagnostic, output.text.startsWith("完成 1 步"))
+                assertFalse(diagnostic, output.text.contains("opened"))
+            }
+        }
+    }
+
     @Test fun secondExpectationFailureDoesNotDispatchThirdStep() {
         Fixture().use { f ->
             val result = f.run(tap("继续"), tap("继续", "expect" to mapOf("exists" to mapOf("text" to "未出现"))), tap("继续"))
