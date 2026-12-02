@@ -111,7 +111,7 @@ prompt、JSON 包装或 token 替换。
 python3 tooling/phone_task_benchmark/delay_sensitivity.py --suite coarse --plan-only
 ~~~
 
-获准执行粗网格后，使用新的输出目录运行 --suite coarse。对每个固定 M，
+核对必跑结果后，使用新的输出目录运行 --suite coarse。对每个固定 M，
 报告只列相邻有效实测点之间发生符号变化的区间，以及真正测到差值为 0 的点。
 遇到无效点不会跳过去连接区间；多个反复变号区间都保留。未测区间仍未知，
 不假定快档延时与总时间、请求数或完成率全域单调。

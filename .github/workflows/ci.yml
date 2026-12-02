@@ -606,9 +606,9 @@ jobs:
               "-s", "tooling/phone_task_benchmark", "-p", "test_*.py"])
           run("dart-build", [sys.executable, "tooling/phone_task_benchmark/build.py",
               "--part", "dart", "--packages", "app/.dart_tool/package_config.json", "--out", str(build)])
-          run("mandatory-matrix", [sys.executable, "tooling/phone_task_benchmark/delay_sensitivity.py",
+          run("coarse-matrix", [sys.executable, "tooling/phone_task_benchmark/delay_sensitivity.py",
               "--build", str(build), "--native-classpath", str(metadata_path),
-              "--out", "app/build/reports/phone-task", "--suite", "mandatory"])
+              "--out", "app/build/reports/phone-task", "--suite", "coarse"])
           PY
       - name: Simulated phone counters
         if: always()

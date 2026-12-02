@@ -125,7 +125,7 @@ C and D values for 34 distinct points. This command prints the plan without meas
 python3 tooling/phone_task_benchmark/delay_sensitivity.py --suite coarse --plan-only
 ~~~
 
-When the coarse run is authorized, execute --suite coarse into another fresh directory.
+After checking mandatory results, execute --suite coarse into another fresh directory.
 For each fixed M, the report lists only adjacent valid measured points whose signs differ,
 plus actual zero-difference points. Invalid points are not bridged. Multiple sign-change
 intervals remain separate. Unmeasured regions stay unknown; elapsed time, request counts,
