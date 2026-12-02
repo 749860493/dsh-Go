@@ -27,13 +27,13 @@ class _Secrets extends MemorySecretStore {
     : super({SshSecrets.privateKeyKey(_host.id): _privateKey, SshSecrets.passphraseKey(_host.id): _passphrase});
 
   final gate = Completer<void>();
-  bool failPassphrase = false;
+  String? failedKey;
   int mutations = 0;
 
   @override
   Future<String?> read(String key) async {
     await gate.future;
-    if (failPassphrase && key == SshSecrets.passphraseKey(_host.id)) {
+    if (key == failedKey) {
       throw PlatformException(code: 'secrets_io', message: 'synthetic credential read failure');
     }
     return super.read(key);
@@ -109,7 +109,7 @@ void main() {
 
   testWidgets('a failed optional credential read cannot erase it during a name edit', (tester) async {
     final rig = _Rig();
-    rig.secrets.failPassphrase = true;
+    rig.secrets.failedKey = SshSecrets.passphraseKey(_host.id);
     rig.secrets.gate.complete();
     await rig.mount(tester);
     await rig.open(tester);
@@ -129,7 +129,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
-    rig.secrets.failPassphrase = false;
+    rig.secrets.failedKey = null;
     await rig.open(tester);
     expect(rig.text(tester, rig.key), _privateKey);
     expect(rig.text(tester, rig.passphrase), _passphrase);
@@ -139,6 +139,31 @@ void main() {
     expect(rig.secrets.values[SshSecrets.passphraseKey(_host.id)], _passphrase);
     expect(tester.takeException(), isNull);
   });
+
+  for (final failedKey in [SshSecrets.privateKeyKey(_host.id), SshSecrets.attachTokenKey(_host.id)]) {
+    testWidgets('re-entering a private key after a failed read of $failedKey cannot erase other secrets', (
+      tester,
+    ) async {
+      final rig = _Rig();
+      rig.secrets.failedKey = failedKey;
+      rig.secrets.gate.complete();
+      await rig.mount(tester);
+      await rig.open(tester);
+      expect(find.textContaining('synthetic credential read failure'), findsOneWidget);
+
+      await tester.ensureVisible(rig.key);
+      await tester.pumpAndSettle();
+      await tester.enterText(rig.key, _privateKey);
+      await rig.save(tester);
+      expect(find.byType(SshHostFormPage), findsOneWidget);
+      expect(rig.returned, isEmpty);
+      expect(rig.secrets.mutations, 0);
+      expect(rig.secrets.values[SshSecrets.privateKeyKey(_host.id)], _privateKey);
+      expect(rig.secrets.values[SshSecrets.passphraseKey(_host.id)], _passphrase);
+      expect(find.textContaining('synthetic credential read failure'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   for (final clear in [false, true]) {
     testWidgets('an optional passphrase can be ${clear ? 'explicitly cleared' : 'absent'} after a complete read', (
@@ -167,7 +192,7 @@ void main() {
 
   testWidgets('a credential read error after closing the form stays contained', (tester) async {
     final rig = _Rig();
-    rig.secrets.failPassphrase = true;
+    rig.secrets.failedKey = SshSecrets.passphraseKey(_host.id);
     await rig.mount(tester);
     await rig.open(tester);
     await tester.tap(find.byTooltip('返回'));
@@ -183,7 +208,7 @@ void main() {
 
   test('connection credential reads keep their existing partial-read behavior', () async {
     SharedPreferences.setMockInitialValues({});
-    final secrets = _Secrets()..failPassphrase = true;
+    final secrets = _Secrets()..failedKey = SshSecrets.passphraseKey(_host.id);
     secrets.gate.complete();
     final container = ProviderContainer(overrides: [secretStoreProvider.overrideWithValue(secrets)]);
     addTearDown(container.dispose);

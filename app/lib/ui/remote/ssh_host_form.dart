@@ -67,6 +67,7 @@ class _SshHostFormPageState extends ConsumerState<SshHostFormPage> with FieldPas
   late String? _keyFor = widget.existing == null ? null : '${widget.existing!.host}:${widget.existing!.port}';
   bool _obscure = true;
   bool _saving = false;
+  bool _secretsLoaded = false;
 
   /// A problem that isn't about one field (saving failed).
   String? _formError;
@@ -163,6 +164,7 @@ class _SshHostFormPageState extends ConsumerState<SshHostFormPage> with FieldPas
     }
     if (!mounted) return;
     setState(() {
+      _secretsLoaded = true;
       // Text edits (including paste and an explicit clear) win over a late
       // storage read. Selection-only changes still allow the initial load.
       if (!edited.contains(_password)) _password.text = secrets.password ?? '';
@@ -345,6 +347,7 @@ class _SshHostFormPageState extends ConsumerState<SshHostFormPage> with FieldPas
   }
 
   Future<void> _save() async {
+    if (_editing && !_secretsLoaded) return;
     FocusManager.instance.primaryFocus?.unfocus();
     final config = _draft();
     if (config == null) return;
