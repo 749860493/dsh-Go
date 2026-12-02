@@ -29,7 +29,7 @@ data class RuntimeWait(
     val timeoutMs: Long? = null,
     /** Stop waiting for Met or Ambiguous; only Pending needs another observation. */
     val condition: ((RuntimeFrame) -> ConditionCheck)? = null,
-    /** Present only for changed in an action condition; never substitute a previously published frame. */
+    /** Fresh changed baseline, or learning from an element action's existing target capture. */
     val onBeforeDispatch: ((RuntimeFrame?) -> Unit)? = null,
     /** Local plans stop on explicit protected-window or secret-field evidence already captured. */
     val stopOnSensitive: Boolean = false,

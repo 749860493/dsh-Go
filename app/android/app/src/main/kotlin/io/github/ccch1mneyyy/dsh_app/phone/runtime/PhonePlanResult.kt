@@ -54,6 +54,8 @@ data class PlanStepResult(
     internal val expectMetAtDispatch: Boolean? = null,
     /** Auxiliary actions do not add user-plan steps or change their indices. */
     internal val localActions: List<LocalActionResult> = emptyList(),
+    /** Alternatives verified in this step's final frame; discarded after script projection. */
+    internal val observedPostconditions: List<PlanCondition> = emptyList(),
 ) {
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "step" to step, "do" to action, "resolved" to resolved?.toJson(),

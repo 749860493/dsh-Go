@@ -1,7 +1,9 @@
 package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ElementKind
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillPostconditions
 
 /** Sequential execution only; physical actions and their authorization stay in the host. */
 internal class PhoneInterpreter(
@@ -171,23 +173,32 @@ internal class PhoneInterpreter(
                     action is PlanAction.Tap || action is PlanAction.Scroll || action is PlanAction.Type && !action.submit
                 }
                 var expectMetAtDispatch: Boolean? = null
+                var observedBefore: RuntimeFrame? = null
+                // MAIN element actions already capture their target immediately before dispatch.
+                // Do not ask global actions or background actions to take a new learning read.
+                val reuseBaseline = !legacy && plan.screen == PhoneScreen.MAIN &&
+                    (action is PlanAction.Tap || action is PlanAction.Type || action is PlanAction.Scroll)
                 val wait = RuntimeWait(remainingMs, step.timeoutMs,
                     condition?.let { expected -> { current: RuntimeFrame ->
                         rememberOcr(current)
                         RuntimeConditions.check(expected, current, before, selectorFrames, knownOcrSelectors)
                     } },
-                    onBeforeDispatch = if (needsDispatchBaseline) { fresh -> before = fresh; rememberOcr(fresh) } else null,
-                    onDispatchObservation = dispatchExpectation?.let { expected -> { fresh: RuntimeFrame? ->
-                        rememberOcr(fresh)
-                        expectMetAtDispatch = fresh?.let { current ->
+                    onBeforeDispatch = if (needsDispatchBaseline || reuseBaseline) { fresh ->
+                        if (needsDispatchBaseline) { before = fresh; rememberOcr(fresh) }
+                        observedBefore = fresh
+                    } else null,
+                    onDispatchObservation = if (!legacy || dispatchExpectation != null) { fresh ->
+                        if (!reuseBaseline) observedBefore = fresh
+                        if (dispatchExpectation != null) rememberOcr(fresh)
+                        expectMetAtDispatch = dispatchExpectation?.let { expected -> fresh?.let { current ->
                             when {
                                 RuntimeConditions.check(expected, current, before, selectorFrames, knownOcrSelectors) == ConditionCheck.Met -> true
                                 RuntimeConditions.check(PlanCondition.Gone(expected.selector), current, before,
                                     selectorFrames, knownOcrSelectors) == ConditionCheck.Met -> false
                                 else -> null
                             }
-                        }
-                    } })
+                        } }
+                    } else null)
                 val resolveMs = item.bindMs + host.nowMs() - started
                 check()?.let {
                     record(resolveMs)
@@ -239,7 +250,10 @@ internal class PhoneInterpreter(
                 // every required check. Failed, skipped and unacknowledged steps keep none.
                 results[results.lastIndex] = results.last().copy(
                     packageAfter = frame.takeIf { frameCurrent }?.snapshot?.packageName,
-                    satisfiedExpect = step.expect, satisfiedUntil = (action as? PlanAction.Wait)?.until, expectMetAtDispatch = expectMetAtDispatch)
+                    satisfiedExpect = step.expect, satisfiedUntil = (action as? PlanAction.Wait)?.until, expectMetAtDispatch = expectMetAtDispatch,
+                    observedPostconditions = if (legacy) emptyList() else PhoneSkillPostconditions.observe(action, resolved,
+                        (prepared.getOrNull(index + 1)?.bound as? Bound.Value<PlanStep>)?.value?.action?.let(::selector),
+                        observedBefore, frame.takeIf { frameCurrent }))
                 checkpoint()
             } catch (error: InterruptedException) {
                 if (legacy) throw error

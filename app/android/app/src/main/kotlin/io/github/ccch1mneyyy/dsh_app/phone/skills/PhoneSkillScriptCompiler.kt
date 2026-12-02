@@ -22,7 +22,7 @@ import java.util.Locale
 /** The request plan is transient input context, never a source of observed postconditions. */
 internal object PhoneSkillScriptCompiler {
     data class Run(val plan: PhonePlan, val result: PhonePlanResult,
-        val observations: Map<Int, Observation> = emptyMap())
+        val observations: Map<Int, Observation> = nativeObservations(result))
     /** Native facts consumed while the raw call is still transient. */
     data class Observation(val foregroundPackage: String? = null, val observedExpect: PlanCondition? = null,
         val selection: Selection? = null, val localPopup: Boolean = false, val inputLabel: String? = null)
@@ -79,9 +79,13 @@ internal object PhoneSkillScriptCompiler {
     internal data class InputFingerprint(val name: String, val call: Int, val steps: Set<Int>,
         val exact: ValueFingerprint, val privateValues: List<ValueFingerprint>)
 
+    private fun nativeObservations(result: PhonePlanResult) = result.steps.associate {
+        it.step to Observation(it.packageAfter, it.satisfiedExpect, inputLabel = it.inputLabel)
+    }
+
     /** Does not grant learning eligibility. Raw plans/results never escape in the returned value. */
-    fun prepareRun(plan: PhonePlan, result: PhonePlanResult, observations: Map<Int, Observation> =
-        result.steps.associate { it.step to Observation(it.packageAfter, it.satisfiedExpect, inputLabel = it.inputLabel) }): PreparedRun {
+    fun prepareRun(plan: PhonePlan, result: PhonePlanResult,
+                   observations: Map<Int, Observation> = nativeObservations(result)): PreparedRun {
         val safeResult = receiptOnly(plan, result)
         fun failed(reason: Reason) = PreparedRun(RunRecord(plan.screen, safeResult, null, reason), emptyList())
         return try {
@@ -162,8 +166,8 @@ internal object PhoneSkillScriptCompiler {
                         PlanAction.Read -> Unit
                     }
                     val observed = facts.observedExpect ?: facts.foregroundPackage?.let(PlanCondition::App)
-                        ?: reject(Reason.MISSING_OBSERVATION)
-                    put("expect", conditionMap(observed))
+                    if (observed == null && actual.observedPostconditions.isEmpty()) reject(Reason.MISSING_OBSERVATION)
+                    observed?.let { put("expect", conditionMap(it)) }
                     if (facts.localPopup) put("optional", true)
                     step.timeoutMs?.let { put("timeout_ms", it) }
                 }
@@ -171,7 +175,8 @@ internal object PhoneSkillScriptCompiler {
             val document = scriptDocument(plan.screen, steps, inputs.map { it.name },
                 labels.mapNotNull { (name, values) -> values.singleOrNull()?.let { name to it } }.toMap())
             val scan = PrivacyScan(inputs)
-            val script = sanitize(document, inputs, scan)
+            val script = sanitize(document, inputs, scan, observations = observations,
+                postconditions = results.mapValues { it.value.observedPostconditions })
             val receipts = safeResult.copy(steps = immutable(safeResult.steps.map { step ->
                 step.copy(textParameter = references[step.step to "text"])
             }))
@@ -312,8 +317,9 @@ internal object PhoneSkillScriptCompiler {
             result.steps.last().resolved != null || result.steps.last().localActions.isNotEmpty()) return null
         if (plan.steps.size == 1) return emptyList()
         val prefix = plan.copy(steps = plan.steps.dropLast(1))
+        // Repair preserves the accepted prefix exactly; new facts apply to the recovery suffix.
         val prepared = prepareRun(prefix, result.copy(outcome = PlanOutcome.DONE, stoppedAt = null,
-            steps = result.steps.dropLast(1)))
+            steps = result.steps.dropLast(1).map { it.copy(observedPostconditions = emptyList()) }))
         if (prepared.record.rejection != null || prepared.inputs.isNotEmpty() ||
             prepared.record.script?.bind(emptyMap()) != prefix) return null
         return appendPrepared(emptyList(), prepared).takeIf { it.all { row -> row.record.rejection == null } }
@@ -352,7 +358,7 @@ internal object PhoneSkillScriptCompiler {
             action = step.action.takeIf { it in ACTIONS } ?: "unknown", resolved = null,
             textParameter = if (plan.steps.getOrNull(step.step - 1)?.action is PlanAction.Type) "input_${step.step}" else null,
             output = null, packageAfter = PhoneTaskTrace.safePackage(step.packageAfter), satisfiedExpect = null, inputLabel = null,
-            satisfiedUntil = null, localActions = emptyList(),
+            satisfiedUntil = null, localActions = emptyList(), observedPostconditions = emptyList(),
         ) }))
 
     private fun literal(selector: PlanSelector): Map<String, Any?> {
@@ -383,7 +389,8 @@ internal object PhoneSkillScriptCompiler {
     private fun sanitize(document: Map<String, Any?>, inputs: List<InputFingerprint>, scan: PrivacyScan,
                          labels: Map<String, String> = (document["parameters"] as List<*>).associate {
                              objectMap(it).let { parameter -> parameter["name"] as String to parameter["label"] as String }
-                         }): PhoneSkillScript {
+                         }, observations: Map<Int, Observation>? = null,
+                         postconditions: Map<Int, List<PlanCondition>> = emptyMap()): PhoneSkillScript {
         val byName = inputs.associateBy { it.name }
         fun select(matches: List<InputFingerprint>): String {
             // The current input slot does not establish the source of another literal.
@@ -446,14 +453,18 @@ internal object PhoneSkillScriptCompiler {
             "app", "changed" -> value
             else -> reject(Reason.INVALID_INPUT)
         } }
-        val steps = (document["steps"] as List<*>).map { raw ->
+        val steps = (document["steps"] as List<*>).mapIndexed { index, raw ->
             val step = objectMap(raw)
-            step.mapValues { (key, value) -> when (key) {
+            val projected = step.filterKeys { it != "expect" }.mapValues { (key, value) -> when (key) {
                 "on" -> selector(value, actionTarget = step["do"] == "tap" || step["do"] == "type")
                 "until" -> if (step["do"] == "collect") text(value) else condition(value)
-                "expect" -> condition(value)
                 else -> value
             } }
+            val expected = if (observations == null) step["expect"]?.let(::condition)
+                else observedCondition(observations[index + 1] ?: Observation(), postconditions[index + 1].orEmpty()) {
+                    condition(conditionMap(it))
+                }
+            if (expected == null) projected else projected + ("expect" to expected)
         }
         val used = linkedSetOf<String>()
         fun references(value: Any?) {
@@ -707,7 +718,8 @@ internal object PhoneSkillScriptCompiler {
         })
         fun on(row: Entry, requested: PlanSelector?): PlanSelector? = row.result.resolved
             ?: if (requested == null) null else reject(Reason.MISSING_RESOLUTION)
-        val compiled = rows.mapIndexed { index, row ->
+        val compiled = rows.map { row ->
+            if (row.step.expect != null && row.observation.observedExpect == null) reject(Reason.MISSING_OBSERVATION)
             val step = linkedMapOf<String, Any?>("do" to row.step.action.name)
             when (val action = row.step.action) {
                 is PlanAction.Open -> when (val target = action.target) {
@@ -740,11 +752,7 @@ internal object PhoneSkillScriptCompiler {
                 }
                 PlanAction.Read -> Unit
             }
-            val observed = row.observation.observedExpect
-                ?: rows.getOrNull(index + 1)?.result?.resolved?.let(PlanCondition::Exists)
-                ?: row.observation.foregroundPackage?.let(PlanCondition::App)
-                ?: reject(Reason.MISSING_OBSERVATION)
-            step["expect"] = condition(observed)
+            step["expect"] = observedCondition(row.observation, row.result.observedPostconditions, ::condition)
             if (row.observation.localPopup) step["optional"] = true
             row.step.timeoutMs?.let { step["timeout_ms"] = it }
             step
@@ -752,6 +760,27 @@ internal object PhoneSkillScriptCompiler {
         return PhoneSkillScript.parse(mapOf("version" to 1, "revision" to 1, "screen" to screen.name.lowercase(),
             "steps" to compiled, "parameters" to bindings.map { it.parameter }.distinctBy { it.name }
                 .map { mapOf("name" to it.name, "label" to it.label) }, "apps" to apps.map { it.toMap() }))
+    }
+
+    private fun observedCondition(facts: Observation, alternatives: List<PlanCondition>,
+                                  project: (PlanCondition) -> Map<String, Any?>): Map<String, Any?> {
+        // A requested condition is never weakened, even if a derived alternative is private.
+        val required = facts.observedExpect?.let(project)
+        var unsafe: CannotCompile? = null
+        for (candidate in alternatives) {
+            val projected = try { project(candidate) } catch (failure: CannotCompile) {
+                if (failure.reason !in setOf(Reason.PRIVATE_LITERAL, Reason.EMPTY_SELECTOR, Reason.AMBIGUOUS_PARAMETER))
+                    throw failure
+                unsafe = failure
+                continue
+            }
+            return if (required == null || candidate == facts.observedExpect) projected
+                else mapOf("all" to listOf(required, projected))
+        }
+        // An unusable observed fact is not evidence that an app-only wait is sufficient.
+        unsafe?.let { throw it }
+        return required ?: facts.foregroundPackage?.let { project(PlanCondition.App(it)) }
+            ?: reject(Reason.MISSING_OBSERVATION)
     }
 
     private fun reject(reason: Reason): Nothing = throw CannotCompile(reason)
