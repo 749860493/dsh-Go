@@ -46,6 +46,108 @@ PhoneOperatorToolOutput result(
 PhoneOperatorStep step(Map<String, Object?> json) =>
     PhoneOperatorCommand.parse(json, background: null) as PhoneOperatorStep;
 void main() {
+  test('a public effect selector failure keeps the acknowledged action and stops the buffered suffix', () async {
+    for (final condition in <Map<String, Object?>>[
+      {
+        'exists': {'view_id': 'sample:id/completed'},
+      },
+      {
+        'text_equals': {
+          'on': {'desc': 'Completed description'},
+          'text': 'Detail',
+        },
+      },
+      {
+        'exists': {
+          'text': 'Detail',
+          'in': {'role': 'list'},
+        },
+      },
+      {
+        'all': [
+          {
+            'exists': {'view_id': 'sample:id/completed'},
+          },
+          {
+            'exists': {'text': 'Detail'},
+          },
+        ],
+      },
+      {
+        'any': [
+          {
+            'exists': {'view_id': 'sample:id/completed'},
+          },
+          {
+            'exists': {'text': 'Absent'},
+          },
+        ],
+      },
+    ]) {
+      final calls = <String>[];
+      final adapter = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (name, args) async {
+          final command = (args['steps'] as List).single as Map;
+          calls.add(command['do'] as String);
+          return result('tap', detail, completed: true);
+        },
+      );
+      late PhoneOperatorStepResult observed;
+      final command = {
+        'do': 'tap',
+        'on': {'text': 'Send'},
+        'expect': condition,
+      };
+      final finish = await runPhoneOperator(
+        goal: 'Send once',
+        initialScreen: PhoneOperatorScreen(start),
+        cancellation: PhoneOperatorCancellation(),
+        maxSteps: 3,
+        timeBudget: const Duration(seconds: 2),
+        request: (_, _, _) => Stream.value('${jsonEncode(command)}\n{"do":"key","key":"home"}\n'),
+        execute: (step, current, task) async => observed = await adapter.execute(step, current, task),
+      );
+      expect(observed.outcome, PhoneOperatorOutcome.unknown, reason: '$condition');
+      expect(observed.actionConfirmed, isTrue, reason: '$condition');
+      expect(observed.effectUnverified, isTrue, reason: '$condition');
+      expect(finish.completed, isFalse);
+      expect(finish.confirmedActions, ['tap']);
+      expect(finish.steps.single, contains('acknowledged'));
+      expect(finish.message, contains('效果未核实，勿重试'));
+      expect(finish.screen.text, detail);
+      expect(calls, ['tap']);
+    }
+  });
+
+  test('an unsupported public effect never manufactures a missing native acknowledgement', () async {
+    for (final (outcome, completed) in [('done', false), ('expect_failed', true)]) {
+      var calls = 0;
+      final adapter = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (_, _) async {
+          calls++;
+          return result('tap', detail, outcome: outcome, completed: completed);
+        },
+      );
+      final observed = await adapter.execute(
+        step({
+          'do': 'tap',
+          'on': {'text': 'Send'},
+          'expect': {
+            'exists': {'view_id': 'sample:id/completed'},
+          },
+        }),
+        PhoneOperatorScreen(start),
+        PhoneOperatorCancellation(),
+      );
+      expect(observed.outcome, PhoneOperatorOutcome.unknown);
+      expect(observed.actionConfirmed, isFalse);
+      expect(observed.effectUnverified, isFalse);
+      expect(calls, 1);
+    }
+  });
+
   test('an expectation already met at dispatch cannot confirm the effect of a risky tap', () async {
     for (final fact in [true, false, null]) {
       for (final markerAppears in [true, false]) {
