@@ -90,7 +90,7 @@ class BackgroundDisplay internal constructor(
     private fun baselineCapture(): Pair<Bundle, RuntimeFrame>? {
         if (currentTarget == null) return null
         return try {
-            val response = readRuntimeResponse(invalidateOnFailure = false)
+            val response = readRuntimeResponse(invalidateOnFailure = false) ?: return null
             response to privateRuntimeFrame(response)
         }
         catch (error: InterruptedException) { Thread.currentThread().interrupt(); throw error }
@@ -891,7 +891,7 @@ class BackgroundDisplay internal constructor(
             request.putInt(Proto.RUNTIME_WAIT, 1)
     }
 
-    private fun readRuntimeResponse(invalidateOnFailure: Boolean = true, pixels: Boolean = false): Bundle {
+    private fun readRuntimeResponse(invalidateOnFailure: Boolean = true, pixels: Boolean = false, allowPending: Boolean = false): Bundle? {
         val caller = Thread.currentThread()
         val requestScope = runtimeWaits.current()?.request
         fun active() = !caller.isInterrupted && requestScope?.remainingMs?.invoke()?.let { it > 0 } != false
@@ -908,9 +908,10 @@ class BackgroundDisplay internal constructor(
             ?: if (!active()) throw InterruptedException() else throw IllegalStateException(Reasons.of("deviceUnavailable"))
         if (!active()) throw InterruptedException()
         check(mayUse() && !resourceIo.previewClosed()) { Reasons.of("deviceUnavailable") }
-        if (invalidateOnFailure) requireObservation(reply.getBoolean(Proto.OK), reply.getString(Proto.ERROR), reply.getString(Proto.ERROR_DETAIL))
-        else check(reply.getBoolean(Proto.OK)) { Reasons.of(reply.getString(Proto.ERROR), reply.getString(Proto.ERROR_DETAIL)) }
-        return reply
+        return BackgroundRuntime.observation(reply, reply.getBoolean(Proto.OK), reply.getString(Proto.ERROR), allowPending) {
+            if (invalidateOnFailure) requireObservation(reply.getBoolean(Proto.OK), reply.getString(Proto.ERROR), reply.getString(Proto.ERROR_DETAIL))
+            else check(reply.getBoolean(Proto.OK)) { Reasons.of(reply.getString(Proto.ERROR), reply.getString(Proto.ERROR_DETAIL)) }
+        }
     }
 
     private fun privateRuntimeFrame(reply: Bundle): RuntimeFrame {
@@ -937,8 +938,9 @@ class BackgroundDisplay internal constructor(
             if (reply !== observed) { observed = reply; frame = privateRuntimeFrame(reply) }
             return checkNotNull(frame)
         }
-        val waited = BackgroundRuntime.poll(initial, scope.limit(3_000), scope.request.remainingMs,
-            SystemClock::uptimeMillis, Thread::sleep, { !allowed() }, read = { readRuntimeResponse(pixels = pixels) },
+        val waited = BackgroundRuntime.poll(initial, BackgroundRuntime.postReadLimit(scope, 3_000), scope.request.remainingMs,
+            SystemClock::uptimeMillis, Thread::sleep, { !allowed() },
+            read = { readRuntimeResponse(pixels = pixels, allowPending = scope.request.condition != null) },
             condition = scope.request.condition?.let { condition -> { reply -> condition(frame(reply)) } },
             firstMs = action?.firstMs ?: 250L,
             same = { a, b -> BackgroundRuntime.same(privateRuntimeFrame(a), frame(b)) },

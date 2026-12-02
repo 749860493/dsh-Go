@@ -9,6 +9,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.ConditionCheck
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanCandidate
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeFrame
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeDriverWait
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWait
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWaitClock
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeWaiter
@@ -85,9 +86,21 @@ internal object BackgroundRuntime {
     data class Poll<T>(val value: T?, val waitMs: Long, val waitedFor: WaitedFor,
                        val candidates: List<PlanCandidate> = emptyList())
 
+    /** timeout_ms bounds a condition; unconditional settling only uses the call's budget. */
+    fun postReadLimit(scope: RuntimeDriverWait.Scope, defaultMs: Long): Long =
+        if (scope.request.condition != null) scope.limit(defaultMs)
+        else minOf(defaultMs, scope.request.remainingMs()).coerceAtLeast(0)
+
+    /** The driver supplies its existing invalidation/error behavior for rejected observations. */
+    fun <T> observation(value: T, ok: Boolean, code: String?, allowPending: Boolean, validate: () -> Unit): T? {
+        if (allowPending && !ok && code == Proto.FRAME_NOT_READY) return null
+        validate()
+        return value
+    }
+
     /** No event source exists on this wire: timed samples keep a constant event cursor. */
     fun <T> poll(initial: T?, timeoutMs: Long, remainingMs: () -> Long, nowMs: () -> Long,
-                 sleep: (Long) -> Unit, cancelled: () -> Boolean, read: () -> T,
+                 sleep: (Long) -> Unit, cancelled: () -> Boolean, read: () -> T?,
                  condition: ((T) -> ConditionCheck)? = null, firstMs: Long = 250,
                  ready: (T) -> Boolean = { true }, same: (T, T) -> Boolean = { a, b -> a == b },
                  changed: (T) -> Boolean = { false }): Poll<T> {
@@ -104,6 +117,7 @@ internal object BackgroundRuntime {
             }
         }
         var value = initial
+        var lastValue = initial
         var firstRead = true
         var samplePending = false
         var checked: ConditionCheck? = null
@@ -113,7 +127,8 @@ internal object BackgroundRuntime {
                 samplePending = firstRead && value != null
                 if ((!firstRead || value == null) && nowMs() < deadline) {
                     value = read()
-                    samplePending = true
+                    samplePending = value != null
+                    if (value != null) lastValue = value
                 }
                 firstRead = false
                 value
@@ -126,7 +141,9 @@ internal object BackgroundRuntime {
                 samplePending = false
                 checked != ConditionCheck.Pending
             } }, fixedFallback = true)
-        return Poll(result.value, result.waitMs, result.waitedFor,
+        // A missing sample cannot prove a condition or stability. Retain the last actual
+        // observation only for the result, never as a replacement sample in the waiter.
+        return Poll(lastValue, result.waitMs, result.waitedFor,
             (checked as? ConditionCheck.Ambiguous)?.candidates.orEmpty())
     }
 }
