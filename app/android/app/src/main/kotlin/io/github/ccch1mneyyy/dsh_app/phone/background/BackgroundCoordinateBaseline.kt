@@ -29,10 +29,13 @@ internal object BackgroundCoordinateBaseline {
      * but its facts were captured before injection; this is comparison evidence, not admission. */
     fun <T> accept(wait: RuntimeWait?, expected: PhoneAppIdentity, attachment: () -> T?,
                    value: (T, String) -> Any?, frame: (T) -> RuntimeFrame) {
-        val accept = wait?.onBeforeDispatch ?: return
+        val active = wait?.onBeforeDispatch
+        val passive = wait?.onDispatchObservation
+        if (active == null && passive == null) return
         val before = try {
             attachment()?.takeIf { captured -> valid(expected) { key -> value(captured, key) } }?.let(frame)
         } catch (error: InterruptedException) { throw error } catch (_: Exception) { null }
-        accept(before)
+        active?.invoke(before)
+        passive?.invoke(before)
     }
 }
