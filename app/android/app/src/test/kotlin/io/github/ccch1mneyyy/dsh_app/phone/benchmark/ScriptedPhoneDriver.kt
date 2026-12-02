@@ -274,8 +274,10 @@ internal class ScriptedPhoneDriver(
         val changed = after.changedFrom(before)
         val note = ScreenVerdict.note(comparable, changed, after.keyboardChange(before),
             action is PhoneAction.Scroll, clock.eventCount != since)
-        val text = ScreenDigest.text(previous.id, previous.formatted, current.id, current.formatted,
-            comparable && after.sameContext(before) && captured.keyboard == previous.frame.keyboard, changed)
+        // Like MainScreenDriver, private plan captures cannot become the caller's delta baseline.
+        val text = if (runtimeWaits.current()?.request?.fullResultScreen == true) current.formatted.text
+            else ScreenDigest.text(previous.id, previous.formatted, current.id, current.formatted,
+                comparable && after.sameContext(before) && captured.keyboard == previous.frame.keyboard, changed)
         // Keep the synthetic receipt explicit; character counts are for this fixture's output.
         return ActionResult(true, "Fixture $tool accepted. $note", snapshot(current, text), screenChanged = changed)
     }

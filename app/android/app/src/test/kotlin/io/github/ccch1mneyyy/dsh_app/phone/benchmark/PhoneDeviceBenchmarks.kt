@@ -42,9 +42,9 @@ internal class ScriptedPhoneModel {
         return args
     }
 
-    fun requestPlan(steps: List<ModelStep>): Map<String, Any?> {
+    fun requestPlan(steps: List<ModelStep>, strategy: BenchmarkPlanStrategy = BenchmarkPlanStrategy.ACTIONS_ONLY): Map<String, Any?> {
         calls++
-        return mapOf("steps" to steps.map(PhonePlanRequests::action))
+        return mapOf("steps" to steps.map { PhonePlanRequests.action(it, strategy) })
     }
 
     fun receive(output: ToolOutput, step: ModelStep) {
@@ -124,7 +124,7 @@ internal object PhoneDeviceBenchmarks {
                 fixture.clock.advance(request.steps.first().thinkMs, "main_model")
                 val (tool, args) = when (request) {
                     is BenchmarkRequest.Single -> request.step.tool to model.request(request.step)
-                    is BenchmarkRequest.Plan -> PhoneToolCatalog.RUN to model.requestPlan(request.steps)
+                    is BenchmarkRequest.Plan -> PhoneToolCatalog.RUN to model.requestPlan(request.steps, request.strategy)
                 }
                 val output = fixture.core.call(tool, args)
                 if (request is BenchmarkRequest.Plan) {
@@ -312,11 +312,20 @@ internal object PhoneDeviceBenchmarks {
 }
 
 fun main(args: Array<String>) {
-    require(args.toSet().size == args.size && args.all { it in setOf("--events", "--runtime", "--plans", "--time-accounting") })
-    require("--plans" !in args || "--runtime" in args) { "The plan comparison uses the runtime wait policy" }
+    require(args.toSet().size == args.size && args.all {
+        it in setOf("--events", "--runtime", "--plans", "--read-plans", "--time-accounting")
+    })
+    require("--plans" !in args || "--read-plans" !in args) { "Choose one plan strategy" }
+    require(("--plans" !in args && "--read-plans" !in args) || "--runtime" in args) {
+        "The plan comparison uses the runtime wait policy"
+    }
     val policy = if ("--runtime" in args) BenchmarkWaitPolicy.RUNTIME else BenchmarkWaitPolicy.BASELINE
     val rows = PhoneDeviceBenchmarks.scenarios().map {
-        val requests = if ("--plans" in args) PhonePlanRequests.batch(it.model) else PhonePlanRequests.single(it.model)
+        val requests = when {
+            "--read-plans" in args -> PhonePlanRequests.batch(it.model, BenchmarkPlanStrategy.READS_AND_ACTIONS)
+            "--plans" in args -> PhonePlanRequests.batch(it.model)
+            else -> PhonePlanRequests.single(it.model)
+        }
         PhoneDeviceBenchmarks.run(it, policy, requests)
     }
     print(if ("--time-accounting" in args) Json.write(rows.associate { it.scenario to it.timeAccountingMs })
