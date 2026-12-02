@@ -356,16 +356,16 @@ List<Map<String, Object?>> scenarioPlan(
         ];
       if (!screen.first &&
           screen.unique('文本 Loading') &&
-          screen.completed('tap') == 1 &&
-          screen.completed('read') == 0) {
+          screen.completed('tap') == 1) {
+        // Each observation is a separate real read, followed by another provider
+        // request. No predicted arrival time or hidden next frame is consulted.
         return [
-          {
-            'do': 'read',
-            'expect': {'exists': _selector('Search results', 'text')},
-          },
+          {'do': 'read'},
         ];
       }
-      if (!screen.first && screen.unique('文本 Search results'))
+      if (!screen.first &&
+          screen.completed('read') > 0 &&
+          screen.unique('文本 Search results'))
         return screen.finish(screen.one('文本 Search results'));
     case 'cold-start-popup':
       if (screen.first)

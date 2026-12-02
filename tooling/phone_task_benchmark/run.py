@@ -47,11 +47,13 @@ async def scenario_run(scenario, args):
 
     report = {"scenario": scenario, "main_count_scope": "scripted_requests_not_provider_posts",
               "fast_count_scope": "production_http_client_send", "device": "scripted_fixture",
-              "flutter_codec": "NOT_RUN", "engine_socket": "NOT_RUN"}
+              "flutter_codec": "NOT_RUN", "engine_socket": "NOT_RUN",
+              "control": "persistent_loading" if args.hold_loading else "original_scenario"}
     try:
         native = await JsonPeer.start([
             args.java, "-Xmx192m", "-cp", str(args.build / "benchmark.jar"),
             "io.github.ccch1mneyyy.dsh_app.phone.benchmark.PhoneTaskBenchmarkPeer", scenario,
+            *(["--hold-loading"] if args.hold_loading else []),
         ], from_native, stderr=native_log)
         dart = await JsonPeer.start([args.dart, str(args.build / "worker.dill"), scenario], from_dart, stderr=dart_log)
         await asyncio.wait_for(ready.wait(), 15)
@@ -110,13 +112,19 @@ async def scenario_run(scenario, args):
         report["main_mcp"] = records
         raise
     finally:
-        (folder / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
-        if dart is not None:
-            await dart.close()
-        if native is not None:
-            await native.close()
-        native_log.close()
-        dart_log.close()
+        try:
+            (folder / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")
+        finally:
+            try:
+                if dart is not None:
+                    await dart.close()
+            finally:
+                try:
+                    if native is not None:
+                        await native.close()
+                finally:
+                    native_log.close()
+                    dart_log.close()
     return report
 
 
@@ -128,6 +136,7 @@ async def main():
     parser.add_argument("--baseline", type=Path, help="Use every scenario key from a baseline TSV")
     parser.add_argument("--java", default="java")
     parser.add_argument("--dart", default="dart")
+    parser.add_argument("--hold-loading", action="store_true", help="Negative control for slow-navigation only")
     args = parser.parse_args()
     args.build = args.build.resolve()
     args.out = args.out.resolve()
@@ -137,6 +146,8 @@ async def main():
         scenarios += [row["scenario"] for row in csv.DictReader(lines, delimiter="\t")]
     if not scenarios or len(set(scenarios)) != len(scenarios):
         parser.error("Provide distinct scenario keys")
+    if args.hold_loading and scenarios != ["slow-navigation"]:
+        parser.error("--hold-loading requires only --scenario slow-navigation")
     errors = []
     for scenario in scenarios:
         try:

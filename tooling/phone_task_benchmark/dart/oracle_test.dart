@@ -221,8 +221,45 @@ void main() {
     ),
   );
   _check(
-    loading.single['do'] == 'read' && loading.single.containsKey('expect'),
-    'Loading is followed by a real conditioned read, not a claimed completion',
+    loading.single['do'] == 'read' && !loading.single.containsKey('expect'),
+    'Loading triggers one real read without predicting the next frame',
+  );
+  var onlyObservedReads = true;
+  for (var reads = 1; reads <= 30; reads++) {
+    final stillLoading = scenarioPlan(
+      'slow-navigation',
+      _context(
+        'slow-navigation',
+        '屏幕 s${reads + 2} · Benchmark\n[1] 文本 Loading',
+        steps: [
+          'tap {"text":"Next page"} → done',
+          ...List.filled(reads, 'read → done'),
+        ],
+      ),
+    );
+    onlyObservedReads =
+        onlyObservedReads &&
+        stillLoading.length == 1 &&
+        stillLoading.single.length == 1 &&
+        stillLoading.single['do'] == 'read';
+  }
+  _check(
+    onlyObservedReads,
+    'Persistent Loading must never become done or replay the tap',
+  );
+  final navigationFinished = scenarioPlan(
+    'slow-navigation',
+    _context(
+      'slow-navigation',
+      '屏幕 s12 · Benchmark\n[1] 文本 Search results',
+      steps: ['tap {"text":"Next page"} → done', 'read → done'],
+    ),
+  );
+  _check(
+    navigationFinished.single['done'] == true &&
+        (navigationFinished.single['evidence'] as List).single ==
+            '[1] 文本 Search results',
+    'Only a successful current result read supplies completion evidence',
   );
   const returned =
       '{"previous_tool_result":{"tool":"handoff","is_error":false,"text":"用户已处理"}}';

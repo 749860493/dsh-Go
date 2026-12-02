@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone.benchmark
 
 import io.github.ccch1mneyyy.dsh_app.phone.*
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -90,14 +91,30 @@ private class TaskBenchmarkDevice(private val scenario: BenchmarkScenario, priva
     /** Keep the original response assertions; extra reads cannot consume an expected action. */
     @Synchronized private fun recordNative(name: String, args: Map<String, Any?>, output: ToolOutput, source: String) {
         val plan = output.nativePlanResult
-        val action = if (name == "run") ((args["steps"] as List<*>).single() as Map<*, *>)["do"] else name
+        val rawStep = if (name == "run") (args["steps"] as List<*>).single() as Map<*, *> else null
+        val action = rawStep?.get("do") ?: name
         val tool = if (action == "read") "screen" else action
         val checked = if (name == "run" && plan != null) ToolOutput(
             listOfNotNull(plan.message, plan.steps.singleOrNull()?.output, plan.screen).joinToString("\n"), output.isError)
             else output
         val expected = scenario.model.getOrNull(verified)
+        val currentScreen = plan?.screen ?: output.text.takeIf { source == "main" && name == "screen" }
+        val currentId = currentScreen?.let { Regex("^屏幕 ([sb][0-9]+)").find(it)?.groupValues?.get(1) }
+        // A new slow-navigation strategy may poll while Loading. Preserve the
+        // original final Search-results assertion; these reads do not satisfy it.
+        val successfulRead = action == "read" && rawStep?.containsKey("expect") == false &&
+            plan?.outcome == PlanOutcome.DONE && plan.steps.singleOrNull()?.completed == true ||
+            source == "main" && name == "screen"
+        val auxiliaryLoading = scenario.id == "slow-navigation" && verified == 2 &&
+            expected?.tool == "screen" && expected.expect == "Search results" &&
+            successfulRead && !output.isError &&
+            currentId?.let { fixture.driver.runtimeFrame(it)?.complete } == true &&
+            currentScreen.orEmpty().lines().any { it.trim().matches(Regex("\\[[0-9]+] 文本 Loading")) } &&
+            "文本 Search results" !in currentScreen.orEmpty()
         try {
-            if (tool == expected?.tool) {
+            if (auxiliaryLoading) {
+                original.receive(checked, ModelStep("screen"))
+            } else if (tool == expected?.tool) {
                 original.receive(checked, checkNotNull(expected))
                 verified++
             } else if (tool == "screen" || tool == "apps") {
@@ -111,6 +128,7 @@ private class TaskBenchmarkDevice(private val scenario: BenchmarkScenario, priva
         nativeChars += output.text.length
         nativeCalls += mapOf("source" to source, "tool" to name, "arguments" to args,
             "text" to output.text, "is_error" to output.isError, "output_chars" to output.text.length,
+            "auxiliary_loading_observation" to auxiliaryLoading,
             "at_ms" to fixture.clock.now - 1, "plan_result" to plan?.toJson())
     }
 
@@ -217,7 +235,15 @@ private class TaskBenchmarkDevice(private val scenario: BenchmarkScenario, priva
 
 object PhoneTaskBenchmarkPeer {
     @JvmStatic fun main(args: Array<String>) {
-        val scenario = PhoneDeviceBenchmarks.scenarios().single { it.id == args.single() }
+        require(args.size in 1..2)
+        var scenario = PhoneDeviceBenchmarks.scenarios().single { it.id == args.first() }
+        if (args.size == 2) {
+            require(args[1] == "--hold-loading" && scenario.id == "slow-navigation")
+            val transition = scenario.transitions.single()
+            // Separate negative world: never reveal the final page. The original
+            // Search-results assertion and every production budget remain intact.
+            scenario = scenario.copy(transitions = listOf(transition.copy(next = checkNotNull(transition.during))))
+        }
         val rpc = TaskBenchmarkRpc()
         TaskBenchmarkDevice(scenario, rpc).use { device -> rpc.read(device::handle) }
     }
