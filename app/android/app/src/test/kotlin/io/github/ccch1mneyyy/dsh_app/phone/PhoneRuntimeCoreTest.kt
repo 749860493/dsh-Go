@@ -1252,6 +1252,50 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun anOrdinaryBoundSystemStartRetainsItsReceipt() = systemStartReceipt(null)
+    @Test fun pausingBeforeTheBoundPostReadRetainsTheSystemReceipt() = systemStartReceipt("before")
+    @Test fun pausingAfterTheBoundPostReadRetainsTheSystemReceipt() = systemStartReceipt("after")
+
+    private fun systemStartReceipt(pause: String?) {
+        Fixture().use { f ->
+            var originalOwner: PhoneTasks.Owner? = null
+            var started = 0
+            var settled = 0
+            var paused = 0
+            fun pauseOwner() {
+                paused++
+                assertTrue(f.tasks.setPausedIfCurrent(checkNotNull(originalOwner), true))
+            }
+            f.afterLaunch = {
+                started++
+                originalOwner = checkNotNull(f.tasks.activeOwner())
+                if (pause == "before") pauseOwner()
+            }
+            f.afterAwaitSettled = {
+                settled++
+                if (pause == "after") pauseOwner()
+            }
+            val output = f.core.call(PhoneToolCatalog.OPEN, mapOf("app" to "sample.app"))
+            val result = checkNotNull(output.nativePlanResult)
+            val diagnostic = output.text + "\n" + Json.write(result.toJson())
+            assertEquals(1, started)
+            assertEquals(1, f.launchCount)
+            assertTrue(f.actions.isEmpty())
+            assertEquals(if (pause == "before") 0 else 1, f.main.reads)
+            assertEquals(0, f.background.reads)
+            assertEquals(0, f.prompts.size)
+            assertEquals(if (pause == "before") 0 else 1, settled)
+            assertEquals(if (pause == null) 0 else 1, paused)
+            assertTrue(f.tasks.isCurrent(checkNotNull(originalOwner)))
+            assertFalse(f.tasks.isStopped())
+            assertEquals(pause != null, f.tasks.isPaused)
+            assertEquals(pause != null, output.isError)
+            assertEquals(if (pause == null) PlanOutcome.DONE else PlanOutcome.STOPPED, result.outcome)
+            assertTrue(diagnostic, output.text.contains("opened"))
+            assertTrue(diagnostic, result.message.orEmpty().contains("opened"))
+        }
+    }
+
     @Test fun secondExpectationFailureDoesNotDispatchThirdStep() {
         Fixture().use { f ->
             val result = f.run(tap("继续"), tap("继续", "expect" to mapOf("exists" to mapOf("text" to "未出现"))), tap("继续"))
