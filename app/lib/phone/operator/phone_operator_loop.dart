@@ -138,8 +138,6 @@ Future<PhoneOperatorResult> runPhoneOperator({
   final seen = {initialScreen.identity};
   var previousRepeated = false;
   String? previousFailure;
-  PhoneLaunchApp? heldOpen;
-  var consumedOpen = false;
   String? openStopNotice;
   PhoneOperatorResult handoff(String reason) => PhoneOperatorResult._(false, reason, const [], context);
   // l10n:keep-begin model handoff reasons
@@ -199,7 +197,6 @@ Future<PhoneOperatorResult> runPhoneOperator({
                   }
                   if (result.outcome == PhoneOperatorOutcome.done) {
                     context.confirmedActions.add('open');
-                    heldOpen = launch.app;
                     previousRepeated = !seen.add(result.screen.identity);
                   }
                 }),
@@ -215,13 +212,10 @@ Future<PhoneOperatorResult> runPhoneOperator({
             case PhoneOperatorHandoff(:final reason):
               return handoff(reason);
             case PhoneOperatorStep step:
-              if (heldOpen case final app?) {
-                if (step.action == 'open' && (step.json['app'] == app.package || step.json['app'] == app.label)) {
-                  if (consumedOpen || step.json.length != 2) return handoff('目标应用已打开，请核对所附后屏及本步预期'); // l10n:keep
-                  consumedOpen = true;
-                  continue;
-                }
-                heldOpen = null;
+              // The launch guard forwards only the first command's matching OPEN.
+              if (launch != null && step.action == 'open') {
+                if (step.json.length != 2) return handoff('目标应用已打开，请核对所附后屏及本步预期'); // l10n:keep
+                continue;
               }
               if (context.steps.length >= maxSteps) {
                 return handoff('步数预算已用完'); // l10n:keep

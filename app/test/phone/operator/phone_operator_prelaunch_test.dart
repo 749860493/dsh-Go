@@ -88,6 +88,45 @@ class Fixture {
 }
 
 void main() {
+  test('an explicit open from a new request still runs after the prelaunch plan ends', () async {
+    final calls = <String>[];
+    final initial = PhoneOperatorScreen(before);
+    final opened = PhoneOperatorScreen(after);
+    final settings = PhoneOperatorScreen('屏幕 s4 · 设置 · 竖屏 · 键盘收起 · 共 1 项\n顶部\n  [1] 文本 设置');
+    final launch = PhoneOperatorPrelaunch((label: '微信', package: 'com.tencent.mm'), () async {
+      calls.add('prelaunch');
+      return PhoneOperatorStepResult(PhoneOperatorOutcome.done, opened);
+    });
+    var requests = 0;
+    final result = await runPhoneOperator(
+      goal: '回到微信',
+      initialScreen: initial,
+      maxSteps: 3,
+      timeBudget: const Duration(seconds: 5),
+      cancellation: PhoneOperatorCancellation(),
+      prelaunch: launch,
+      observeForRequest: (current, _) async =>
+          identical(current, opened) ? PhoneOperatorStepResult(PhoneOperatorOutcome.done, settings) : null,
+      request: (_, input, _) async* {
+        if (++requests == 1) {
+          launch.modelSent();
+          yield '{"do":"tap","on":{"screen":"s1","id":1}}\n';
+        } else {
+          expect((jsonDecode(input)['screens'] as List).last, settings.text);
+          yield '{"do":"open","app":"com.tencent.mm"}\n{"handoff":"核对结果"}\n';
+        }
+      },
+      execute: (step, current, _) async {
+        calls.add(step.action);
+        expect(current, same(settings));
+        return PhoneOperatorStepResult(PhoneOperatorOutcome.done, PhoneOperatorScreen(done));
+      },
+    );
+    expect(requests, 2);
+    expect(calls, ['prelaunch', 'open']);
+    expect(result.confirmedActions, ['open', 'open']);
+  });
+
   test('complete installation list plus literal unique positive target', () {
     expect(phoneLaunchApp('在微信里查看内容', listing)?.package, 'com.tencent.mm');
     expect(phoneLaunchApp('打开“微信”并搜索 “Maps”', listing)?.package, 'com.tencent.mm');
