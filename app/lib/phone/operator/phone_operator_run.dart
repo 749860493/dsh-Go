@@ -139,9 +139,11 @@ Future<PhoneOperatorStepResult> _runOne(
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.sensitive,
         PhoneOperatorScreen(''),
-        detail: handoffText,
+        detail: [if (handoffText.isNotEmpty) handoffText, if (actionConfirmed && risk) effectNotice].join('\n'),
         data: data,
         withholdCollected: withholdCollected,
+        actionConfirmed: actionConfirmed,
+        effectUnverified: actionConfirmed && risk,
       );
     }
     final done = outcome == PhoneOperatorOutcome.done;
