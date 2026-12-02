@@ -608,9 +608,11 @@ jobs:
               "--part", "dart", "--packages", "app/.dart_tool/package_config.json", "--out", str(build)])
           refinement_points = [
               (main_ms, fast_ms)
-              for main_ms, first_ms, last_ms, step_ms in (
-                  (2000, 500, 1500, 50), (5000, 1250, 3750, 125), (8000, 2000, 6000, 200))
-              for fast_ms in range(first_ms, last_ms + 1, step_ms)
+              for main_ms, fast_values in (
+                  (2000, (800, 808, 809, 850, 1050, 1069, 1070, 1100)),
+                  (5000, (1875, 1983, 1984, 2000, 2625, 2677, 2678, 2750)),
+                  (8000, (3200, 3201, 3400, 4200, 4243, 4244, 4400)))
+              for fast_ms in fast_values
           ]
           run("refinement-matrix", [sys.executable, "tooling/phone_task_benchmark/delay_sensitivity.py",
               "--build", str(build), "--native-classpath", str(metadata_path),

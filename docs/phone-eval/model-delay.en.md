@@ -152,4 +152,28 @@ Every point still executes the fixed 24 cases. The two baselines for each M are 
 
 The existing 25-minute job limit remains. Coarse-grid wall time informs scheduling only, not performance results for the refinement points. Before comparison, verify that the new CI's actual production sources, fixtures, oracle, and helpers match the coarse checkout above; report any changed version separately.
 
-At the time this record was written, the 63-point refinement had not run (NOT_RUN). See the [PR's CI records](https://github.com/ccch1mneyyy/dsh-Go/pull/2516/checks) for current execution status and raw results.
+The [63-point refinement CI job](https://github.com/ccch1mneyyy/dsh-Go/actions/runs/46849606691/job/143351369666) has now executed that batch. Its checkout was `9e6c0ae0049ae27d579a10585635fcc12ddb6ced`, merging main `59fe5353` with `368a79a6`, with tree `9a7e7529f93695da55483b409833d9bf34b551fb`. All three routes completed the fixed 24 goals at all 63 points; the persistent-Loading negative control still failed its goal. No exact zero difference was observed.
+
+## Additional runs around integer-millisecond candidates
+
+The preceding batch measured these adjacent sign-change intervals. Deltas are task minus the named baseline, in milliseconds:
+
+| Fixed M | F interval against run | Actual endpoint deltas | F interval against individual calls | Actual endpoint deltas |
+|---:|---:|---:|---:|---:|
+| 2000 | 800–850 | −400 / +1900 | 1050–1100 | −875 / +1425 |
+| 5000 | 1875–2000 | −5080 / +795 | 2625–2750 | −2435 / +3315 |
+| 8000 | 3200–3400 | −10 / +9190 | 4200–4400 | −1985 / +7215 |
+
+The next batch uses the unchanged `--suite points` entry point to execute these 23 distinct inputs:
+
+| Fixed M (ms) | F inputs in this batch (ms) |
+|---:|---|
+| 2000 | 800, 808, 809, 850, 1050, 1069, 1070, 1100 |
+| 5000 | 1875, 1983, 1984, 2000, 2625, 2677, 2678, 2750 |
+| 8000 | 3200, 3201, 3400, 4200, 4243, 4244, 4400 |
+
+Twelve measured fine-grid endpoints rerun within the same batch, alongside eleven new inputs. The new positions are selected from observed local changes; they are neither predicted zero crossings nor measured results. In particular, M=8000 and F=3200 led run by only 10 ms, so the adjacent integer needs an actual execution. If a new point fails, remains unknown, or does not bracket a sign change, retain the wider measured interval. Do not interpolate missing values or claim a continuous root or a globally unique boundary.
+
+The fixed 24 goals, original helper, four-recovery limit, failure semantics, and 25-minute job limit are unchanged. Legacy, both baselines for each M, and the persistent-Loading negative control still execute through the original entry point. The original M=200 failures remain recorded. Before comparison, verify the new checkout's production sources, fixtures, oracle, and helpers and check the rerun endpoints; the preceding batch's source identity cannot be assumed.
+
+At the time this record was written, these 23 additional points had not run (NOT_RUN). See the [PR's CI records](https://github.com/ccch1mneyyy/dsh-Go/pull/2516/checks) for current status and raw results.
