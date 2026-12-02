@@ -69,9 +69,11 @@ internal object BackgroundRuntime {
             val observationKey = fields.joinToString("|") { "${it.length}:$it" }
             // Dismissal permission can be absent from a coordinate baseline without a page change.
             val key = (fields + fact.dismissDescriptionSafe.toString()).joinToString("|") { "${it.length}:$it" }
+            // Match renderLine's public name; keep the wire text for safety checks and identity.
             ScreenElement(e.id, 0, e.packageName, e.id - 1,
                 when { e.isEditable -> ElementKind.INPUT; e.isScrollable -> ElementKind.LIST; else -> ElementKind.ITEM },
-                e.role, e.label, e.label, e.bounds?.let { Box(it.left, it.top, it.right, it.bottom) } ?: Box(0, 0, 0, 0),
+                e.role, BackgroundTree.cap(e.label), e.label,
+                e.bounds?.let { Box(it.left, it.top, it.right, it.bottom) } ?: Box(0, 0, 0, 0),
                 fact.clickable, fact.longClickable, e.isEditable, e.isPassword, e.isSecretField,
                 checkable = false, scroll = 0, horizontal = false, viewId = e.viewId, sensitiveWord = null,
                 listId = parent, parentId = null, fingerprint = key, key = key, observationKey = observationKey,
