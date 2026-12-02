@@ -25,12 +25,15 @@ class PhoneOperatorModelPreference extends AsyncNotifier<ModelSelection?> {
   }
 
   Future<void> select(ModelSelection? model) async {
-    await future;
-    final prefs = await SharedPreferences.getInstance();
+    final previous = await future;
     // The fast path never changes the main conversation's thinking preference.
     final next = model == null ? null : ModelSelection(provider: model.provider, model: model.model);
-    final saved = next == null ? await prefs.remove(_key) : await prefs.setString(_key, jsonEncode(next.toJson()));
-    if (!saved) throw StateError('phone operator preference was not saved');
+    // Shown at once, so a second pick made while this one is saving compares against it.
     if (ref.mounted) state = AsyncData(next);
+    final prefs = await SharedPreferences.getInstance();
+    final saved = next == null ? await prefs.remove(_key) : await prefs.setString(_key, jsonEncode(next.toJson()));
+    if (saved) return;
+    if (ref.mounted) state = AsyncData(previous);
+    throw StateError('phone operator preference was not saved');
   }
 }
