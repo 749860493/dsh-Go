@@ -94,6 +94,32 @@ class PhoneSkillPreparedRunTest {
         }
     }
 
+    @Test fun changedFallbacksKeepRequiredParameterIdentityAndDoNotDisplacePrimaryRetention() {
+        val echo = PlanCondition.Exists(PlanSelector.Literal(text = "Results for $privateValue", role = "text"))
+        val explicit = PlanCondition.TextEquals(input, "first-input")
+        val plan = PhonePlan(listOf(PlanStep(PlanAction.Type("first-input", input), explicit)))
+        val before = PhoneSkillScriptCompiler.prepareRun(plan, PhonePlanResult(PlanOutcome.DONE, steps = listOf(
+            PlanStepResult(1, "type", input, "first", packageAfter = app, satisfiedExpect = explicit,
+                observedPostconditions = listOf(echo, PlanCondition.Changed)))))
+        val records = append(before, typed())
+        val script = ready(records)
+        val bound = script.bind(script.parameters.associate { it.name to "new-${it.name}" })
+        val first = bound.steps.first()
+        assertEquals(PlanCondition.AllOf(listOf(PlanCondition.TextEquals(input,
+            (first.action as PlanAction.Type).text), PlanCondition.Changed)), first.expect)
+        assertFalse(retained(records).contains(privateValue))
+
+        val large = PlanCondition.AllOf(List(10) { PlanCondition.Exists(PlanSelector.Literal(text = "$it-" + "public".repeat(46))) })
+        val many = PhonePlan(List(6) { PlanStep(PlanAction.Read, large) })
+        val learned = PhoneSkillScriptCompiler.prepareRun(many, PhonePlanResult(PlanOutcome.DONE,
+            steps = many.steps.mapIndexed { index, _ -> PlanStepResult(index + 1, "read", packageAfter = app,
+                satisfiedExpect = large, observedPostconditions = listOf(done, PlanCondition.Changed)) }))
+        assertNull(learned.record.rejection)
+        assertTrue(learned.changeFallbacks.size < many.steps.size)
+        assertEquals(many.steps.size, learned.record.script!!.steps.size)
+        assertTrue(learned.record.result.steps.all { it.observedPostconditions.isEmpty() })
+    }
+
     @Test fun transientInputAndPageBodiesNeverEnterTheDrainRecord() {
         val target = input.copy(text = privateValue, desc = privateValue,
             within = PlanSelector.Literal(text = privateValue, role = "list"))

@@ -50,7 +50,8 @@ internal object PhoneSkillPostconditions {
             if (appeared(condition)) add(condition)
         }
         // Keep a text-free, independently verified alternative if all visible results echo inputs.
-        if (RuntimeConditions.check(PlanCondition.Changed, after, before) == ConditionCheck.Met) {
+        if (before?.observationMetadataKeys == after.observationMetadataKeys &&
+            RuntimeConditions.check(PlanCondition.Changed, after, before) == ConditionCheck.Met) {
             if (facts.size == PhonePlanParser.MAX_CONDITION_ITEMS) facts.remove(facts.last())
             facts += PlanCondition.Changed
         }

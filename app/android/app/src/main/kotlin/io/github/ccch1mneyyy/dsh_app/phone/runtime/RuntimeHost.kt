@@ -15,6 +15,8 @@ data class RuntimeFrame(
     val hasSecretFields: Boolean = false,
     /** Nodes actually visited for this capture, before formatting limits; null if unavailable. */
     val treeNodeVisits: Long? = null,
+    /** Metadata fields actually present in observationKeys; learning cannot compare unlike layouts. */
+    internal val observationMetadataKeys: Set<String> = emptySet(),
 )
 
 sealed interface ConditionCheck {
