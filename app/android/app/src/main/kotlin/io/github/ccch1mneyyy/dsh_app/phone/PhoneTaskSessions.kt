@@ -83,6 +83,8 @@ class PhoneTaskSessions(
         internal val scopeEpoch: Long? = task?.tasks?.admissionEpoch(), internal val startedAt: Long,
         internal val caller: PhoneCaller? = null) {
         @Volatile internal var expired = false
+        // Capture the first cancellation's clock fact before interrupting its runner.
+        @Volatile internal var expiredAt: Long? = null
         // Set only by the operator before dispatch. Publish the original receipt before cleanup observers run.
         internal var operatorReceipt: AtomicReference<ToolOutput>? = null
         internal var runner: Thread? = null // Protected by this Admission, including interrupt and detach.
@@ -95,7 +97,10 @@ class PhoneTaskSessions(
 
     internal fun expire(a: Admission): ToolOutput {
         synchronized(a) {
-            a.expired = true
+            if (!a.expired) {
+                a.expiredAt = clock()
+                a.expired = true
+            }
             // Do not take a Thread out of this lock: it could return to the pool before interrupt.
             a.runner?.interrupt()
         }
@@ -407,7 +412,8 @@ class PhoneTaskSessions(
                 lane
             }
             return task.core.call(call, selected, { remainingMs(admission) },
-                deadlineReached = { clock() >= deadlineMs(admission) }).also { admission.operatorReceipt?.set(it) }
+                deadlineReached = { (admission.expiredAt ?: clock()) >= deadlineMs(admission) })
+                .also { admission.operatorReceipt?.set(it) }
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return stopped()
