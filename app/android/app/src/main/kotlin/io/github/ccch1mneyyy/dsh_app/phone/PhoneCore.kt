@@ -375,7 +375,7 @@ class PhoneCore(
         }
         val interrupted = if (outcome is SerialWorker.Outcome.Done) null else progress?.get()?.let {
             val result = PhonePlanResult(if (out.decision == "timeout") PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
-                it.currentStep, steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null) },
+                it.currentStep, steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, expectMetAtDispatch = null) },
                 message = out.text)
             Out("", error = true, summary = name, decision = out.decision, planResult = result)
         }
@@ -619,6 +619,7 @@ class PhoneCore(
         var latestProgress: RuntimeProgress? = null
         val collectedSources = mutableSetOf<String>()
         val inputSources = mutableSetOf<String>()
+        val dispatchReadSources = mutableSetOf<String>()
         var candidateReadSources: Set<String>? = null
         var finalSourceRefusal: SafetyGate.Verdict.Refuse? = null
         var opened = false
@@ -731,6 +732,16 @@ class PhoneCore(
                 onBeforeDispatch = wait.onBeforeDispatch?.let { accept -> { frame: RuntimeFrame? ->
                     val policy = env.policies()
                     accept(frame?.takeIf { !it.snapshot.secure && readRefusal(it.snapshot, policy) == null })
+                } },
+                onDispatchObservation = wait.onDispatchObservation?.let { accept -> { frame: RuntimeFrame? ->
+                    val policy = env.policies()
+                    val observed = frame?.takeIf { current(owner) && !it.snapshot.secure && !sensitive(it) &&
+                        readRefusal(it.snapshot, policy) == null }
+                    observed?.snapshot?.let {
+                        dispatchReadSources += it.readPackages
+                        it.packageName?.let(dispatchReadSources::add)
+                    }
+                    accept(observed)
                 } },
             )
 
@@ -861,18 +872,22 @@ class PhoneCore(
             val screenReadable = latestShown?.secure != true && readRefusal(latestShown, policy) == null
             val candidatesReadable = candidateReadSources?.let { safety.checkReadSources(policy, it) == null } ?: screenReadable
             val inputReadable = screenReadable && safety.checkReadSources(policy, inputSources) == null
+            val dispatchReadable = screenReadable && safety.checkReadSources(policy, dispatchReadSources) == null
             finalFrame(null, policy)
             finalSourceRefusal = safety.checkReadSources(policy, collectedSources)
             val readable = raw.copy(candidates = if (candidatesReadable) raw.candidates else emptyList(),
-                steps = if (inputReadable) raw.steps else raw.steps.map { it.copy(inputLabel = null) })
+                steps = if (inputReadable && dispatchReadable) raw.steps else raw.steps.map {
+                    it.copy(inputLabel = it.inputLabel.takeIf { inputReadable },
+                        expectMetAtDispatch = it.expectMetAtDispatch.takeIf { dispatchReadable })
+                })
             val it = if (finalSourceRefusal == null) readable else readable.copy(
                 outcome = if (raw.outcome == PlanOutcome.DONE) PlanOutcome.DENIED else raw.outcome,
                 message = finalSourceRefusal!!.message,
-                steps = raw.steps.map { step -> step.copy(output = null, inputLabel = null) })
+                steps = raw.steps.map { step -> step.copy(output = null, inputLabel = null, expectMetAtDispatch = null) })
             when {
                 !legacy && !current(owner) -> it.copy(outcome = if (it.outcome == PlanOutcome.TIMEOUT) PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
                     stoppedAt = it.stoppedAt ?: latestProgress?.currentStep, screen = null, candidates = emptyList(),
-                    steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null) }, message = PhoneTasks.STOPPED_MESSAGE)
+                    steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, expectMetAtDispatch = null) }, message = PhoneTasks.STOPPED_MESSAGE)
                 latestShown != null -> it.copy(screen = latestShown!!.text)
                 else -> it
             }
