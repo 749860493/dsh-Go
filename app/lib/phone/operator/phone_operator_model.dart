@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dsh_client/dsh_client.dart' show ProviderApi;
 import 'package:http/http.dart' as http;
@@ -16,7 +17,7 @@ final class PhoneOperatorModel {
     required this.model,
     required this.apiKey,
     this.headers = const {},
-    this.thinkingOff = const {},
+    this.thinkingOptions = const {},
     this.maxTokensField = 'max_completion_tokens',
     this.maxOutputTokens = 800,
     this.supportsStore = true,
@@ -31,8 +32,8 @@ final class PhoneOperatorModel {
   final String model;
   final String apiKey;
   final Map<String, String> headers;
-  // Derived from this configured provider's off mapping, never model output.
-  final Map<String, Object?> thinkingOff;
+  // Wire settings for the lowest level this configured model offers.
+  final Map<String, Object?> thinkingOptions;
   final String maxTokensField;
   final int maxOutputTokens;
   final bool supportsStore;
@@ -41,39 +42,64 @@ final class PhoneOperatorModel {
   final Map<String, Object?> completionsOptions;
   final bool supportsImages;
 
-  Map<String, Object?> body(String rules, String context) => switch (protocol) {
+  Object _userContent(String context, Uint8List? jpeg) {
+    if (!supportsImages || jpeg == null || jpeg.isEmpty) return context;
+    final data = base64Encode(jpeg);
+    final responses = protocol == ProviderApi.openaiResponses;
+    return [
+      {'type': responses ? 'input_text' : 'text', 'text': context},
+      switch (protocol) {
+        ProviderApi.anthropicMessages => {
+          'type': 'image',
+          'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': data},
+        },
+        ProviderApi.openaiCompletions => {
+          'type': 'image_url',
+          'image_url': {'url': 'data:image/jpeg;base64,$data'},
+        },
+        ProviderApi.openaiResponses => {
+          'type': 'input_image',
+          'detail': 'auto',
+          'image_url': 'data:image/jpeg;base64,$data',
+        },
+      },
+    ];
+  }
+
+  Map<String, Object?> body(String rules, String context, {Uint8List? jpeg}) => switch (protocol) {
     ProviderApi.anthropicMessages => {
       'model': model,
       'system': rules,
       'messages': [
-        {'role': 'user', 'content': context},
+        {'role': 'user', 'content': _userContent(context, jpeg)},
       ],
       'max_tokens': maxOutputTokens,
-      'thinking': {'type': 'disabled'},
+      if (thinkingOptions.isEmpty) 'thinking': {'type': 'disabled'},
+      ...thinkingOptions,
       'stream': true,
     },
     ProviderApi.openaiCompletions => {
       'model': model,
       'messages': [
         {'role': 'system', 'content': rules},
-        {'role': 'user', 'content': context},
+        {'role': 'user', 'content': _userContent(context, jpeg)},
       ],
       maxTokensField: maxOutputTokens,
       if (supportsStore) 'store': false,
       if (supportsUsageInStreaming) 'stream_options': {'include_usage': true},
       ...completionsOptions,
-      ...thinkingOff,
+      ...thinkingOptions,
       'stream': true,
     },
     ProviderApi.openaiResponses => {
       'model': model,
       'instructions': rules,
       'input': [
-        {'role': 'user', 'content': context},
+        {'role': 'user', 'content': _userContent(context, jpeg)},
       ],
       'max_output_tokens': maxOutputTokens,
       'store': false,
-      ...thinkingOff,
+      ...thinkingOptions,
       'stream': true,
     },
   };
@@ -88,6 +114,30 @@ final class PhoneOperatorModelError implements Exception {
   String toString() => 'PhoneOperatorModelError($code${status == null ? '' : ', $status'})';
 }
 
+/// One operator invocation runs requests in sequence against one configured model.
+final class PhoneOperatorModelConnection {
+  PhoneOperatorModelConnection([this._createClient]);
+  final http.Client Function()? _createClient;
+  http.Client? _client;
+
+  http.Client _acquire() => _client ??= (_createClient ?? http.Client.new)();
+
+  void _discard(http.Client client) {
+    if (!identical(_client, client)) return;
+    _client = null;
+    try {
+      client.close();
+    } catch (_) {
+      // A transport cleanup error must not replace the request result or its receipt.
+    }
+  }
+
+  void close() {
+    final client = _client;
+    if (client != null) _discard(client);
+  }
+}
+
 final _requestClock = Stopwatch()..start();
 
 /// Emits only text deltas. A clean end means the provider explicitly completed
@@ -98,12 +148,15 @@ Stream<String> streamPhoneOperatorModel({
   required String rules,
   required String context,
   required PhoneOperatorCancellation cancellation,
+  Uint8List? jpeg,
   http.Client Function()? clientFactory,
+  PhoneOperatorModelConnection? connection,
   Duration idleTimeout = const Duration(seconds: 45),
   String? requestId,
   int? nativeTaskId,
   Duration Function()? now,
   FutureOr<void> Function(PhoneOperatorRequestReceipt)? onReceipt,
+  void Function()? onSend,
 }) async* {
   if (cancellation.isCancelled) return;
   if (onReceipt != null && (requestId == null || nativeTaskId == null)) {
@@ -121,8 +174,9 @@ Stream<String> streamPhoneOperatorModel({
         'authorization': 'Bearer ${model.apiKey}',
       ...model.headers,
     })
-    ..body = jsonEncode(model.body(rules, context));
-  final client = (clientFactory ?? http.Client.new)();
+    ..body = jsonEncode(model.body(rules, context, jpeg: jpeg));
+  final transport = connection ?? PhoneOperatorModelConnection(clientFactory);
+  final client = transport._acquire();
   final readTime = now ?? () => _requestClock.elapsed;
   final wire = _PhoneOperatorWire(model.protocol, requiresFinishReason: model.requiresFinishReason);
   Duration? startedAt;
@@ -130,14 +184,20 @@ Stream<String> streamPhoneOperatorModel({
   final removeCancel = cancellation.onCancel(() {
     // A terminal provider event can precede asynchronous response-body cleanup.
     if (startedAt != null && !wire.complete) abortedAt = readTime();
-    client.close();
+    transport._discard(client);
   });
   // Cancelling a subscription at a yielded delta can exit directly through finally.
   var outcome = PhoneOperatorRequestOutcome.cancelled;
   try {
     if (cancellation.isCancelled) return;
     startedAt = readTime();
-    final response = await client.send(request).timeout(const Duration(seconds: 30));
+    final pending = client.send(request);
+    try {
+      if (!cancellation.isCancelled) onSend?.call();
+    } catch (_) {
+      // The request has already started; a local notification must not alter its receipt.
+    }
+    final response = await pending.timeout(const Duration(seconds: 30));
     if (cancellation.isCancelled) return;
     if (response.statusCode != 200) {
       // Upstream bodies can contain credentials or request content. The status
@@ -163,7 +223,7 @@ Stream<String> streamPhoneOperatorModel({
     throw const PhoneOperatorModelError('network_error');
   } finally {
     removeCancel();
-    client.close();
+    if (connection == null || outcome != PhoneOperatorRequestOutcome.success) transport._discard(client);
     if (startedAt != null && onReceipt != null) {
       final receipt = PhoneOperatorRequestReceipt(
         requestId: requestId!,
@@ -322,11 +382,14 @@ final class _PhoneOperatorWire {
         _usage(value['usage']);
         final delta = value['delta'];
         if (delta is! Map) throw const PhoneOperatorModelError('invalid_response');
-        if (delta['stop_reason'] case final String reason) _stopReason = reason;
-      case 'message_stop':
-        if (_stopReason != 'end_turn' && _stopReason != 'stop_sequence') {
-          throw const PhoneOperatorModelError('incomplete');
+        final reason = delta['stop_reason'];
+        if (reason != null) {
+          if (reason is! String) throw const PhoneOperatorModelError('invalid_response');
+          if (reason != 'end_turn' && reason != 'stop_sequence') throw const PhoneOperatorModelError('incomplete');
+          _stopReason = reason;
         }
+      case 'message_stop':
+        if (_stopReason == null) throw const PhoneOperatorModelError('incomplete');
         complete = true;
     }
     return null;
@@ -339,6 +402,10 @@ final class _PhoneOperatorWire {
     if (choices.isEmpty) return null; // An optional usage-only trailer.
     if (choices.length != 1 || choices.first is! Map) throw const PhoneOperatorModelError('invalid_response');
     final choice = choices.first as Map;
+    final index = choice['index'];
+    if (choice.containsKey('index') && (index is! int || index != 0)) {
+      throw const PhoneOperatorModelError('invalid_response');
+    }
     final delta = choice['delta'];
     if (delta is! Map) throw const PhoneOperatorModelError('invalid_response');
     if (delta['tool_calls'] != null || delta['function_call'] != null) {
@@ -347,14 +414,16 @@ final class _PhoneOperatorWire {
     if (delta['refusal'] case final String refusal when refusal.isNotEmpty) {
       throw const PhoneOperatorModelError('refused');
     }
+    // The last choice can contain both a final text delta and its finish reason.
+    final content = delta['content'];
+    final text = content == null ? null : _text(content);
     final reason = choice['finish_reason'];
     if (reason != null) {
       if (reason is! String) throw const PhoneOperatorModelError('invalid_response');
       if (reason != 'stop') throw const PhoneOperatorModelError('incomplete');
       _stopReason = reason;
     }
-    final content = delta['content'];
-    return content == null ? null : _text(content);
+    return text;
   }
 
   String? _responses(Map<String, Object?> value) {
@@ -382,7 +451,9 @@ final class _PhoneOperatorWire {
   }
 
   String _text(Object? value) {
-    if (value is! String) throw const PhoneOperatorModelError('invalid_response');
+    if (value is! String || _stopReason != null && value.isNotEmpty) {
+      throw const PhoneOperatorModelError('invalid_response');
+    }
     return value;
   }
 }

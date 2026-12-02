@@ -2,7 +2,8 @@ part of 'phone_operator_legacy.dart';
 
 // l10n:keep-begin native ScreenFormat fields and model result reasons
 // Only public, policy-filtered ScreenFormat/BackgroundTree rows are available here.
-final _header = RegExp(r'^屏幕 ([sb]\d+) · (?:.* · )?(?:横屏|竖屏) · (?:键盘弹出|键盘收起|键盘状态未知) · 共 (\d+) 项$');
+// ScreenFormat uses one delimiter throughout the header. BackgroundTree still uses spaced dots.
+final _header = RegExp(r'^屏幕 ([sb]\d+)( · |·)(?:.*\2)?(?:横屏|竖屏)\2(?:键盘弹出|键盘收起|键盘状态未知)\2共 (\d+) 项$');
 final _row = RegExp(r'^(?:(列表) |(\+\s*)?(⚠\s*)?)\[(\d+)\](?: (.*))?$');
 final _joined = RegExp(r' {3}(?=[+⚠]*\[\d+\])');
 final _delta = RegExp(r'^（(?:与 [sb]\d+ 相同，编号不变|只列变化：其余 \d+ 项与 [sb]\d+ 相同，编号不变)）$');
@@ -23,6 +24,14 @@ const _roles = {
   'combobox': '下拉框',
 };
 const _states = {'空', '已聚焦', '已选', '已勾选', '不可用', '开', '关', '✓', '可上滑', '可下滑', '可上下滑', '可左滑', '可右滑', '可左右滑'};
+
+bool _protectedScreen(String text) {
+  final secure = RegExp(r'(?:^|\n)屏幕 [sb]\d+[^\n]*\n安全窗口（禁止截屏 / 读取）。要操作请 handoff。(?:$|\n)').hasMatch(text);
+  final protected =
+      text.contains('\n提示：这是系统权限 / 安全相关页面，DSH 只看不操作；需要的话用 handoff 交给用户。') ||
+      RegExp(r'(?:^|\n)屏幕 b\d+ · 后台屏 · 受保护页面（支付或密码），已交还用户').hasMatch(text);
+  return secure || protected;
+}
 
 class _Element {
   _Element(this.id, this.role, this.label, this.value, this.focused, this.risky);
@@ -96,6 +105,8 @@ class _Frame extends PhoneOperatorScreen {
     if (start < 0 || start > 0 && lines[start - 1].isNotEmpty) return null;
     final header = _header.firstMatch(lines[start])!;
     final id = header[1]!;
+    final background = id.startsWith('b');
+    if (background && header[2] != ' · ') return null;
     final body = lines.sublist(start);
     if (body.any(_delta.hasMatch)) return null;
     final rows = <_Element>[];
@@ -103,14 +114,15 @@ class _Frame extends PhoneOperatorScreen {
     for (final line in body.skip(1)) {
       final trimmed = line.trimLeft();
       if (!_row.hasMatch(trimmed)) continue;
-      for (final part in trimmed.split(_joined)) {
-        final element = _Element.parse(part, id.startsWith('b'));
+      // BackgroundTree emits one node per line and preserves spaces in its label.
+      for (final part in background ? [trimmed] : trimmed.split(_joined)) {
+        final element = _Element.parse(part, background);
         if (element == null || element.id != rows.length + 1) return null;
         rows.add(element);
         identity.add(part.replaceFirst(RegExp(r'^\+\s*'), ''));
       }
     }
-    if (rows.length != int.tryParse(header[2]!)) return null;
+    if (rows.length != int.tryParse(header[3]!)) return null;
     final partial =
         rows.isEmpty ||
         body.any(
@@ -197,8 +209,7 @@ bool _matches(Map<String, Object?> condition, _Frame frame, _Frame before) {
   final entry = condition.entries.single;
   switch (entry.key) {
     case 'changed':
-      if (frame.elements.isEmpty || before.elements.isEmpty) throw _unsupported;
-      return frame.structure != before.structure;
+      return !before.partial && !frame.partial && before.structure != frame.structure;
     case 'exists':
     case 'gone':
       final present = _conditionTarget(entry.value as Map<String, Object?>, frame, before, membership: true) != null;

@@ -8,6 +8,7 @@ sealed class PhoneOperatorCommand {
 
 final class PhoneOperatorStep extends PhoneOperatorCommand {
   const PhoneOperatorStep._(this.action, this.json);
+  static bool isAction(Object? name) => _actionFields.containsKey(name);
   final String action;
   final Map<String, Object?> json;
 }

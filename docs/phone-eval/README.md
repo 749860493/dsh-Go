@@ -145,7 +145,7 @@ python3 tooling/phone_eval.py validate /本机工作目录/runs.jsonl
 
 快档已完成的请求回执在同一个 `model_requests` 数组中标为 `observation=operator_request`，按原生 trace 实例的进程 UUID 与任务号共同关联。`request_id` 保留随机调用 UUID 和调用内请求序号；同一任务多次调用各自从 1 开始时仍保留每条回执。`duration_ms` 仅为该回执两端 Dart 单调时间之差，`duration_scope=request_stream_including_consumer_wait` 表明它可能包含消费流时等待原生步骤的区间，不是纯模型延迟，不与原生分区相加。三种 token 按 `usage_scope=provider_reported` 原样保留，缺报为 null，显式 0 保留；`cached_input_source` 保留 provider 字段来源。某些 provider 的逐条缓存数可大于其报告的输入数，这不放宽顶层总量的导入约束。
 
-导出使用非破坏读取，每个汇总持有回执的不可变快照，重复复制和保存不会消耗日志。新到回执可出现在之后新建的汇总中。回执当前只保留在 Dart 进程内存；重启、旧宿主未附进程 UUID 或记录缺失时，不按相同任务号猜测关联。空明细不证明请求数为 0，这些逐条观察也不生成四项模型总量。
+导出使用非破坏读取，每个汇总持有回执的不可变快照，重复复制和保存不会消耗日志。新到回执可出现在之后新建的汇总中。回执只保留在 Dart 进程内存，按首次观察到回执的顺序保留最近 50 个（进程 UUID、任务号）身份，导出不改变淘汰顺序；重启、旧宿主未附进程 UUID 或记录缺失、淘汰时，不按相同任务号猜测关联。空明细不证明请求数为 0，这些逐条观察也不生成四项模型总量。
 
 `elapsed_scope=native_task` 的时间从首个原生工具到原生任务结束，不包含首个工具之前的模型等待。导入事件的 `at_ms` 一律 null，不把手机单调时钟与评测记录的时钟拼接。评测总耗时仍需同一计时来源的 `start/end`；没有证据时保持未知。
 

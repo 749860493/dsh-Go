@@ -4,6 +4,19 @@ import 'package:dsh_app/phone/operator/phone_operator_context.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('a changing capture timestamp alone cannot reset the revisit or failed-expectation identity', () {
+    const oldTime = '截图时间：12:00:00（系统截图时间戳，设备时钟）。';
+    const newTime = '截图时间：12:00:01（系统截图时间戳，设备时钟）。';
+    final old = PhoneOperatorScreen('屏幕 s1 · Example\n  [1] 文本 页面\n$oldTime');
+    final next = PhoneOperatorScreen('屏幕 s2 · Example\n  [1] 文本 页面\n$newTime');
+    expect(old.identity, next.identity);
+    expect(next.verifyEvidence([newTime]), isNull);
+    expect(
+      PhoneOperatorScreen('屏幕 s2 · Example\n  [1] 文本 $oldTime').identity,
+      isNot(PhoneOperatorScreen('屏幕 s2 · Example\n  [1] 文本 $newTime').identity),
+    );
+  });
+
   test('identity retains plus signs inside labels and OCR text', () {
     for (final id in ['s1', 'b1']) {
       final before = PhoneOperatorScreen('屏幕 $id · App\n  [1] 文本 C + [2] D');

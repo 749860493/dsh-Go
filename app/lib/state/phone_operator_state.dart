@@ -4,6 +4,7 @@ import 'package:dsh_client/dsh_client.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../phone/operator/phone_operator_bridge.dart';
+import '../phone/operator/phone_operator_progress.dart';
 import '../phone/operator/phone_operator_request_log.dart';
 import '../phone/operator/phone_operator_session_model.dart';
 import 'connection_state.dart';
@@ -18,17 +19,22 @@ final phoneOperatorRequestLogProvider = Provider<PhoneOperatorRequestLog>((ref) 
   return log;
 });
 
+/// Progress is visible only to subscribers holding the same local mux generation.
+final phoneOperatorProgressProvider = Provider.autoDispose.family<PhoneOperatorProgress, MuxGeneration>((
+  ref,
+  generation,
+) {
+  final progress = PhoneOperatorProgress(generation);
+  ref.onDispose(progress.dispose);
+  return progress;
+});
+
 /// The caller belongs to the on-device engine, even while the user views a remote conversation.
 final phoneOperatorBridgeProvider = Provider<void>((ref) {
   final local = ref.watch(localConnectionProvider);
   if (local.isLoading || local.hasError || local.value == null) return;
   final client = local.value!.client;
   final generation = client.mux.generation;
-  bool usable(DshConnectionState state) =>
-      state != DshConnectionState.closed &&
-      state != DshConnectionState.unauthorized &&
-      state != DshConnectionState.reconnecting;
-  final wasUsable = usable(client.mux.state);
   PhoneOperatorBridge? bridge;
   void invalidate() {
     if (!ref.mounted) return;
@@ -36,17 +42,19 @@ final phoneOperatorBridgeProvider = Provider<void>((ref) {
     ref.invalidateSelf();
   }
 
-  final states = client.mux.states.listen((state) {
-    if (!identical(generation, client.mux.generation) || usable(state) != wasUsable) invalidate();
+  final states = client.mux.states.listen((_) {
+    if (!identical(generation, client.mux.generation)) invalidate();
   });
   ref.onDispose(() => unawaited(states.cancel()));
-  if (!wasUsable) return;
+  // The local HTTP client may be published before the first mux welcome establishes its generation.
+  if (generation == null) return;
   ref.watch(settingsProvider.select((s) => (s.apiKey, s.customProviderIds)));
   final preference = ref.watch(phoneOperatorModelPreferenceProvider);
   if (preference.isLoading || preference.hasError) return;
 
   final handler = PhoneOperatorBridge(
     requestLog: ref.watch(phoneOperatorRequestLogProvider),
+    progress: ref.watch(phoneOperatorProgressProvider(generation)),
     loadModel: (session) async {
       final model = await loadPhoneOperatorModel(ref, session);
       if (!ref.mounted || !identical(client.mux.generation, generation)) return null;

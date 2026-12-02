@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:dsh_client/dsh_client.dart' show ProviderApi;
 import 'package:dsh_app/phone/operator/phone_operator_loop.dart';
@@ -9,14 +10,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 
 class _Client extends http.BaseClient {
-  _Client(this.response);
+  _Client(this.response, {this.sendError});
   final Future<http.StreamedResponse> response;
+  final Object? sendError;
   final sent = Completer<http.Request>();
   bool closed = false;
 
   @override
   Future<http.StreamedResponse> send(http.BaseRequest request) {
     sent.complete(request as http.Request);
+    final error = sendError;
+    if (error != null) throw error;
     return response;
   }
 
@@ -72,6 +76,88 @@ http.StreamedResponse _events(List<Object> events) =>
     http.StreamedResponse(Stream.fromIterable(events.map(_event)), 200);
 
 void main() {
+  test('prelaunch is notified after send starts without waiting for response headers', () async {
+    for (final failSynchronously in [false, true]) {
+      final response = Completer<http.StreamedResponse>();
+      final client = _Client(response.future, sendError: failSynchronously ? StateError('send failed') : null);
+      final notices = <bool>[];
+      final result = streamPhoneOperatorModel(
+        model: _model(ProviderApi.openaiCompletions),
+        rules: 'rules',
+        context: 'context',
+        cancellation: PhoneOperatorCancellation(),
+        clientFactory: () => client,
+        onSend: () => notices.add(client.sent.isCompleted),
+      ).toList();
+      if (failSynchronously) {
+        await expectLater(result, throwsA(isA<PhoneOperatorModelError>()));
+        expect(notices, isEmpty);
+      } else {
+        await client.sent.future;
+        final beforeHeaders = List<bool>.of(notices);
+        final awaitingHeaders = !response.isCompleted;
+        response.complete(
+          _events([
+            {
+              'choices': [
+                {
+                  'delta': {'content': 'ok'},
+                  'finish_reason': 'stop',
+                },
+              ],
+            },
+            '[DONE]',
+          ]),
+        );
+        expect(await result, ['ok']);
+        expect(beforeHeaders, [true]);
+        expect(awaitingHeaders, isTrue);
+        expect(notices, [true]);
+      }
+      expect(client.closed, isTrue);
+    }
+  });
+  for (final api in ProviderApi.values) {
+    test('only the configured image model embeds a JPEG in the $api user input', () {
+      final bytes = Uint8List.fromList([2, 5, 9]);
+      for (final enabled in [false, true]) {
+        final model = PhoneOperatorModel(
+          endpoint: Uri.parse('https://example.invalid'),
+          protocol: api,
+          model: 'fixture',
+          apiKey: '',
+          supportsImages: enabled,
+        );
+        Object? content(Map<String, Object?> body) =>
+            ((body[api == ProviderApi.openaiResponses ? 'input' : 'messages'] as List).last as Map)['content'];
+        expect(content(model.body('rules', 'current')), 'current');
+        expect(
+          content(model.body('rules', 'current', jpeg: bytes)),
+          enabled
+              ? [
+                  {'type': api == ProviderApi.openaiResponses ? 'input_text' : 'text', 'text': 'current'},
+                  switch (api) {
+                    ProviderApi.anthropicMessages => {
+                      'type': 'image',
+                      'source': {'type': 'base64', 'media_type': 'image/jpeg', 'data': 'AgUJ'},
+                    },
+                    ProviderApi.openaiCompletions => {
+                      'type': 'image_url',
+                      'image_url': {'url': 'data:image/jpeg;base64,AgUJ'},
+                    },
+                    ProviderApi.openaiResponses => {
+                      'type': 'input_image',
+                      'detail': 'auto',
+                      'image_url': 'data:image/jpeg;base64,AgUJ',
+                    },
+                  },
+                ]
+              : 'current',
+        );
+      }
+    });
+  }
+
   test('text reaches the consumer before the final Messages event exists', () async {
     final chunks = StreamController<List<int>>();
     final client = _Client(Future.value(http.StreamedResponse(chunks.stream, 200)));
@@ -116,6 +202,55 @@ void main() {
     ];
     final client = _Client(Future.value(http.StreamedResponse(Stream.fromIterable(events.map(_event)), 200)));
     await expectLater(_stream(client, ProviderApi.anthropicMessages).toList(), throwsA(isA<PhoneOperatorModelError>()));
+  });
+
+  test('a provider stop reason cannot be reversed or followed by more plan text', () async {
+    const first = '{"do":"read"}\n', lateStep = '{"do":"key","key":"back"}\n';
+    Map<String, Object?> messageText(String text) => {
+      'type': 'content_block_delta',
+      'delta': {'type': 'text_delta', 'text': text},
+    };
+    Map<String, Object?> messageReason(String reason) => {
+      'type': 'message_delta',
+      'delta': {'stop_reason': reason},
+    };
+    const messageEnd = {'type': 'message_stop'};
+    Map<String, Object?> chat(String text, [String? reason]) => {
+      'choices': [
+        {
+          'delta': {'content': text},
+          'finish_reason': reason,
+        },
+      ],
+    };
+    for (final (protocol, records, code) in [
+      (
+        ProviderApi.anthropicMessages,
+        [messageText(first), messageReason('max_tokens'), messageText(lateStep), messageEnd],
+        'incomplete',
+      ),
+      (
+        ProviderApi.anthropicMessages,
+        [messageText(first), messageReason('max_tokens'), messageReason('end_turn'), messageEnd],
+        'incomplete',
+      ),
+      (
+        ProviderApi.anthropicMessages,
+        [messageText(first), messageReason('end_turn'), messageText(lateStep), messageEnd],
+        'invalid_response',
+      ),
+      (ProviderApi.openaiCompletions, [chat(first, 'stop'), chat(lateStep), '[DONE]'], 'invalid_response'),
+    ]) {
+      final client = _Client(Future.value(_events(records)));
+      await expectLater(
+        _stream(client, protocol),
+        emitsInOrder([
+          first,
+          emitsError(isA<PhoneOperatorModelError>().having((e) => e.code, 'code', code)),
+          emitsDone,
+        ]),
+      );
+    }
   });
 
   test('a quiet EOF never means a successful model response', () async {
@@ -168,6 +303,28 @@ void main() {
       _stream(missingStop, ProviderApi.openaiCompletions).toList(),
       throwsA(isA<PhoneOperatorModelError>()),
     );
+  });
+
+  test('Completions rejects a different or malformed choice before emitting its delta', () async {
+    Map<String, Object?> chunk(Object? index, String content) => {
+      'choices': [
+        {
+          'index': index,
+          'delta': {'content': content},
+        },
+      ],
+    };
+    for (final index in <Object?>[1, -1, 0.0, '0', null]) {
+      final client = _Client(Future.value(_events([chunk(0, 'first'), chunk(index, 'other'), '[DONE]'])));
+      await expectLater(
+        _stream(client, ProviderApi.openaiCompletions),
+        emitsInOrder([
+          'first',
+          emitsError(isA<PhoneOperatorModelError>().having((error) => error.code, 'code', 'invalid_response')),
+          emitsDone,
+        ]),
+      );
+    }
   });
 
   test('Responses only completes at a completed response event', () async {
