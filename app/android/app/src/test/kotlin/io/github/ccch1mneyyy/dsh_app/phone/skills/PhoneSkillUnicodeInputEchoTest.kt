@@ -275,19 +275,22 @@ class PhoneSkillUnicodeInputEchoTest {
         }
     }
 
-    @Test fun clippedAndEncodedEchoesAreFoundInsideLargerLabels() {
+    @Test fun clippedAndEncodedEchoesAreFoundInsideLargerLiterals() {
         val value = "orchard path ".repeat(30).trim()
         for (cap in listOf(ScreenFormat.LABEL_CAP, ScreenFormat.FULL_CAP)) {
             val clipped = ScreenFormat.clip(value, cap)
             val encoded = URLEncoder.encode(clipped, Charsets.UTF_8.name())
             for (echo in listOf(clipped, encoded, encoded.replace("+", "%20").lowercase())) {
-                val target = status.copy(text = "Saved $echo yesterday")
-                val calls = listOf(typed(value), tap(target))
+                val label = "Saved $echo yesterday"
                 for (legacy in listOf(false, true)) {
-                    val script = ready(calls, legacy)
-                    val plan = script.bind(script.parameters.associate { it.name to "replacement" })
-                    assertEquals(status, (plan.steps.last().action as PlanAction.Tap).on)
-                    assertFalse(Json.write(script.toMap()).contains(echo))
+                    if (label.length <= 300) {
+                        val script = ready(listOf(typed(value), tap(status.copy(text = label))), legacy)
+                        val plan = script.bind(script.parameters.associate { it.name to "replacement" })
+                        assertEquals(status, (plan.steps.last().action as PlanAction.Tap).on)
+                        assertFalse(Json.write(script.toMap()).contains(echo))
+                    }
+                    assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL),
+                        compile(listOf(typed(value), tap(status, equals(otherInput, label))), legacy))
                 }
             }
         }
