@@ -59,7 +59,7 @@ private class TaskBenchmarkDevice(private val scenario: BenchmarkScenario, priva
     private val mainPool = Executors.newSingleThreadExecutor()
     private val sessions = PhoneTaskSessions({ fixture.clock.now }, AtomicLong()::incrementAndGet,
         { tasks, _ -> fixture.createCore(tasks) }, fixture.tasks, fixture.core)
-    private val bridge = PhoneOperatorBridge { fixture.clock.now }
+    private val bridge = PhoneOperatorBridge(clock = { fixture.clock.now })
     private val original = ScriptedPhoneModel()
     private val mainModel = ScriptedPhoneModel()
     private val activeSteps = AtomicInteger()

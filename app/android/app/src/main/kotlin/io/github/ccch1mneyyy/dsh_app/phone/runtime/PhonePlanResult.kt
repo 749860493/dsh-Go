@@ -36,6 +36,8 @@ data class PlanStepResult(
     internal val targetSensitive: Boolean? = null,
     /** Name supplied by the actual input target; never the requested or entered text. */
     internal val inputLabel: String? = null,
+    /** Bound wait condition, published only after every check for that step succeeds. */
+    internal val satisfiedUntil: PlanCondition? = null,
 ) {
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "step" to step, "do" to action, "resolved" to resolved?.toJson(),
@@ -57,6 +59,8 @@ data class PhonePlanResult(
     val steps: List<PlanStepResult> = emptyList(),
     /** Existing action/refusal explanation; does not imply the action was retried. */
     val message: String? = null,
+    /** Final collected-source check denied disclosure; false is not a disclosure grant. */
+    internal val sourceReadDenied: Boolean = false,
 ) {
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "outcome" to outcome.wire, "stopped_at" to stoppedAt, "candidates" to candidates.map { it.toJson() },
