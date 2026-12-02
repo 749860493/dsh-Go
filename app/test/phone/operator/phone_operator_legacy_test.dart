@@ -178,7 +178,7 @@ void main() {
     for (final frame in [
       page('s1', '[1] 按钮 "Draft"', 1),
       '屏幕 s1·（歧义原文加引号）·竖屏·键盘收起·共 1 项\n顶部\n[1] 按钮 "Draft"',
-      page('s1', '[1] 按钮 "Draft"', 1) + '\n（歧义原文加引号）',
+      '${page('s1', '[1] 按钮 "Draft"', 1)}\n（歧义原文加引号）',
     ]) {
       final literal = Harness([PhoneOperatorToolOutput(updated)]);
       expect((await literal.run(jsonEncode({'do': 'tap', 'on': {'text': '"Draft"'}}), frame)).outcome, PhoneOperatorOutcome.done);
