@@ -734,9 +734,8 @@ class PhoneCore(
                     accept(frame?.takeIf { !it.snapshot.secure && readRefusal(it.snapshot, policy) == null })
                 } },
                 onDispatchObservation = wait.onDispatchObservation?.let { accept -> { frame: RuntimeFrame? ->
-                    val policy = env.policies()
                     val observed = frame?.takeIf { current(owner) && !it.snapshot.secure && !sensitive(it) &&
-                        readRefusal(it.snapshot, policy) == null }
+                        readRefusal(it.snapshot, env.policies()) == null }
                     observed?.snapshot?.let {
                         dispatchReadSources += it.readPackages
                         it.packageName?.let(dispatchReadSources::add)
