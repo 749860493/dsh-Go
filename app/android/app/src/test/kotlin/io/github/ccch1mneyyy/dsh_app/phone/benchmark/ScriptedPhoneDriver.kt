@@ -53,6 +53,7 @@ internal class ScriptedPhoneDriver(
     private var serial = 0
     private data class Published(val id: String, val formatted: FormattedScreen, val frame: DeviceFrame)
     private var latest: Published? = null
+    private val runtimeWaits = RuntimeDriverWait()
     var screenReads = 0
         private set
     var actions = 0
@@ -64,6 +65,7 @@ internal class ScriptedPhoneDriver(
 
     override fun availability() = Availability(true)
     override fun foregroundPackage() = DeviceFrame.PACKAGE
+    override fun <T> withRuntimeWait(wait: RuntimeWait, block: () -> T) = runtimeWaits.within(wait, block)
 
     private fun capture(): DeviceFrame {
         screenReads++
@@ -233,8 +235,10 @@ internal class ScriptedPhoneDriver(
         val changed = after.changedFrom(before)
         val note = ScreenVerdict.note(comparable, changed, after.keyboardChange(before),
             action is PhoneAction.Scroll, clock.eventCount != since)
-        val text = ScreenDigest.text(previous.id, previous.formatted, current.id, current.formatted,
-            comparable && after.sameContext(before) && captured.keyboard == previous.frame.keyboard, changed)
+        // Like MainScreenDriver, private plan captures cannot become the caller's delta baseline.
+        val text = if (runtimeWaits.current()?.request?.fullResultScreen == true) current.formatted.text
+            else ScreenDigest.text(previous.id, previous.formatted, current.id, current.formatted,
+                comparable && after.sameContext(before) && captured.keyboard == previous.frame.keyboard, changed)
         // Keep the synthetic receipt explicit; character counts are for this fixture's output.
         return ActionResult(true, "Fixture $tool accepted. $note", snapshot(current, text), screenChanged = changed)
     }

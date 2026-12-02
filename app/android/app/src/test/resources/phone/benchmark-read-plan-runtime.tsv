@@ -16,14 +16,14 @@ gate-send-denied	2	2	0	200	400	810	1	14	0	0	0	0	0	0
 keyboard-obscures	3	14	720	546	0	1450	1	98	3	0	0	3	3	0
 login-code-refused-handoff	3	3	0	445	700	1315	0	21	0	1	0	0	0	0
 login-wall-handoff	2	2	0	407	900	1310	0	14	0	1	0	0	0	0
-mid-task-confirmation	1	11	545	116	700	1540	2	77	2	0	0	2	2	0
+mid-task-confirmation	1	11	545	194	700	1540	2	77	2	0	0	2	2	0
 paged-list	3	16	525	599	0	1265	0	128	3	0	0	3	3	0
 read-order	1	1	0	149	0	205	0	7	0	0	0	0	0	0
 read-shelf	1	1	0	182	0	205	0	7	0	0	0	0	0	0
 search-results	1	11	350	185	0	645	2	77	2	0	0	2	2	0
 slow-navigation	2	8	1970	285	0	2730	1	36	1	0	0	1	1	0
-toggle-setting	1	5	100	97	0	345	1	35	1	0	0	0	0	0
+toggle-setting	1	5	100	201	0	345	1	35	1	0	0	0	0	0
 visual-empty-handoff	2	2	0	341	500	910	0	8	0	1	1	0	0	0
 visual-text-fallback	1	1	0	281	0	205	0	1	0	0	1	0	0	0
 web-filter	1	6	175	168	0	425	1	42	1	0	0	1	1	0
-web-page-two	1	6	170	107	0	420	1	42	1	0	0	2	2	1
+web-page-two	1	6	170	185	0	420	1	42	1	0	0	2	2	1

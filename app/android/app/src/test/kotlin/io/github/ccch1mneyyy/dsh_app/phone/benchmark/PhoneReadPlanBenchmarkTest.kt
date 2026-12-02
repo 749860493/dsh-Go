@@ -68,6 +68,16 @@ class PhoneReadPlanBenchmarkTest {
         }
     }
 
+    @Test fun readPlanReturnsUnchangedElementsFromItsFinalScreen() {
+        val scenario = PhoneDeviceBenchmarks.scenarios().single { it.id == "toggle-setting" }
+        val row = PhoneDeviceBenchmarks.run(scenario, BenchmarkWaitPolicy.RUNTIME, requests(scenario)) { tool, _, output ->
+            assertEquals("run", tool)
+            // The initial read stays inside this call; the caller has never received its stable rows.
+            assertTrue(output.text, "Fixture detail 1" in output.text)
+        }
+        assertEquals(1, row.modelCalls)
+    }
+
     @Test fun intermediateChecksRefusalsAndDifferentThinkTimeStillSplitRequests() {
         val scenarios = PhoneDeviceBenchmarks.scenarios().associateBy { it.id }
         val keyboard = requests(scenarios.getValue("keyboard-obscures"))

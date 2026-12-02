@@ -8,12 +8,12 @@
 
 ## 同一运行时的三份实际结果
 
-本轮在原基准分支真实合入主线 `c22bf75cecb3222990691ce1dc0424c4b5fe5562`，没有额外合入其他运行时分支。重新编译的 41 个生产输入逐字来自该主线；同一份新 jar 分别执行三路线，各完成 25 个场景。单步与保守 run 报告逐字等于主线已更新的资源，read 计划资源按本轮实际输出更新。下面三列使用同一运行时版本。
+本轮在原基准分支真实合入主线 `f1008e2c29dd878a9f77ff3a84799112b2525b29`，没有额外合入其他运行时分支。重新编译的 41 个生产输入逐字来自该主线。假驱动按真实 MainScreenDriver 的 `fullResultScreen` 契约保留计划最终全屏，三路线使用同一组生产类与同一驱动，各完成 25 个场景。单步报告未变；保守 run 与 read 计划资源按本轮实际输出更新。下面三列使用同一运行时版本。
 
 | 指标 | 原单步 | 原保守 run | 加入 read 的 run |
 |---|---:|---:|---:|
 | 假模型请求 | 58 | 52 | 40 |
-| 返回正文 UTF-16 代码单元 | 10,485 | 9,277 | 7,070 |
+| 返回正文 UTF-16 代码单元 | 10,485 | 9,355 | 7,330 |
 | 虚拟总时长 ms | 26,355 | 25,180 | 22,760 |
 | 捕获次数 | 164 | 169 | 165 |
 | 纯等待 ms | 9,575 | 9,575 | 9,575 |
@@ -24,7 +24,9 @@
 | 交还次数 | 3 | 3 | 3 |
 | OCR 纯边界调用 | 2 | 2 | 2 |
 
-历史 540d/a76 版本的字符总数为 `10917 / 9661 / 7358`，保留在 [36f29cb0 固定资源](https://github.com/ccch1mneyyy/dsh-Go/tree/36f29cb01f205705782def92090e0e53e57e4e60/app/android/app/src/test/resources/phone)。主线 [#2461](https://github.com/ccch1mneyyy/dsh-Go/pull/2461) 删除每个屏幕标题分隔符两侧共 8 个空格；本轮三路线分别减少 `432 / 384 / 288` 个 UTF-16 代码单元。逐场景对照旧表，变化仅在字符列，其他 13 项计数全部相同。这项跨版本格式差异不能记作脚本合批收益。
+历史 540d/a76 版本的字符总数为 `10917 / 9661 / 7358`，保留在 [36f29cb0 固定资源](https://github.com/ccch1mneyyy/dsh-Go/tree/36f29cb01f205705782def92090e0e53e57e4e60/app/android/app/src/test/resources/phone)。主线 [#2461](https://github.com/ccch1mneyyy/dsh-Go/pull/2461) 删除每个屏幕标题分隔符两侧共 8 个空格；此前 c22 版本重跑得到 `10485 / 9277 / 7070`，即分别减少 `432 / 384 / 288`，保留在 [f0659847 固定资源](https://github.com/ccch1mneyyy/dsh-Go/tree/f06598472460f2afce5643418c1f3b55655d004c/app/android/app/src/test/resources/phone)。
+
+本轮完整屏幕契约使保守 run 的 mid-task-confirmation 增加78字符；read 计划的 mid-task-confirmation、toggle-setting、web-page-two 分别增加78、104、78字符，共260。单步逐字不变，三路线其他13项计数也逐项不变。计划内部的先前捕获未发给调用者，最终输出必须包含稳定未变化的元素，不能引用调用者未收到的差分基线。这两次跨版本输出变化均不能记作脚本合批收益。
 
 新策略实际是 31 个原步骤组成 13 个 run，另 27 个步骤单独请求，总计 40。相对旧保守策略，12 个场景各再少一次请求；相对原单步，共少 18 次。全部 28 次派发、16 次确认、3 次交还、3500 ms 人等保持相同。确认文案/选项与交还原因/时限逐项比对，只有任务 owner 身份从确认比对中去掉。
 
@@ -74,7 +76,9 @@ slow-navigation 保留 tap 后 Loading 核对，并保留最后一次 500 ms 思
 
 额外负对照只在测试里把 form-submit 的最后设备帧改回初始表单，动作队列仍可以完整耗尽；运行必须因缺少 Completed 失败，不能产生 BenchmarkRow。该错误设备不属于 25 场景报告。另有真实解释器测试核对 read/type/type/tap、read/tap(index=1) 与 read/scroll(list) 的计划步骤及最终断言。
 
-本次以 Kotlin 2.2.20 / JDK 21.0.13.1 做纯 JVM 子集编译：41 个真实生产源、10 个测试/夹具源、2 个已有 Android-free 支撑源，共 53 个输入。支撑源是原 Reasons 对象和不调用的 skill-draft 边界；没有执行 Android/Flutter、OCR 识别器、技能持久化或真 provider。本轮先用旧 read 计划资源运行这 27 项：恰有该资源的字符比较失败，其他 26 项通过。只用同一新 jar 的实际输出刷新该资源后，原 7 个计划回归、4 个 read 计划行为回归、既有 16 个 baseline/runtime/events 夹具回归共 27 项全部通过。没有改测试断言或生产代码，也没有重跑其余 RuntimeWaiter 单元套件；原始对照说明中的 47 项属于旧版本记录。
+新增的公开结果回归沿用 toggle-setting：一次 read/tap 计划返回的正文必须含最终屏中的稳定行 `Fixture detail 1`。未适配驱动时，这组5项测试恰有该新增断言失败；输出只列开关变化，并引用内部的s1。假驱动现在通过真实 `RuntimeDriverWait.within` 承接请求，在 `fullResultScreen` 为true时返回完整格式化屏幕；没有改变等待、场景、目标或原断言。
+
+本次以 Kotlin 2.2.20 / JDK 21.0.13.1 重新编译纯 JVM 子集：41 个真实生产源、10 个测试/夹具源、2 个已有 Android-free 支撑源，共53输入。随后只编译驱动及新增测试这2个测试源的覆盖层，所有执行显式将其置于本轮新生产JAR之前；未替换生产类。支撑源仍是原Reasons对象和不调用的skill-draft边界。适配后首次28项执行恰有保守run、read计划两个旧字符资源比较失败；用同一实际执行的两个报告刷新资源后，7个计划回归、5个read计划行为回归及16个baseline/runtime/events回归全部通过。Android/Flutter、OCR识别器、技能持久化及真provider未运行，其余RuntimeWaiter单元套件未重跑；原始对照说明中的47项属于历史版本记录。
 
 ## 重放与文件
 
@@ -88,7 +92,7 @@ gradle :app:testArm64DebugUnitTest \
 cd ../..
 ```
 
-测试产出 `app/build/reports/phone-benchmark/read-plan-runtime.tsv`，并与新增的 [read 计划资源](../../app/android/app/src/test/resources/phone/benchmark-read-plan-runtime.tsv) 逐字比较。已有 CI 的 JVM 测试自动发现本类，原 TSV 上传通配符包含新报告。[单步](../../app/android/app/src/test/resources/phone/benchmark-core-runtime.tsv) 与 [保守计划](../../app/android/app/src/test/resources/phone/benchmark-plan-runtime.tsv) 使用主线已有资源，本片不再改写；其新字符值已由本轮直接执行逐字核对。
+测试产出 `app/build/reports/phone-benchmark/read-plan-runtime.tsv`，并与新增的 [read 计划资源](../../app/android/app/src/test/resources/phone/benchmark-read-plan-runtime.tsv) 逐字比较。已有 CI 的 JVM 测试自动发现本类，原 TSV 上传通配符包含新报告。[单步](../../app/android/app/src/test/resources/phone/benchmark-core-runtime.tsv) 资源未变；[保守计划](../../app/android/app/src/test/resources/phone/benchmark-plan-runtime.tsv) 与read计划资源由本轮实际报告刷新，不手填计数。
 
 已编译的 `PhoneDeviceBenchmarksKt` main 接受 `--runtime`、`--runtime --plans`、`--runtime --read-plans`，分别输出这三路线。两个计划策略不能同时选择；所有命令只输出实际报告，不覆盖资源。
 
