@@ -51,6 +51,7 @@ class PhoneRuntimeCoreTest {
             var secureCollect = false
             var collectPackage: String? = null
             var collectSources: Set<String> = emptySet()
+            val collectRequests = mutableListOf<Triple<Int, Int, String?>>()
             var afterCollect: () -> Unit = {}
             var resolvedTarget: (TargetInfo) -> TargetInfo = { it }
             var actionOk = true
@@ -131,6 +132,7 @@ class PhoneRuntimeCoreTest {
                 return ActionResult(true, "opened", snapshot, backgroundOpenConfirmed = true)
             }
             override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?): CollectResult {
+                collectRequests += Triple(listElementId, maxPages, until)
                 collectStop?.let { waiting.current()?.recordStop(it) }
                 collectPackage?.let { packageName = it }
                 val snapshot = publish().copy(secure = secureCollect)
@@ -590,6 +592,86 @@ class PhoneRuntimeCoreTest {
             assertNull(steps(result).single()["output"])
             assertFalse(f.lastOutput!!.text.contains("row one"))
             if (secure) assertFalse((result["screen"] as String).contains("条目"))
+        }
+    }
+
+    @Test fun readThenCollectPassesTheSameUntilAsTheSingleToolOnBothScreens() {
+        for (screen in PhoneScreen.entries) for (until in listOf(null, "Page 3 item 4", "", "  ", "  终点  ")) {
+            var directBody: String? = null
+            for (planned in listOf(false, true)) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                driver.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                    scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+                val args = linkedMapOf<String, Any?>("max_pages" to 3).apply {
+                    if (until != null) put("until", until)
+                }
+                if (planned) {
+                    val out = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to screen.name.lowercase(),
+                        "steps" to listOf(mapOf("do" to "read"),
+                            args + mapOf("do" to "collect", "on" to mapOf("role" to "list")))))
+                    assertFalse(out.text, out.isError)
+                    val result = checkNotNull(out.nativePlanResult)
+                    assertEquals(PlanOutcome.DONE, result.outcome)
+                    assertEquals(listOf("read", "collect"), result.steps.map { it.action })
+                    assertTrue(result.steps.all { it.completed })
+                    assertEquals(directBody, result.steps.last().output)
+                    assertFalse(out.text.contains("row one")) // Collection body keeps its native result contract.
+                } else {
+                    f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to false))
+                    val out = f.core.call(PhoneToolCatalog.COLLECT,
+                        args + mapOf("screen" to checkNotNull(driver.latest).snapshot.id, "list" to 1))
+                    assertFalse(out.text, out.isError)
+                    directBody = out.text.substringBefore("\n\n屏幕 ")
+                }
+                assertEquals(listOf(Triple(1, 3, until)), driver.collectRequests)
+                assertEquals(2, driver.reads)
+                assertTrue(f.prompts.isEmpty())
+                assertTrue(f.actions.isEmpty())
+            }
+        }
+    }
+
+    @Test fun collectUntilSurvivesNumberedSelectorRebinding() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false))
+            val previous = checkNotNull(f.main.latest).snapshot.id
+            val result = f.run(mapOf("do" to "read"), mapOf("do" to "collect",
+                "on" to mapOf("screen" to previous, "id" to 1), "max_pages" to 2, "until" to "终点"))
+            assertEquals("done", result["outcome"])
+            assertEquals(listOf(Triple(1, 2, "终点")), f.main.collectRequests)
+            assertNotNull(steps(result).last()["resolved"])
+            assertEquals(3, f.main.reads)
+        }
+    }
+
+    @Test fun invalidCollectUntilRejectsTheWholePlanBeforeAnyReadOrAction() {
+        for (until in listOf(null, 3, mapOf("changed" to true), "x".repeat(2001))) Fixture().use { f ->
+            val out = f.core.call(PhoneToolCatalog.RUN, mapOf("steps" to listOf(mapOf("do" to "read"),
+                mapOf("do" to "collect", "on" to mapOf("role" to "list"), "until" to until))))
+            assertTrue(out.text, out.isError)
+            assertNull(out.nativePlanResult)
+            assertEquals(0, f.main.reads)
+            assertTrue(f.main.collectRequests.isEmpty())
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
+    @Test fun collectUntilDoesNotReturnRevokedEarlierPagesOrDispatchTheNextStep() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            f.main.collectPackage = "final.app"
+            f.main.collectSources = setOf("sample.app", "final.app")
+            f.main.afterCollect = { f.afterRuntimeFrame = { f.policies = f.policies.copy(denyPackages = listOf("sample.app")) } }
+            val result = f.run(mapOf("do" to "read"), mapOf("do" to "collect", "on" to mapOf("role" to "list"),
+                "until" to "row two"), mapOf("do" to "key", "key" to "back"))
+            assertEquals("denied", result["outcome"])
+            assertEquals(listOf(Triple(1, 10, "row two")), f.main.collectRequests)
+            assertNull(steps(result).last()["output"])
+            assertFalse(f.lastOutput!!.text.contains("row one"))
+            assertTrue(f.actions.isEmpty())
         }
     }
 
