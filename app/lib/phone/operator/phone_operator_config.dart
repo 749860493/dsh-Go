@@ -41,7 +41,7 @@ PhoneOperatorModelLookup? bindPhoneOperatorRoute(
     if (model.provider != profile.route || declared == null) return null;
     final modelCompat = declared.extra['compat'];
     final options = modelCompat is Map<String, Object?> ? {...compat, ...modelCompat} : compat;
-    final off = _thinkingOff(protocol, declared, options);
+    final off = _thinkingOff(protocol, endpoint, declared, options);
     if (off == null) return null;
     final maxTokensField = options['maxTokensField'];
     final limit = math.min(800, declared.maxTokens ?? profile.defaultMaxTokens ?? 800);
@@ -111,7 +111,22 @@ Map<String, Object?> _knownCompatibility(Uri endpoint) {
   };
 }
 
-Map<String, Object?>? _thinkingOff(ProviderApi api, ProviderModelSpec model, Map<String, Object?> compat) {
+Map<String, Object?>? _thinkingOff(
+  ProviderApi api,
+  Uri endpoint,
+  ProviderModelSpec model,
+  Map<String, Object?> compat,
+) {
+  if (api == ProviderApi.openaiCompletions &&
+      const {
+        'https://api.deepseek.com/chat/completions',
+        'https://api.deepseek.com/v1/chat/completions',
+      }.contains(endpoint.toString())) {
+    // Thinking is on by default on the official API, including when the profile omits a thinking map.
+    return const {
+      'thinking': {'type': 'disabled'},
+    };
+  }
   if (api == ProviderApi.anthropicMessages || !model.thinks) return const {};
   final efforts = model.reasoningEfforts!;
   final off = efforts['off'];

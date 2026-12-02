@@ -41,7 +41,58 @@ PhoneOperatorModel? _resolve(
   Map<String, Object?> compat = const {},
 }) => bindPhoneOperatorRoute(profile, key, binding, compat)?.call(model);
 
+PhoneOperatorModel? _at(
+  String base,
+  ProviderApi api,
+  ProviderModelSpec spec, {
+  Map<String, Object?> compat = const {},
+}) {
+  const route = 'custom';
+  const ref = 'LOCAL_MODEL_KEY';
+  const key = 'fixture';
+  final profile = ProviderProfile(route: route, api: api.wire, baseUrl: base, apiKeyEnv: ref, models: [spec]);
+  final binding = PhoneOperatorCredentialBinding.saved(api: api, baseUrl: base, keyRef: ref, key: key);
+  return bindPhoneOperatorRoute(
+    profile,
+    key,
+    binding,
+    compat,
+  )?.call(ModelInfo(provider: route, id: spec.id, name: spec.id));
+}
+
 void main() {
+  test('official DeepSeek completions disable thinking even without an off mapping', () {
+    const api = ProviderApi.openaiCompletions;
+    const id = 'deepseek-v4-pro';
+    for (final levels in [
+      null,
+      {'off': null, 'high': 'high'},
+      {'off': 'none', 'high': 'high'},
+    ]) {
+      final spec = ProviderModelSpec(id: id, extra: {'reasoningEfforts': ?levels});
+      for (final base in ['https://api.deepseek.com', 'https://API.DEEPSEEK.COM:443/v1/']) {
+        expect(_at(base, api, spec)!.body('rules', 'screen')['thinking'], {'type': 'disabled'});
+      }
+    }
+    const spec = ProviderModelSpec(
+      id: id,
+      extra: {
+        'reasoningEfforts': {'off': null, 'high': 'high'},
+      },
+    );
+    for (final base in [
+      'https://api.deepseek.com.example.invalid/v1',
+      'https://api.deepseek.com:8443/v1',
+      'https://api.deepseek.com/gateway',
+      'http://api.deepseek.com/v1',
+    ]) {
+      expect(
+        _at(base, api, spec, compat: {'thinkingFormat': 'deepseek'})!.body('rules', 'screen'),
+        isNot(contains('thinking')),
+      );
+    }
+  });
+
   test('the official route requires its actual endpoint and key reference', () {
     expect(phoneOperatorUsesOfficialEndpoint({}, baseEnvironmentAbsent: true), isTrue);
     expect(phoneOperatorUsesOfficialEndpoint({}, baseEnvironmentAbsent: false), isFalse);
