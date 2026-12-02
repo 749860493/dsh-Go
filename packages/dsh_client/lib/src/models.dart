@@ -740,6 +740,17 @@ class ReasoningEffort {
   final String? description;
 }
 
+/// The adapter's encoding of the lowest offered level on this exact route.
+typedef MinimumReasoning = ({String effort, int maxTokens, bool? adaptive});
+
+MinimumReasoning? _minimumReasoning(Object? value) {
+  final map = asMap(value);
+  final effort = asString(map?['effort']);
+  final maxTokens = asInt(map?['maxTokens']);
+  if (effort == null || effort.isEmpty || maxTokens == null || maxTokens <= 0) return null;
+  return (effort: effort, maxTokens: maxTokens, adaptive: asBool(map?['adaptive']));
+}
+
 class ModelInfo {
   const ModelInfo({
     required this.provider,
@@ -747,6 +758,7 @@ class ModelInfo {
     required this.name,
     this.description,
     this.efforts = const [],
+    this.minimumReasoning,
     this.defaultEffort,
   });
 
@@ -757,6 +769,7 @@ class ModelInfo {
 
   /// Selectable reasoning efforts (`off`, `low`, `high`, `max` for DeepSeek).
   final List<ReasoningEffort> efforts;
+  final MinimumReasoning? minimumReasoning;
   final String? defaultEffort;
 }
 
@@ -808,6 +821,7 @@ class ModelCatalog {
                           );
                         })
                         .toList(growable: false),
+                    minimumReasoning: _minimumReasoning(reasoning?['minimum']),
                     defaultEffort: asString(reasoning?['defaultEffort']),
                   );
                 })

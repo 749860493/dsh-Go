@@ -8,8 +8,15 @@ import 'phone_operator_model.dart';
 
 PhoneOperatorModel? officialPhoneOperatorModel(ModelInfo model, String key, {required bool verified}) {
   if (!verified || key.trim().isEmpty || model.provider != 'deepseek-official') return null;
+  final level = _requiredThinking(model);
   return PhoneOperatorModel(
     endpoint: Uri.parse('https://api.deepseek.com/anthropic/v1/messages'),
+    thinkingOptions: level == null
+        ? const {}
+        : {
+            'thinking': {'type': 'enabled'},
+            'output_config': {'effort': level},
+          },
     protocol: ProviderApi.anthropicMessages,
     model: model.id,
     apiKey: key.trim(),
@@ -41,11 +48,24 @@ PhoneOperatorModelLookup? bindPhoneOperatorRoute(
     if (model.provider != profile.route || declared == null) return null;
     final modelCompat = declared.extra['compat'];
     final options = modelCompat is Map<String, Object?> ? {...compat, ...modelCompat} : compat;
-    final off = _thinkingOff(protocol, endpoint, declared, options);
-    if (off == null) return null;
+    final ceiling = declared.maxTokens ?? profile.defaultMaxTokens ?? piAiDefaultMaxTokens;
+    if (ceiling <= 0) return null;
+    final level = _requiredThinking(model);
+    final adaptive = model.minimumReasoning?.adaptive ?? options['forceAdaptiveThinking'];
+    final settings = level == null || protocol == ProviderApi.anthropicMessages && adaptive is! bool
+        ? (fields: _thinkingOff(protocol, endpoint, declared, options), limit: math.min(800, ceiling))
+        : _enabledThinking(
+            protocol,
+            declared,
+            options,
+            level,
+            math.min(ceiling, model.minimumReasoning?.maxTokens ?? ceiling),
+            model.minimumReasoning?.effort,
+            adaptive == true,
+          );
+    final thinking = settings.fields;
+    if (thinking == null) return null;
     final maxTokensField = options['maxTokensField'];
-    final limit = math.min(800, declared.maxTokens ?? profile.defaultMaxTokens ?? 800);
-    if (limit <= 0) return null;
     final openRouterRouting = options['openRouterRouting'];
     final gateway = options['vercelGatewayRouting'];
     final completionsOptions = <String, Object?>{
@@ -61,9 +81,9 @@ PhoneOperatorModelLookup? bindPhoneOperatorRoute(
       model: model.id,
       apiKey: key,
       headers: profile.headers,
-      thinkingOff: off,
+      thinkingOptions: thinking,
       maxTokensField: maxTokensField == 'max_tokens' ? 'max_tokens' : 'max_completion_tokens',
-      maxOutputTokens: limit,
+      maxOutputTokens: settings.limit,
       supportsStore: options['supportsStore'] != false,
       supportsUsageInStreaming: options['supportsUsageInStreaming'] != false,
       requiresFinishReason: options['supportsFinishReason'] != false,
@@ -109,6 +129,89 @@ Map<String, Object?> _knownCompatibility(Uri endpoint) {
       {'supportsStore': false},
     _ => const {},
   };
+}
+
+// A missing catalog declaration leaves the existing route behavior intact.
+String? _requiredThinking(ModelInfo model) {
+  final offered = model.efforts.map((effort) => effort.id).toSet();
+  if (offered.isEmpty || offered.contains('off')) return null;
+  return piAiThinkingLevels.where(offered.contains).firstOrNull;
+}
+
+({Map<String, Object?>? fields, int limit}) _enabledThinking(
+  ProviderApi api,
+  ProviderModelSpec spec,
+  Map<String, Object?> compat,
+  String level,
+  int ceiling,
+  String? materializedEffort,
+  bool adaptive,
+) {
+  final limit = math.min(800, ceiling);
+  final mapped = materializedEffort ?? spec.reasoningEfforts?[level];
+  final effort = mapped ?? level;
+  if (api == ProviderApi.anthropicMessages) {
+    if (adaptive) {
+      return (
+        fields: {
+          'thinking': {'type': 'adaptive'},
+          'output_config': {'effort': mapped ?? (level == 'minimal' ? 'low' : level)},
+        },
+        limit: limit,
+      );
+    }
+    // Extended thinking shares the output ceiling with the answer and needs at least 1024 budget tokens.
+    if (ceiling <= 1024) return (fields: null, limit: limit);
+    final budget = switch (level) {
+      'minimal' => 1024,
+      'low' => 2048,
+      'medium' => 8192,
+      _ => 16384,
+    };
+    final total = math.min(800 + budget, ceiling);
+    final available = math.max(1024, math.min(budget, total - 1024));
+    return (
+      fields: {
+        'thinking': {'type': 'enabled', 'budget_tokens': available},
+      },
+      limit: total,
+    );
+  }
+  if (api == ProviderApi.openaiResponses) {
+    return (
+      fields: {
+        'reasoning': {'effort': effort},
+      },
+      limit: limit,
+    );
+  }
+  final supportsEffort = compat['supportsReasoningEffort'] != false;
+  final extra = <String, Object?>{if (supportsEffort) 'reasoning_effort': effort};
+  final fields = switch (compat['thinkingFormat'] ?? 'openai') {
+    'openai' => supportsEffort ? extra : null,
+    'deepseek' => {
+      'thinking': {'type': 'enabled'},
+      ...extra,
+    },
+    'zai' => {
+      'thinking': {'type': 'enabled', 'clear_thinking': false},
+      ...extra,
+    },
+    'qwen' => {'enable_thinking': true, ...extra},
+    'qwen-chat-template' => {
+      'chat_template_kwargs': {'enable_thinking': true, 'preserve_thinking': true},
+    },
+    'together' => {
+      'reasoning': {'enabled': true},
+      ...extra,
+    },
+    'openrouter' || 'ant-ling' => {
+      'reasoning': {'effort': effort},
+    },
+    'string-thinking' => {'thinking': effort},
+    _ => null,
+  };
+  return (fields: fields, limit: limit);
 }
 
 Map<String, Object?>? _thinkingOff(

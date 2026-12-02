@@ -17,7 +17,7 @@ final class PhoneOperatorModel {
     required this.model,
     required this.apiKey,
     this.headers = const {},
-    this.thinkingOff = const {},
+    this.thinkingOptions = const {},
     this.maxTokensField = 'max_completion_tokens',
     this.maxOutputTokens = 800,
     this.supportsStore = true,
@@ -32,8 +32,8 @@ final class PhoneOperatorModel {
   final String model;
   final String apiKey;
   final Map<String, String> headers;
-  // Derived from this configured provider's off mapping, never model output.
-  final Map<String, Object?> thinkingOff;
+  // Wire settings for the lowest level this configured model offers.
+  final Map<String, Object?> thinkingOptions;
   final String maxTokensField;
   final int maxOutputTokens;
   final bool supportsStore;
@@ -74,7 +74,8 @@ final class PhoneOperatorModel {
         {'role': 'user', 'content': _userContent(context, jpeg)},
       ],
       'max_tokens': maxOutputTokens,
-      'thinking': {'type': 'disabled'},
+      if (thinkingOptions.isEmpty) 'thinking': {'type': 'disabled'},
+      ...thinkingOptions,
       'stream': true,
     },
     ProviderApi.openaiCompletions => {
@@ -87,7 +88,7 @@ final class PhoneOperatorModel {
       if (supportsStore) 'store': false,
       if (supportsUsageInStreaming) 'stream_options': {'include_usage': true},
       ...completionsOptions,
-      ...thinkingOff,
+      ...thinkingOptions,
       'stream': true,
     },
     ProviderApi.openaiResponses => {
@@ -98,7 +99,7 @@ final class PhoneOperatorModel {
       ],
       'max_output_tokens': maxOutputTokens,
       'store': false,
-      ...thinkingOff,
+      ...thinkingOptions,
       'stream': true,
     },
   };
