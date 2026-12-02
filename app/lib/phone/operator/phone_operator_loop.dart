@@ -53,6 +53,7 @@ class PhoneOperatorStepResult {
     this.replanAfterOpen = false,
     this.data,
     this.withholdCollected = false,
+    this.actionConfirmed = false,
   });
 
   /// Use unknown for an uncertain commit. Only expectFailed/notFound allow replanning.
@@ -72,6 +73,9 @@ class PhoneOperatorStepResult {
 
   /// The model must see this post-open frame before choosing another action.
   final bool replanAfterOpen;
+
+  /// The native plan confirmed this action before a stop took precedence.
+  final bool actionConfirmed;
 
   /// Stable resolved identity if the executor knows the actual target and expectation.
   final String? expectationKey;
@@ -245,7 +249,9 @@ Future<PhoneOperatorResult> runPhoneOperator({
                 context.record('${step.action} → unknown', context.current);
                 return handoff('未收到动作结果，勿重试；所附为最后确认的屏幕'); // l10n:keep
               }
-              if (result.outcome == PhoneOperatorOutcome.done) context.confirmedActions.add(step.action);
+              if (result.outcome == PhoneOperatorOutcome.done || result.actionConfirmed) {
+                context.confirmedActions.add(step.action);
+              }
               final summary = _summary(step, result);
               context.record(summary, result.screen, data: result.data, withholdCollected: result.withholdCollected);
               if (interrupted() case final reason?) {
@@ -309,7 +315,8 @@ Future<PhoneOperatorResult> runPhoneOperator({
 // Only selector/operation metadata belongs in history. Text typed into an app stays out.
 String _summary(PhoneOperatorStep step, PhoneOperatorStepResult result) {
   final target = step.json['on'] ?? step.json['app'] ?? step.json['key'] ?? step.json['dir'];
-  return '${step.action}${target == null ? '' : ' ${jsonEncode(target)}'} → ${result.outcome.name}'
+  final outcome = result.actionConfirmed ? PhoneOperatorOutcome.done : result.outcome;
+  return '${step.action}${target == null ? '' : ' ${jsonEncode(target)}'} → ${outcome.name}'
       '${result.detail.isEmpty ? '' : ' ${result.detail}'}';
 }
 

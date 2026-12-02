@@ -43,6 +43,82 @@ PhoneOperatorToolOutput result(
 PhoneOperatorStep step(Map<String, Object?> json) =>
     PhoneOperatorCommand.parse(json, background: null) as PhoneOperatorStep;
 void main() {
+  test('a confirmed action remains in a stopped task receipt without dispatching the queued suffix', () async {
+    for (final interjected in [false, true]) {
+      for (final (output, confirmed) in [
+        (result('key', detail, interjected: interjected, raw: '用户插话：「先停」'), true),
+        (result('key', detail, skipped: true, interjected: interjected), false),
+        (result('key', detail, completed: false, interjected: interjected), false),
+        (result('tap', detail, interjected: interjected), false),
+        (result('key', detail, outcome: 'denied', interjected: interjected), false),
+        (PhoneOperatorToolOutput('完成 1 步', userInterjected: interjected), false),
+      ]) {
+        final parent = PhoneOperatorCancellation();
+        final calls = <String>[];
+        var requests = 0;
+        final adapter = PhoneOperatorLegacy(
+          supportsRun: true,
+          call: (name, _) async {
+            calls.add(name);
+            if (!interjected) parent.cancel();
+            return output;
+          },
+        );
+        final r = await runPhoneOperator(
+          goal: 'go back',
+          initialScreen: PhoneOperatorScreen(start),
+          cancellation: parent,
+          maxSteps: 3,
+          timeBudget: const Duration(seconds: 2),
+          execute: adapter.execute,
+          request: (_, _, _) {
+            requests++;
+            return Stream.value('{"do":"key","key":"back"}\n{"do":"key","key":"home"}\n');
+          },
+        );
+        expect(r.completed, false);
+        expect(r.confirmedActions, confirmed ? ['key'] : isEmpty);
+        expect(r.steps.single, contains(confirmed ? '→ done' : '→ stopped'));
+        expect(calls, ['run']);
+        expect(requests, 1);
+        if (!interjected) expect(r.reason, '任务已停止');
+      }
+    }
+  });
+  test('stopping during a passive post-read retains the confirmed action and respects read refusal', () async {
+    for (final restricted in [false, true]) {
+      final parent = PhoneOperatorCancellation();
+      final calls = <String>[];
+      final adapter = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (name, _) async {
+          calls.add(name);
+          if (calls.length == 1) return result('collect', detail, data: 'earlier-record');
+          if (calls.length == 2) return result('key', null, postScreenConfirmed: false);
+          parent.cancel();
+          return PhoneOperatorToolOutput('没有取得后屏', isError: true, readRestricted: restricted);
+        },
+      );
+      final r = await runPhoneOperator(
+        goal: 'collect and go back',
+        initialScreen: PhoneOperatorScreen(start),
+        cancellation: parent,
+        maxSteps: 4,
+        timeBudget: const Duration(seconds: 2),
+        execute: adapter.execute,
+        request: (_, _, _) => Stream.value(
+          '{"do":"collect","on":{"role":"list"}}\n{"do":"key","key":"back"}\n{"do":"key","key":"home"}\n',
+        ),
+      );
+      expect(r.completed, false);
+      expect(r.reason, contains('任务已停止'));
+      expect(r.confirmedActions, ['collect', 'key']);
+      expect(r.steps.last, contains('key "back" → done'));
+      expect(r.collected, restricted ? isEmpty : ['earlier-record']);
+      expect(r.screen.text, restricted ? isEmpty : detail);
+      expect(calls, ['run', 'run', 'screen']);
+    }
+  });
   test('first complete step dispatches immediately; same stream supplies independent native plans and final actual evidence', () async {
     final stream = StreamController<String>(), first = Completer<void>(), second = Completer<void>();
     var requests = 0;

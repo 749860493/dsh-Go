@@ -76,6 +76,16 @@ Future<PhoneOperatorStepResult> _runOne(
     if (!withholdCollected && acknowledged && step.action == 'collect' && row['output'] is String) {
       data = row['output'] as String;
     }
+    final actionConfirmed =
+        outcome == PhoneOperatorOutcome.done &&
+        !reply.isError &&
+        !reply.readRestricted &&
+        acknowledged &&
+        row['skipped'] == false &&
+        plan!.containsKey('screen') &&
+        plan.containsKey('stopped_at') &&
+        plan['stopped_at'] == null &&
+        plan['candidates'] is List;
     if (reply.userInterjected || task.isCancelled) {
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.stopped,
@@ -83,6 +93,7 @@ Future<PhoneOperatorStepResult> _runOne(
         detail: reply.userInterjected ? reply.text : '',
         data: data,
         withholdCollected: withholdCollected,
+        actionConfirmed: actionConfirmed,
       );
     }
     if (plan == null ||
@@ -149,17 +160,20 @@ Future<PhoneOperatorStepResult> _runOne(
         done && row!['skipped'] != true && step.action != 'read' && step.action != 'wait' && !reply.postScreenConfirmed;
     if (digest || (needsPostRead && (raw == null || after != null))) {
       final read = await native._read(task, current, background: before.id.startsWith('b'));
-      if (read.withholdCollected) return read;
-      if (read.outcome == PhoneOperatorOutcome.sensitive ||
+      if (read.withholdCollected ||
+          read.outcome == PhoneOperatorOutcome.sensitive ||
           read.outcome == PhoneOperatorOutcome.denied ||
           read.outcome == PhoneOperatorOutcome.stopped) {
         return PhoneOperatorStepResult(
           read.outcome,
           read.screen,
           detail: read.detail,
-          data: data,
+          data: read.withholdCollected ? null : data,
           withholdCollected:
-              read.outcome == PhoneOperatorOutcome.sensitive || read.outcome == PhoneOperatorOutcome.denied,
+              read.withholdCollected ||
+              read.outcome == PhoneOperatorOutcome.sensitive ||
+              read.outcome == PhoneOperatorOutcome.denied,
+          actionConfirmed: read.outcome == PhoneOperatorOutcome.stopped && actionConfirmed,
         );
       }
       final observed = read.screen;
