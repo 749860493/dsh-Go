@@ -458,7 +458,15 @@ void main() {
       expect(r.completed, false);
       expect(r.reason, contains('任务已停止'));
       expect(r.confirmedActions, ['collect', 'key']);
-      expect(r.steps.last, contains('key "back" → done'));
+      expect(r.steps, hasLength(2));
+      if (restricted) {
+        expect(r.steps.first, 'collect → done');
+        expect(r.steps.last, startsWith('key → done'));
+        expect(r.message, isNot(contains('"back"')));
+      } else {
+        expect(r.steps.first, contains('"role":"list"'));
+        expect(r.steps.last, contains('key "back" → done'));
+      }
       expect(r.collected, restricted ? isEmpty : ['earlier-record']);
       expect(r.screen.text, restricted ? isEmpty : detail);
       expect(calls, ['run', 'run', 'screen']);
@@ -618,6 +626,9 @@ void main() {
         });
         final r = await adapter.execute(cmd, PhoneOperatorScreen(before), PhoneOperatorCancellation());
         expect(r.outcome, PhoneOperatorOutcome.unknown);
+        expect(r.actionConfirmed, isTrue);
+        expect(r.effectUnverified, isTrue);
+        expect(r.detail, contains('动作已执行，效果未核实，勿重试'));
         expect(calls, 1);
       }
     }
@@ -969,7 +980,9 @@ void main() {
         request: (_, _, _) => Stream.value('{"do":"tap","on":$stepText}\n{"do":"key","key":"back"}\n'),
       );
       expect(r.completed, false);
-      expect(r.steps.single, contains('unknown'));
+      expect(r.confirmedActions, ['tap']);
+      expect(r.steps.single, contains('acknowledged'));
+      expect(r.message, contains('效果未核实，勿重试'));
       expect(calls, 1);
     }
   });

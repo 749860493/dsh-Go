@@ -34,6 +34,10 @@ class PhoneOperatorToolOutput {
   final List<String> userInterjections;
   String get directNotice => userInterjections.map((text) => '用户插话：「$text」').join('\n\n'); // l10n:keep native receipt
   final int? screenBodyOffset;
+
+  // A successful native SCREEN can attest the UTF-16 boundary after its queued user notices.
+  String get screenBody => text.substring(screenBodyOffset ?? 0);
+  String? get screenNotice => screenBodyOffset == null ? null : text.substring(0, screenBodyOffset).trimRight();
 }
 
 /// The callback executes one existing native tool under the enclosing task's owner.
@@ -80,7 +84,7 @@ class PhoneOperatorLegacy {
       );
     }
     final notice = output.userInterjected || output.text.startsWith('用户插话：「');
-    final body = output.text.substring(output.screenBodyOffset ?? 0);
+    final body = output.screenBody;
     // A quoted refusal can appear inside a real interjection on an ordinary failed read.
     final restricted = output.readRestricted || !output.isError && _protectedScreen(body);
     // Only the native offset separates a queued message from this public read.
@@ -96,6 +100,7 @@ class PhoneOperatorLegacy {
           !restricted && !sameRoute ? current : observed,
           detail: output.text,
           withholdCollected: restricted,
+          sourceReadDenied: output.readRestricted,
         ),
         jpeg: null,
       );
@@ -123,8 +128,10 @@ class PhoneOperatorLegacy {
     PhoneOperatorCancellation task, {
     bool background = false,
   }) async {
-    final last = PhoneOperatorScreen(output.text);
-    if (task.isCancelled && !output.readRestricted) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, last);
+    final last = PhoneOperatorScreen(output.screenBody);
+    if (task.isCancelled && !output.readRestricted) {
+      return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, last, detail: output.screenNotice ?? '');
+    }
     return _observe(output, task, last, fromRead: false, background: background);
   }
 
@@ -198,10 +205,16 @@ class PhoneOperatorLegacy {
         PhoneOperatorScreen(''),
         detail: output.text,
         withholdCollected: true,
+        sourceReadDenied: true,
       );
     }
-    final frame = fromRead && output.isError ? null : _Frame.parse(output.text, fromRead: fromRead);
-    if (task.isCancelled) return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, frame ?? last);
+    final parsed = fromRead && output.isError ? null : _Frame.parse(output.screenBody, fromRead: fromRead);
+    final wrongRoute = parsed != null && parsed.id.startsWith('b') != background;
+    final frame = wrongRoute ? null : parsed;
+    final notice = output.screenNotice;
+    if (task.isCancelled || notice != null) {
+      return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, frame ?? last, detail: notice ?? '');
+    }
     // SafetyGate can replace an entire screen with a short native refusal, including after a successful action.
     if (legacyNotice && output.text.startsWith('用户插话：「')) {
       // Every queued interjection is drained into this receipt. A message can
@@ -241,7 +254,7 @@ class PhoneOperatorLegacy {
       ); // l10n:keep
     }
     if (frame != null) return PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame);
-    if (fromRead) {
+    if (fromRead || wrongRoute || _ambiguousHeaders(const LineSplitter().convert(output.text))) {
       return PhoneOperatorStepResult(PhoneOperatorOutcome.unknown, last, detail: '未取得完整的当前屏幕'); // l10n:keep
     }
     return _read(task, last, background: background);
@@ -263,7 +276,7 @@ class PhoneOperatorLegacy {
         detail: '读屏失败；所附为上次读屏，已完成的动作勿重试',
       ); // l10n:keep
     }
-    return _observe(output, task, last, fromRead: true);
+    return _observe(output, task, last, fromRead: true, background: background);
   }
 
   Future<PhoneOperatorStepResult> execute(
