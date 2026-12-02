@@ -1000,6 +1000,64 @@ class PhoneOperatorBridgeTest {
         assertTrue(step(id, "screen").isError)
     }
 
+    @Test fun anAcceptedSensitiveKeyRemainsExecutedOnceInNativeFallback() =
+        sensitiveNativeFallback("key", dispatchFirst = true)
+
+    @Test fun anAcceptedSensitiveTapRemainsExecutedWithoutClaimingItsEffectInNativeFallback() =
+        sensitiveNativeFallback("tap", dispatchFirst = true)
+
+    @Test fun aPreDispatchSensitiveRefusalHasNoAcknowledgementInNativeFallback() =
+        sensitiveNativeFallback("key", dispatchFirst = false)
+
+    @Test fun aRestrictedSensitiveReceiptCannotPublishAnAcknowledgementInNativeFallback() =
+        sensitiveNativeFallback("key", dispatchFirst = true, denySource = true)
+
+    private fun sensitiveNativeFallback(action: String, dispatchFirst: Boolean, denySource: Boolean = false) {
+        val driver = drivers.getValue(PhoneScreen.MAIN)
+        driver.tapInput = true
+        decision = Decision.ALLOW_ONCE
+        val guardedDriver = object : PhoneDriver by driver {
+            override fun <T> withRuntimeWait(wait: RuntimeWait, block: () -> T): RuntimeDriverResult<T> {
+                val observed = driver.withRuntimeWait(wait, block)
+                return if (actions.get() > 0) observed.copy(stop =
+                    io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeStop(PlanOutcome.SENSITIVE,
+                        "当前是受保护页面，请交回用户。")) else observed
+            }
+        }
+        driverLookup = { if (it == PhoneScreen.MAIN) guardedDriver else drivers.getValue(it) }
+        val (_, reply) = startRun()
+        val id = invocation()
+        val protected = ScreenSnapshot("s2", "当前是受保护页面，请交回用户。",
+            "Example", "example.app", secure = true)
+        if (dispatchFirst) actionResult = ActionResult(true, "action accepted", protected)
+        else driver.observation = protected
+        if (denySource) afterPhysicalAction = { policies = PhonePolicies(denyPackages = listOf("example.app")) }
+        val command = if (action == "tap") mapOf("do" to "tap", "on" to mapOf("text" to "Continue"))
+            else mapOf("do" to "key", "key" to "back")
+        val child = step(id, "run", mapOf("steps" to listOf(command)))
+        val plan = checkNotNull(child.nativePlanResult)
+        val acknowledged = dispatchFirst && !denySource
+        assertEquals(PlanOutcome.SENSITIVE, plan.outcome)
+        assertEquals(denySource, plan.sourceReadDenied)
+        assertEquals(acknowledged, child.sensitiveWriteAcknowledged)
+        val projected = PhoneOperatorBridge.output(child, "run")
+        assertEquals(acknowledged, projected["sensitiveWriteAcknowledged"] == true)
+        assertEquals(acknowledged, projected.containsKey("sensitiveWriteAcknowledged"))
+        assertEquals(if (dispatchFirst) 1 else 0, actions.get())
+        assertEquals(if (action == "tap" && dispatchFirst) 1 else 0, confirms.get())
+        assertEquals(2, reads.get())
+        finish(null)
+        val parent = toolResult(reply.get(3, TimeUnit.SECONDS))
+        assertTrue(parent.isError)
+        val receiptLines = parent.text.substringAfter("步骤及结果：").substringBefore("\n停在：").lines()
+        assertEquals(parent.text, 1, receiptLines.count { it.startsWith("$action → ") })
+        assertEquals(parent.text, acknowledged, receiptLines.single().startsWith("$action → 已执行"))
+        assertEquals(parent.text, acknowledged, "效果未核实" in receiptLines.single())
+        assertTrue(parent.text, "sensitive" in receiptLines.single())
+        assertFalse(parent.text, "→ done" in parent.text || "在途步骤" in parent.text || "action accepted" in parent.text)
+        if (denySource) assertFalse(parent.text, "公开屏幕" in parent.text || "安全窗口" in parent.text)
+    }
+
     @Test fun runsKeepTheOriginalOwnerAndSaveTheActualActionAndPostScreenForNativeHandoff() {
         drivers.getValue(PhoneScreen.MAIN).reportPostFrame = true
         val (_, reply) = startRun()
