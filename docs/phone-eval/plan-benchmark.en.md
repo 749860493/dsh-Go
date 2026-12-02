@@ -2,6 +2,8 @@
 
 [中文](plan-benchmark.md) · [Historical wait comparison](wait-benchmark.en.md) · [Counter definitions](benchmark.en.md) · [Comparison tool](compare.en.md)
 
+[Per-scenario causes and the expanded-script replay](plan-roundtrips.en.md)
+
 This comparison runs the same 25 tasks through the same production `PhoneCore`, `PhoneInterpreter`, waiter and device fixture. Only the fake model's request strategy changes. One `run` request can contain several actions, and the model counter increments at the actual request generation entry point. Reported `model_calls` values are never assigned in advance or rewritten.
 
 After `run` merged into main `a76cbcdc8fe82133811e5fe99ede57ad6edaa1a8`, its actual production sources were compiled again and both request strategies executed all 25 scenarios. The three requested columns and all 14 metrics below come from this new execution. Both summary files happen to match the earlier fixed-e042 results byte-for-byte; historical tables did not substitute for this run. Every compiled production input matches that main commit exactly, using the same request controller and device fixtures.
@@ -86,7 +88,7 @@ The plan lifecycle completion object added in e042 also runs in the current prod
 
 ## Grouping and preserved checks
 
-`PhonePlanRequests` combines only consecutive tap/type steps with no intermediate `expect`, `expectInOrder` or expected-error assertion. Expanding requests must reproduce the complete original step list. The last step still goes through the original `ScriptedPhoneModel.receive`. A successful plan must also contain an actual `nativePlanResult`, a DONE outcome, all expected steps and complete receipts.
+The default `ACTIONS_ONLY` strategy in `PhonePlanRequests` combines only consecutive tap/type steps with no intermediate `expect`, `expectInOrder` or expected-error assertion. Expanding requests must reproduce the complete original step list. The last step still goes through the original `ScriptedPhoneModel.receive`. A successful plan must also contain an actual `nativePlanResult`, a DONE outcome, all expected steps and complete receipts.
 
 Each request still consumes its scripted fake-model think time. Grouping requires identical think times for the constituent steps and charges it once per request; all actions eligible here use 200 ms. The script's 500 ms slow-page observation remains a separate request.
 

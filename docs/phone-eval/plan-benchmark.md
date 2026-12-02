@@ -2,6 +2,8 @@
 
 [English](plan-benchmark.en.md) · [历史等待对比](wait-benchmark.md) · [指标口径](benchmark.md) · [比较器](compare.md)
 
+[逐场景原因与扩大脚本后的三路线重放](plan-roundtrips.md)
+
 这组对照把相同的 25 个任务交给同一生产 `PhoneCore`、`PhoneInterpreter`、等待器与设备夹具，只改变假模型发出请求的方式。一次 `run` 请求可以包含多个动作，模型计数在实际请求生成入口递增。没有预设或改写报告中的 `model_calls`。
 
 主线 `a76cbcdc8fe82133811e5fe99ede57ad6edaa1a8` 合入 `run` 后，重新编译其真实生产源码，分别执行逐请求和批量路线，各完成25个场景。下面三列与全部14项指标均来自这次重新执行；两张主表恰与此前固定 e042 的结果逐字相同，并非用旧表替代本轮运行。所有生产编译输入与该主线逐字一致，测试请求控制器和设备夹具保持相同。
@@ -86,7 +88,7 @@ e042 增加的计划生命周期完成器也在当前生产路径中。该夹具
 
 ## 合批规则与保真的内容
 
-`PhonePlanRequests` 只组合连续的 tap/type，且中间步骤不能有 `expect`、`expectInOrder` 或预期错误检查。请求展开后必须与原脚本步骤列表完全相同；最后一步继续交给原 `ScriptedPhoneModel.receive` 检查。成功的计划还必须有真实 `nativePlanResult`、DONE 结果、完整步骤数和完整回执。
+`PhonePlanRequests` 的默认 `ACTIONS_ONLY` 策略只组合连续的 tap/type，且中间步骤不能有 `expect`、`expectInOrder` 或预期错误检查。请求展开后必须与原脚本步骤列表完全相同；最后一步继续交给原 `ScriptedPhoneModel.receive` 检查。成功的计划还必须有真实 `nativePlanResult`、DONE 结果、完整步骤数和完整回执。
 
 每个请求仍执行脚本规定的假模型思考时间。合批要求各步骤的该值相同，一批只消耗一次；本批可合并动作都为 200 ms。脚本中的 500 ms 慢页面观察保持单独请求。
 
