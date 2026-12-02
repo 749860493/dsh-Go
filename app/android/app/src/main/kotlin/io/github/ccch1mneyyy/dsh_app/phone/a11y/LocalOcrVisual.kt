@@ -28,6 +28,17 @@ internal object LocalOcrVisual {
             val reserve = TRUNCATED.toByteArray(Charsets.UTF_8).size
             var clipped = truncated
             for (region in regions) {
+                // A short, complete ordinary label in the same control is already addressable
+                // natively. Never merge by a clipped prefix, text alone, or partial overlap.
+                val box = region.bounds
+                if (!region.risk && region.point != null && box != null && packageName != null &&
+                    region.text.length in 1 until ScreenFormat.LABEL_CAP &&
+                    nativeTargets.count { native ->
+                        native.windowId == windowId && native.packageName == packageName &&
+                            native.label == region.text && native.fullText == region.text &&
+                            !native.bounds.isEmpty && native.bounds.left <= box.left && native.bounds.top <= box.top &&
+                            native.bounds.right >= box.right && native.bounds.bottom >= box.bottom
+                    } == 1) continue
                 val id = firstId + numbered.size
                 val label = ScreenFormat.clip(region.text, ScreenFormat.LABEL_CAP)
                 // l10n:keep model OCR format; keep recognized text quoted data

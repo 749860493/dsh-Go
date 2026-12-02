@@ -9,6 +9,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.a11y
 
 import io.github.ccch1mneyyy.dsh_app.phone.background.Reasons
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAppIdentity
+import io.github.ccch1mneyyy.dsh_app.phone.VisualBounds
 import io.github.ccch1mneyyy.dsh_app.i18n.AppStrings
 import io.github.ccch1mneyyy.dsh_app.R
 import android.app.KeyguardManager
@@ -315,7 +316,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     } else if (publicImage && !privateText) text.append("\n提示：${shot.error ?: "截图失败"}。")
                     if (snap.image != null && window != null) {
                         formatted = formatted?.numbered((snap.screen.elements.maxOfOrNull { it.id } ?: 0) + 1,
-                            window.id, snap.packageName)
+                            window.id, snap.packageName, ocrNativeTargets(snap))
                         formatted?.takeIf { it.elements.isNotEmpty() }?.let { snap.ocrScreen = it.appendTo(snap.screen) }
                     }
                 }
@@ -1378,8 +1379,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                                 snap.image = shot.observation
                                 snap.ocrOnlyEpoch = epoch
                                 result = result.numbered((snap.screen.elements.maxOfOrNull { it.id } ?: 0) + 1,
-                                    cap.windows.single().id, snap.packageName)
-                                snap.ocrScreen = result.appendTo(snap.screen)
+                                    cap.windows.single().id, snap.packageName, ocrNativeTargets(snap))
+                                snap.ocrScreen = result.takeIf { it.elements.isNotEmpty() }?.appendTo(snap.screen)
                             }
                             ocrText = "\n" + result.text
                         }
@@ -1654,6 +1655,15 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     private fun visualEvidence(cap: Capture): MainVisualEvidence? = cap.windows.singleOrNull()?.let {
         MainVisualEvidence(it, cap.screen, cap.visualComplete, cap.visualOcclusions)
     }
+
+    private fun ocrNativeTargets(snap: Snapshot): List<LocalOcrVisual.NativeTarget> =
+        snap.screen.elements.mapNotNull { element ->
+            val bounds = element.bounds
+            val ordinary = snap.visualEvidence?.target(bounds.centerX, bounds.centerY) ?: return@mapNotNull null
+            if (ordinary.bounds != VisualBounds(bounds.left, bounds.top, bounds.right, bounds.bottom)) null
+            else LocalOcrVisual.NativeTarget(element.windowId, element.packageName,
+                element.label, element.fullText, bounds)
+        }
 
     private fun unavailable(cap: Capture) = WindowContent.unavailable(cap.hiddenWindowTitle != null, cap.unreadableWindowTitle != null, cap.windows)
 

@@ -652,6 +652,11 @@ class BackgroundDisplay internal constructor(
                 "后台坐标动作在注入前被拒绝；原观察不再可用，请重新读屏核对。"
             return ActionResult(false, message)
         }
+        // The peer copied these facts before injection. Set Changed's baseline before any
+        // private postread; never issue a new read that would consume a coordinate nonce.
+        BackgroundCoordinateBaseline.accept(runtimeWaits.current()?.request, target,
+            attachment = { response.getBundle(Proto.COORDINATE_BEFORE) },
+            value = { before, key -> before.get(key) }, frame = ::privateRuntimeFrame)
         val snap = try {
             afterSnapshot(response, after)
         } catch (error: Exception) {
@@ -850,7 +855,12 @@ class BackgroundDisplay internal constructor(
             // l10n:keep agent coordinate protocol
             text += "\n本次截图没有可用坐标凭据（窗口、隐私、几何或帧条件未满足）。请用元素操作或交给用户。"
         }
-        val shownLocal = if (coordinate != null) localText?.numbered(elements.size + 1, 0, pkg) else localText
+        val nativeOcrTargets = if (coordinate != null && localText != null) elements.mapNotNull { element ->
+            val bounds = eligible[element.id] ?: return@mapNotNull null
+            LocalOcrVisual.NativeTarget(0, pkg, element.label, element.label,
+                io.github.ccch1mneyyy.dsh_app.phone.a11y.Box(bounds.left, bounds.top, bounds.right, bounds.bottom))
+        } else emptyList()
+        val shownLocal = if (coordinate != null) localText?.numbered(elements.size + 1, 0, pkg, nativeOcrTargets) else localText
         if (shownLocal != null) text += "\n" + shownLocal.text
         val shownImage = image.takeIf { publishImage }
         return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, secure = false, poorTree = poor,
