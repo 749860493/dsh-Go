@@ -76,7 +76,8 @@ internal object PhoneSkillScriptCompiler {
         internal val inputs = immutable(inputs.map { it.copy(
             steps = Collections.unmodifiableSet(LinkedHashSet(it.steps)), privateValues = immutable(it.privateValues)) })
     }
-    internal data class ValueFingerprint(val length: Int, val digest: String, val folded: Boolean = false)
+    internal data class ValueFingerprint(val length: Int, val digest: String, val folded: Boolean = false,
+        val suffix: String? = null)
     internal data class InputFingerprint(val name: String, val call: Int, val steps: Set<Int>,
         val exact: ValueFingerprint, val privateValues: List<ValueFingerprint>)
 
@@ -503,10 +504,19 @@ internal object PhoneSkillScriptCompiler {
             .filter(String::isNotEmpty)
             .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP)) }
             .distinct()
-        return (plain.map { fingerprint(fold(it)).copy(folded = true) } + plain.flatMap { input ->
+        fun privateValue(value: String): ValueFingerprint {
+            val folded = fold(value)
+            val suffix = when {
+                folded.endsWith("…") -> "…"
+                folded.endsWith("%E2%80%A6") -> "%E2%80%A6"
+                else -> null
+            }
+            return fingerprint(folded).copy(folded = true, suffix = suffix)
+        }
+        return (plain.map(::privateValue) + plain.flatMap { input ->
             val encoded = URLEncoder.encode(input, Charsets.UTF_8.name())
             if (encoded == input) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
-                .map { fingerprint(fold(it)).copy(folded = true) }
+                .map(::privateValue)
         }).distinct()
     }
     private fun fingerprint(value: String) = ValueFingerprint(value.length, hash(MessageDigest.getInstance("SHA-256"), value, 0, value.length))
@@ -534,7 +544,7 @@ internal object PhoneSkillScriptCompiler {
         } }
     }
     private class PrivacyScan(inputs: List<InputFingerprint>) {
-        private val values = inputs.flatMap { it.privateValues }.groupBy { it.length to it.folded }
+        private val values = inputs.flatMap { it.privateValues }.groupBy { Triple(it.length, it.folded, it.suffix) }
             .mapValues { it.value.map { value -> value.digest }.toSet() }
         private val digest = MessageDigest.getInstance("SHA-256")
         private var remaining = 2_000_000
@@ -548,10 +558,15 @@ internal object PhoneSkillScriptCompiler {
             for (candidate in comparisonForms(value)) {
                 var folded: String? = null
                 for ((shape, hashes) in values) {
-                    val (length, ignoreCase) = shape
+                    val (length, ignoreCase, suffix) = shape
                     val source = if (!ignoreCase) candidate else folded ?: fold(candidate).also { folded = it }
                     if (length > source.length) continue
-                    for (start in 0..source.length - length) if (digest(source, start, length) in hashes) return true
+                    for (start in 0..source.length - length) {
+                        // A clipped form can only match a window ending in its actual marker.
+                        if (suffix != null && !source.regionMatches(start + length - suffix.length, suffix, 0, suffix.length))
+                            continue
+                        if (digest(source, start, length) in hashes) return true
+                    }
                 }
             }
             return false
@@ -561,7 +576,7 @@ internal object PhoneSkillScriptCompiler {
         256L + Json.write(run.record.result.toJson()).toByteArray(Charsets.UTF_8).size +
             run.record.result.steps.sumOf { 128L + (it.packageAfter?.length ?: 0) } +
             (run.record.script?.let { Json.write(it.toMap()).toByteArray(Charsets.UTF_8).size } ?: 0) +
-            run.inputs.sumOf { 256L + it.privateValues.size * 160L } +
+            run.inputs.sumOf { 256L + it.privateValues.sumOf { value -> 160L + (value.suffix?.length ?: 0) * 2L } } +
             run.record.closedControls.sumOf(::closedControlBytes)
     }
     private fun closedControlBytes(value: ClosedControl): Long = 128L + Json.write(mapOf(
