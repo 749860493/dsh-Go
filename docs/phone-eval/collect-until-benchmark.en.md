@@ -1,6 +1,6 @@
 # Collection stop text and three request strategies
 
-This run merges the fixed [runtime collection stop-text change](https://github.com/ccch1mneyyy/dsh-Go/pull/2476), `8893b31944e4e94e761224473c4eec0c26daffff`, with main `c22bf75cecb3222990691ce1dc0424c4b5fe5562` (phone inputs unchanged from `0197ea1b`). It executes the original 25 scenarios through individual calls, conservative `run`, and `read` plus actions in `run`. Original action queues, target identities, confirmations, handoffs and public-response checks remain in place.
+This run merges the fixed [runtime collection stop-text change](https://github.com/ccch1mneyyy/dsh-Go/pull/2476), `8893b31944e4e94e761224473c4eec0c26daffff`, with main `f1008e2c29dd878a9f77ff3a84799112b2525b29` and the [full-screen fixture adaptation](https://github.com/ccch1mneyyy/dsh-Go/commit/db4a7519ac9f490a8ce5a48c6342cad80e799839). It freshly compiles and executes the original 25 scenarios through individual calls, conservative `run`, and `read` plus actions in `run`. Original action queues, target identities, confirmations, handoffs and public-response checks remain in place. S10 remains fixed at `8893b319`; the public collection-body boundary below is still unresolved.
 
 **The three original scripts still make 58, 52 and 40 requests.** Collection remains a separate `collect` call in those scripts. Updated tool guidance does not rewrite this deterministic caller. An actual attempt using the new `collect.until` support is reported separately and judged against the original task goal.
 
@@ -24,18 +24,18 @@ Each cell is **model requests / UTF-16 characters in returned tool text / total 
 | keyboard-obscures | 4 / 744 / 1650 | 4 / 744 / 1650 | 3 / 546 / 1450 |
 | login-code-refused-handoff | 3 / 445 / 1315 | 3 / 445 / 1315 | 3 / 445 / 1315 |
 | login-wall-handoff | 2 / 407 / 1310 | 2 / 407 / 1310 | 2 / 407 / 1310 |
-| mid-task-confirmation | 3 / 457 / 1940 | 2 / 282 / 1745 | 1 / 116 / 1540 |
+| mid-task-confirmation | 3 / 457 / 1940 | 2 / 360 / 1745 | 1 / 194 / 1540 |
 | paged-list | 4 / 797 / 1465 | 4 / 797 / 1465 | 3 / 599 / 1265 |
 | read-order | 1 / 149 / 205 | 1 / 149 / 205 | 1 / 149 / 205 |
 | read-shelf | 1 / 182 / 205 | 1 / 182 / 205 | 1 / 182 / 205 |
 | search-results | 3 / 596 / 1045 | 2 / 361 / 850 | 1 / 185 / 645 |
 | slow-navigation | 3 / 485 / 2930 | 3 / 485 / 2930 | 2 / 285 / 2730 |
-| toggle-setting | 2 / 306 / 545 | 2 / 306 / 545 | 1 / 97 / 345 |
+| toggle-setting | 2 / 306 / 545 | 2 / 306 / 545 | 1 / 201 / 345 |
 | visual-empty-handoff | 2 / 341 / 910 | 2 / 341 / 910 | 2 / 341 / 910 |
 | visual-text-fallback | 1 / 281 / 205 | 1 / 281 / 205 | 1 / 281 / 205 |
 | web-filter | 2 / 327 / 625 | 2 / 327 / 625 | 1 / 168 / 425 |
-| web-page-two | 2 / 295 / 620 | 2 / 295 / 620 | 1 / 107 / 420 |
-| **Total** | **58 / 10485 / 26355** | **52 / 9277 / 25180** | **40 / 7070 / 22760** |
+| web-page-two | 2 / 295 / 620 | 2 / 295 / 620 | 1 / 185 / 420 |
+| **Total** | **58 / 10485 / 26355** | **52 / 9355 / 25180** | **40 / 7330 / 22760** |
 
 The actual reports match the [individual-call resource](../../app/android/app/src/test/resources/phone/benchmark-core-runtime.tsv), [conservative-plan resource](../../app/android/app/src/test/resources/phone/benchmark-plan-runtime.tsv) and [read-plan resource](../../app/android/app/src/test/resources/phone/benchmark-read-plan-runtime.tsv). Each contains the same 25 sorted scenario names and 14 nonnegative integer counter columns.
 
@@ -62,13 +62,15 @@ The unchanged `ScriptedPhoneModel.receive` actually throws at the count-summary 
 
 ## Differences from the earlier frozen tables
 
-A separate [control without S10](https://github.com/ccch1mneyyy/dsh-Go/commit/f06598472460f2afce5643418c1f3b55655d004c) merged the same main `c22bf75c` with the same read-plan fixtures (`36f29cb0`) and actually executed all three routes. Its three 25-row TSV files are byte-identical to these reports: S10 changes no metric for these fixed scripts. This does not measure how a real model responds to revised tool guidance or chooses to batch requests.
+A separate [control without S10](https://github.com/ccch1mneyyy/dsh-Go/commit/db4a7519ac9f490a8ce5a48c6342cad80e799839) actually executes all three routes on the same main `f1008e2c` and the same full-screen fixture. Its three 25-row TSV files are byte-identical to this fresh execution: S10 changes no metric for these fixed scripts. This does not measure how a real model responds to revised tool guidance or chooses to batch requests.
 
-The earlier [read-plan comparison](plan-roundtrips.en.md), frozen at `defe96c9c78e0fb3158428c72a2988a6e0844bc1`, totals 10917 / 9661 / 7358 characters. The current totals are 10485 / 9277 / 7070, decreases of 432 / 384 / 288. Aligning every scenario shows all other counter columns unchanged. Each original `collect-until` route changes from 678 to 662 characters, with requests and elapsed time unchanged.
+The earlier [read-plan comparison](plan-roundtrips.en.md), frozen at `defe96c9c78e0fb3158428c72a2988a6e0844bc1`, totals 10917 / 9661 / 7358 characters. S25's first [b1aeb2d7 frozen tables](https://github.com/ccch1mneyyy/dsh-Go/tree/b1aeb2d7fc294538022bd8507c2e1bde429c799a/app/android/app/src/test/resources/phone), on main `c22bf75c`, total 10485 / 9277 / 7070: decreases of 432 / 384 / 288, with every other counter unchanged per scenario. Each original `collect-until` route changes from 678 to 662 characters, with requests and elapsed time unchanged.
 
-This runtime also inherits main's [screen-header formatting change](https://github.com/ccch1mneyyy/dsh-Go/commit/0197ea1b468f178b8ce449d068aead3f1cc33ed5): four ` · ` separators become `·`, removing eight UTF-16 characters from each full header. That is consistent with the observed total differences. This run did not retain per-response header counts, so it does not claim a response-by-response attribution. Cross-version character decreases are not additional savings from `until` or request batching.
+That first run inherits main's [screen-header formatting change](https://github.com/ccch1mneyyy/dsh-Go/commit/0197ea1b468f178b8ce449d068aead3f1cc33ed5): four ` · ` separators become `·`, removing eight UTF-16 characters from each full header. This is consistent with its observed total differences. That run did not retain per-response header counts, so it does not claim a response-by-response attribution.
 
-The old commit and tables remain available. This change leaves the four resources already refreshed on main untouched. It refreshes only the read-plan resource from actual output. The original 27-test run failed only on that stale character baseline; that failure was retained before refreshing the resource.
+The current run inherits main's `RuntimeWait.fullResultScreen`; the shared fake driver follows the real driver's contract and returns a full screen when requested. Compared with b1, individual characters are unchanged, conservative plans add 78, and read plans add 260. These changes occur in `mid-task-confirmation` (+78 in both plan routes), `toggle-setting` (+104 in read plans) and `web-page-two` (+78 in read plans). All other 13 counters remain unchanged per scenario. This compares runtime and fixture versions; the character changes are not additional S10 savings.
+
+Old commits and tables remain available, including the first 27-test run's failure on its stale read-plan character baseline. This run directly inherits S23's conservative-plan and read-plan resources refreshed from actual output, without hand-editing table values. The fresh compilation and all three executions verify them.
 
 ## Reproduction and scope
 
@@ -86,4 +88,4 @@ Reports go under repository-root `app/build/reports/phone-benchmark/`: `core-run
 
 On an already compiled test classpath, `PhoneDeviceBenchmarksKt --runtime`, `--runtime --plans` and `--runtime --read-plans` emit the three tables. `PhoneCollectUntilBenchmarkTestKt` emits the additional JSON. Its process exit status describes execution; `goal_verified` describes equivalence to the original task.
 
-Local verification uses a pure-JVM subset with Kotlin 2.2.20 / JDK 21: 41 production sources, 10 existing test/fixture sources and two explicit Android-free support sources were freshly compiled. The new single-scenario test was then compiled against that jar. The final 28 behavior/baseline checks passed; all three 25-scenario runs and the separate attempt have actual commands and raw outputs. No complete Android/Flutter build or device measurement was performed. Driver behavior and time remain synthetic inputs.
+Local verification uses a pure-JVM subset with Kotlin 2.2.20 / JDK 21: 41 production sources, 11 test/fixture sources and two explicit Android-free support sources were freshly compiled together into one new jar, without loading an old production jar. The final 29 behavior/baseline checks passed; all three 25-scenario runs and the separate attempt have actual commands and raw outputs. No complete Android/Flutter build or device measurement was performed. Driver behavior and time remain synthetic inputs.

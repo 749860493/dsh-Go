@@ -1,6 +1,6 @@
 # collect.until 与三条请求路线
 
-本次把 [运行时收集终止文本](https://github.com/ccch1mneyyy/dsh-Go/pull/2476) 的固定提交 `8893b31944e4e94e761224473c4eec0c26daffff` 合入主线 `c22bf75cecb3222990691ce1dc0424c4b5fe5562`（phone 输入与 `0197ea1b` 相同），用原 25 场景实际执行逐步、保守 `run`、`read` 也放入 `run` 三条路线。每条路线均保留原动作队列、目标控件、确认/接管和公开结果断言。
+本次把 [运行时收集终止文本](https://github.com/ccch1mneyyy/dsh-Go/pull/2476) 的固定提交 `8893b31944e4e94e761224473c4eec0c26daffff` 与主线 `f1008e2c29dd878a9f77ff3a84799112b2525b29`、[完整屏幕夹具适配](https://github.com/ccch1mneyyy/dsh-Go/commit/db4a7519ac9f490a8ce5a48c6342cad80e799839) 真合后，重新编译并用原 25 场景实际执行逐步、保守 `run`、`read` 也放入 `run` 三条路线。每条路线均保留原动作队列、目标控件、确认/接管和公开结果断言。S10 仍固定在 `8893b319`；下述公开收集正文边界尚未修复。
 
 **三条原脚本路线仍分别为 58、52、40 次请求。** 它们的收集步骤仍单独调用 `collect`。说明文本的更新不会自动改写这个确定性脚本；新增 `collect.until` 的真实合批尝试另列在下文，并按原任务目标判断。
 
@@ -24,18 +24,18 @@
 | keyboard-obscures | 4 / 744 / 1650 | 4 / 744 / 1650 | 3 / 546 / 1450 |
 | login-code-refused-handoff | 3 / 445 / 1315 | 3 / 445 / 1315 | 3 / 445 / 1315 |
 | login-wall-handoff | 2 / 407 / 1310 | 2 / 407 / 1310 | 2 / 407 / 1310 |
-| mid-task-confirmation | 3 / 457 / 1940 | 2 / 282 / 1745 | 1 / 116 / 1540 |
+| mid-task-confirmation | 3 / 457 / 1940 | 2 / 360 / 1745 | 1 / 194 / 1540 |
 | paged-list | 4 / 797 / 1465 | 4 / 797 / 1465 | 3 / 599 / 1265 |
 | read-order | 1 / 149 / 205 | 1 / 149 / 205 | 1 / 149 / 205 |
 | read-shelf | 1 / 182 / 205 | 1 / 182 / 205 | 1 / 182 / 205 |
 | search-results | 3 / 596 / 1045 | 2 / 361 / 850 | 1 / 185 / 645 |
 | slow-navigation | 3 / 485 / 2930 | 3 / 485 / 2930 | 2 / 285 / 2730 |
-| toggle-setting | 2 / 306 / 545 | 2 / 306 / 545 | 1 / 97 / 345 |
+| toggle-setting | 2 / 306 / 545 | 2 / 306 / 545 | 1 / 201 / 345 |
 | visual-empty-handoff | 2 / 341 / 910 | 2 / 341 / 910 | 2 / 341 / 910 |
 | visual-text-fallback | 1 / 281 / 205 | 1 / 281 / 205 | 1 / 281 / 205 |
 | web-filter | 2 / 327 / 625 | 2 / 327 / 625 | 1 / 168 / 425 |
-| web-page-two | 2 / 295 / 620 | 2 / 295 / 620 | 1 / 107 / 420 |
-| **总计** | **58 / 10485 / 26355** | **52 / 9277 / 25180** | **40 / 7070 / 22760** |
+| web-page-two | 2 / 295 / 620 | 2 / 295 / 620 | 1 / 185 / 420 |
+| **总计** | **58 / 10485 / 26355** | **52 / 9355 / 25180** | **40 / 7330 / 22760** |
 
 三份实际输出分别对应 [逐步资源](../../app/android/app/src/test/resources/phone/benchmark-core-runtime.tsv)、[保守计划资源](../../app/android/app/src/test/resources/phone/benchmark-plan-runtime.tsv) 和 [read 计划资源](../../app/android/app/src/test/resources/phone/benchmark-read-plan-runtime.tsv)。每份含同样的 25 个、按名称排序的场景，以及 14 个非负整数计数列。
 
@@ -62,13 +62,15 @@
 
 ## 与旧冻结表的版本差异
 
-另一次[无 S10 控制](https://github.com/ccch1mneyyy/dsh-Go/commit/f06598472460f2afce5643418c1f3b55655d004c)把同一 main `c22bf75c` 与相同 read 计划夹具（`36f29cb0`）真合后实际运行。其三份 25 行 TSV 与本片逐字相同：在这些固定脚本下，S10 前后所有指标均无变化。这不测量真实模型如何响应新的工具说明或选择合批。
+另一次[无 S10 控制](https://github.com/ccch1mneyyy/dsh-Go/commit/db4a7519ac9f490a8ce5a48c6342cad80e799839)在同一 main `f1008e2c` 和相同完整屏幕夹具上实际运行。其三份 25 行 TSV 与本片本轮重新执行的三表逐字相同：在这些固定脚本下，S10 前后所有指标均无变化。这不测量真实模型如何响应新的工具说明或选择合批。
 
-旧 [read 计划比较](plan-roundtrips.md) 的固定结果来自 `defe96c9c78e0fb3158428c72a2988a6e0844bc1`：三路字符总计为 10917 / 9661 / 7358。本次为 10485 / 9277 / 7070，分别少 432 / 384 / 288；逐场景对齐后，所有其他计数列均相同。`collect-until` 的原三路线从各 678 字变为各 662 字，请求和时长没有变化。
+旧 [read 计划比较](plan-roundtrips.md) 的固定结果来自 `defe96c9c78e0fb3158428c72a2988a6e0844bc1`：三路字符总计为 10917 / 9661 / 7358。首轮 S25 的 [b1aeb2d7 冻结表](https://github.com/ccch1mneyyy/dsh-Go/tree/b1aeb2d7fc294538022bd8507c2e1bde429c799a/app/android/app/src/test/resources/phone)在 main `c22bf75c` 上得到 10485 / 9277 / 7070，分别少 432 / 384 / 288；当时逐场景的其他计数列均相同。`collect-until` 的原三路线从各 678 字变为各 662 字，请求和时长没有变化。
 
-此次运行同时继承了主线 [屏幕头格式调整](https://github.com/ccch1mneyyy/dsh-Go/commit/0197ea1b468f178b8ce449d068aead3f1cc33ed5)：四个 ` · ` 分隔符变为 `·`，每个完整屏幕头少 8 个 UTF-16 字符。这与上述字符总差相容；本轮没有保存逐回包屏幕头次数，未做逐回包归因。跨版本的字符缩减不能记作 `until` 或脚本合批的新增收益。
+首轮运行继承了主线 [屏幕头格式调整](https://github.com/ccch1mneyyy/dsh-Go/commit/0197ea1b468f178b8ce449d068aead3f1cc33ed5)：四个 ` · ` 分隔符变为 `·`，每个完整屏幕头少 8 个 UTF-16 字符。这与首轮总差相容；当时未保存逐回包屏幕头次数，未做逐回包归因。
 
-旧提交和旧表保留。主线已更新的四份资源不在本片改写；只有本片所依赖的 read 计划资源用这次实际输出刷新。原 27 项回归曾仅因这份旧字符基线失败，实际失败报告保留后再更新资源。
+本轮继承主线的 `RuntimeWait.fullResultScreen`，共享假驱动按真实驱动契约在该标志下返回完整屏幕。相对 b1 冻结表，逐步字符不变，保守计划增加 78，read 计划增加 260；变化分别落在 `mid-task-confirmation`（两条计划路线各 +78）、`toggle-setting`（read 计划 +104）、`web-page-two`（read 计划 +78）。逐场景的其他 13 个计数列均不变。这是当前主线与夹具版本的对照，不能把字符变化记作 S10 的新增收益。
+
+旧提交和旧表保留。首轮原 27 项回归仅因旧 read 计划字符基线失败的记录也保留。本轮直接继承 S23 按实际输出更新的保守计划和 read 计划资源，没有再手改表值；完整重新编译和三路线执行验证了它们。
 
 ## 复现与覆盖边界
 
@@ -86,4 +88,4 @@ cd ../..
 
 在已编译的测试 classpath 上，`PhoneDeviceBenchmarksKt --runtime`、`--runtime --plans`、`--runtime --read-plans` 输出三表；`PhoneCollectUntilBenchmarkTestKt` 输出额外尝试 JSON。额外入口退出码表示执行是否完成，任务是否等价请读 `goal_verified`。
 
-本地验证使用 Kotlin 2.2.20 / JDK 21 的纯 JVM 子集：本次鲜编 41 个生产源、10 个既有测试/夹具源及 2 个明确的 Android-free 支持源；新单场景测试再对这份 jar 单独编译。最终 28 项行为/基线检查通过，三路各 25 个实际场景及单独尝试均有命令与原始输出。没有执行完整 Android/Flutter 构建或真机测量，场景的驱动和时钟仍为合成输入。
+本地验证使用 Kotlin 2.2.20 / JDK 21 的纯 JVM 子集：本次把 41 个生产源、11 个测试/夹具源及 2 个明确的 Android-free 支持源一同鲜编为新的 jar，没有加载旧生产 jar。最终 29 项行为/基线检查通过，三路各 25 个实际场景及单独尝试均有命令与原始输出。没有执行完整 Android/Flutter 构建或真机测量，场景的驱动和时钟仍为合成输入。
