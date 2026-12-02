@@ -36,6 +36,8 @@ data class PlanStepResult(
     internal val targetSensitive: Boolean? = null,
     /** Name supplied by the actual input target; never the requested or entered text. */
     internal val inputLabel: String? = null,
+    /** Direct Exists on the acknowledged action's own pre-dispatch capture; null means unknown. */
+    internal val expectMetAtDispatch: Boolean? = null,
 ) {
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "step" to step, "do" to action, "resolved" to resolved?.toJson(),
