@@ -17,13 +17,15 @@ class BackgroundLocalDismissTest {
     @Test fun missingAndSensitiveDescriptionFactsCannotAdmitTheFreshTarget() {
         val clickable = Proto.FLAG_CLICKABLE
         val safe = clickable or Proto.FLAG_DISMISS_DESCRIPTION_SAFE
-        assertTrue(BackgroundLocalDismiss.freshTargetSafe(true, safe, emptyList()))
-        assertFalse(BackgroundLocalDismiss.freshTargetSafe(false, safe, emptyList()))
-        assertFalse(BackgroundLocalDismiss.freshTargetSafe(true, clickable, emptyList()))
-        assertFalse(BackgroundLocalDismiss.freshTargetSafe(true, Proto.FLAG_DISMISS_DESCRIPTION_SAFE, emptyList()))
-        assertFalse(BackgroundLocalDismiss.freshTargetSafe(true, safe, listOf("不可用")))
+        assertTrue(BackgroundLocalDismiss.freshTargetSafe(true, safe, emptyList(), true, false))
+        assertFalse(BackgroundLocalDismiss.freshTargetSafe(true, safe, emptyList(), false, false))
+        assertFalse(BackgroundLocalDismiss.freshTargetSafe(true, safe, emptyList(), true, true))
+        assertFalse(BackgroundLocalDismiss.freshTargetSafe(false, safe, emptyList(), true, false))
+        assertFalse(BackgroundLocalDismiss.freshTargetSafe(true, clickable, emptyList(), true, false))
+        assertFalse(BackgroundLocalDismiss.freshTargetSafe(true, Proto.FLAG_DISMISS_DESCRIPTION_SAFE, emptyList(), true, false))
+        assertFalse(BackgroundLocalDismiss.freshTargetSafe(true, safe, listOf("不可用"), true, false))
         for (flag in listOf(Proto.FLAG_PASSWORD, Proto.FLAG_SECRET, Proto.FLAG_EDITABLE, Proto.FLAG_SENSITIVE))
-            assertFalse(BackgroundLocalDismiss.freshTargetSafe(true, safe or flag, emptyList()))
+            assertFalse(BackgroundLocalDismiss.freshTargetSafe(true, safe or flag, emptyList(), true, false))
     }
 
     @Test fun changingOnlyTheDescriptionClearsTheFreshPermissionWithoutChangingOrdinaryConfirmation() {
@@ -31,8 +33,8 @@ class BackgroundLocalDismissTest {
             (if (BackgroundLocalDismiss.descriptionSafe(description)) Proto.FLAG_DISMISS_DESCRIPTION_SAFE else 0)
         val before = nativeFlags(null)
         val after = nativeFlags("支付")
-        assertTrue(BackgroundLocalDismiss.freshTargetSafe(true, before, emptyList()))
-        assertFalse(BackgroundLocalDismiss.freshTargetSafe(true, after, emptyList()))
+        assertTrue(BackgroundLocalDismiss.freshTargetSafe(true, before, emptyList(), true, false))
+        assertFalse(BackgroundLocalDismiss.freshTargetSafe(true, after, emptyList(), true, false))
         assertEquals(BackgroundPolicy.needsConfirm(before, "Skip", false, false),
             BackgroundPolicy.needsConfirm(after, "Skip", false, false))
         for (safe in listOf(null, "", "ordinary hint")) assertTrue(BackgroundLocalDismiss.descriptionSafe(safe))

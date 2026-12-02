@@ -31,7 +31,7 @@ internal object BackgroundRuntime {
     }
 
     fun frame(snapshot: ScreenSnapshot, facts: List<Fact>, complete: Boolean, hidden: Int,
-              portrait: Boolean?, keyboardUp: Boolean?): RuntimeFrame {
+              portrait: Boolean?, keyboardUp: Boolean?, singleWindow: Boolean = false): RuntimeFrame {
         val lists = mutableListOf<Element>()
         val elements = facts.map { fact ->
             val e = fact.element
@@ -52,7 +52,7 @@ internal object BackgroundRuntime {
                 listId = parent, parentId = null, fingerprint = key, key = key,
                 description = null, value = null, focused = e.isEditable && fact.focused,
                 nativeSensitive = e.sensitive, enabled = "不可用" !in e.states, // l10n:keep native state matcher
-                nativeDismissAllowed = fact.dismissDescriptionSafe)
+                nativeDismissAllowed = singleWindow && fact.dismissDescriptionSafe)
         }
         // The wire selects one application window. Zero groups that window locally; it is not a native window id.
         val formatted = FormattedScreen(snapshot.text, elements, elements.count { it.label.isNotEmpty() },

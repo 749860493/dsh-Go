@@ -14,9 +14,11 @@ import org.junit.Test
 class PhoneLocalDismissTest {
     private val bounds = Box(0, 0, 400, 800)
     private fun button(text: String, y: Int = 10, viewId: String? = null,
-                       focused: Boolean = false, state: String? = null, enabled: Boolean = true) = UiNode(
+                       focused: Boolean = false, state: String? = null, enabled: Boolean = true,
+                       description: String? = null) = UiNode(
         ref = y, className = "android.widget.Button", text = text, clickable = true,
-        viewId = viewId, focused = focused, stateDesc = state, enabled = enabled, bounds = Box(0, y, 300, y + 40))
+        viewId = viewId, focused = focused, stateDesc = state, enabled = enabled, desc = description,
+        bounds = Box(0, y, 300, y + 40))
     private fun page() = listOf(button("Continue"), button("Ready", 80))
     private fun popup() = listOf(button("Skip", viewId = "sample.app:id/skip"))
     private fun listPage() = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
@@ -393,7 +395,7 @@ class PhoneLocalDismissTest {
     @Test fun aDescriptionChangedDuringConfirmationIsRejectedByTheFreshCapture() {
         Fixture().use { f ->
             f.answer = {
-                if (f.prompts.size == 2) f.driver.nodes = listOf(popup().single().copy(desc = "支付"))
+                if (f.prompts.size == 2) f.driver.nodes = listOf(button("Skip", viewId = "sample.app:id/skip", description = "支付"))
                 Decision.ALLOW_ONCE
             }
             val result = f.run(tap())

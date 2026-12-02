@@ -945,7 +945,8 @@ class BackgroundDisplay internal constructor(
             response.getStringArray(Proto.A_LABEL)?.size == count && flags?.size == count &&
             response.getIntArray(Proto.A_INDENT)?.size == count && response.getIntArray(Proto.A_BOUNDS)?.size == count * 4
         return BackgroundRuntime.frame(snapshot, facts, complete, response.getInt(Proto.ELEMENT_OVERFLOW, 0).coerceAtLeast(0),
-            response.get(Proto.PORTRAIT) as? Boolean, response.get(Proto.KEYBOARD_UP) as? Boolean)
+            response.get(Proto.PORTRAIT) as? Boolean, response.get(Proto.KEYBOARD_UP) as? Boolean,
+            singleWindow = response.get(Proto.COORDINATE_SCOPE_KNOWN) == true)
     }
 
     private fun buildElements(response: Bundle, markNew: Boolean): List<Element> {

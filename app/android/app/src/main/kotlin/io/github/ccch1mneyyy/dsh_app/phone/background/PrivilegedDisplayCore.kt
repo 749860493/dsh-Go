@@ -1092,6 +1092,9 @@ class PrivilegedDisplayCore internal constructor(
         }
         response.putBoolean(Proto.COORDINATE_SCOPE_KNOWN, tree?.complete == true && tree.visualWindow != null)
         val elements = tree?.elements.orEmpty()
+        val dismissalContext = tree?.let {
+            BackgroundLocalDismiss.contextSafe(it.complete, it.visualWindow != null, it.hasSecrets)
+        } == true
         if (detail) {
             val models = elements.mapIndexed { index, e ->
                 Element(index + 1, e.role, e.label, Region.MIDDLE, indent = e.indent,
@@ -1100,7 +1103,7 @@ class PrivilegedDisplayCore internal constructor(
                     inputLabel = e.inputLabel)
             }
             fun payloadFor(count: Int) = Bundle().apply {
-                emitElements(elements, this, count, detail = true)
+                emitElements(elements, this, count, detail = true, dismissalContext = dismissalContext)
                 putInt(Proto.ELEMENT_OVERFLOW, elements.size - count)
                 putBoolean(Proto.TREE_COMPLETE, tree?.complete == true)
             }
@@ -1120,7 +1123,7 @@ class PrivilegedDisplayCore internal constructor(
                 payload = payloadFor(count)
             }
             response.putAll(payload)
-        } else emitElements(elements, response)
+        } else emitElements(elements, response, dismissalContext = dismissalContext)
         // Only expose indices that survived the actual bounded output, never merely <=120.
         if (coordinateObservation != null && coordinates && tree != null) {
             val ids = tree.eligibleNodes.mapNotNull { tree.coordinateElementIds[it] }
@@ -1134,7 +1137,8 @@ class PrivilegedDisplayCore internal constructor(
         }
     }
 
-    private fun emitElements(elements: List<BgNode>, response: Bundle, count: Int = 120, detail: Boolean = false) {
+    private fun emitElements(elements: List<BgNode>, response: Bundle, count: Int = 120, detail: Boolean = false,
+                             dismissalContext: Boolean = false) {
         val capped = elements.take(count)
         val n = capped.size
         response.putInt(Proto.COUNT, n)
@@ -1150,7 +1154,8 @@ class PrivilegedDisplayCore internal constructor(
             role[i] = e.role; label[i] = e.label; states[i] = e.states.joinToString("\u0001")
             viewIds[i] = e.viewId
             inputLabels[i] = e.inputLabel
-            flags[i] = e.flags; region[i] = e.region; indent[i] = e.indent
+            flags[i] = if (dismissalContext) e.flags else e.flags and Proto.FLAG_DISMISS_DESCRIPTION_SAFE.inv()
+            region[i] = e.region; indent[i] = e.indent
             if (bounds != null) {
                 bounds[i * 4] = e.bounds.left; bounds[i * 4 + 1] = e.bounds.top
                 bounds[i * 4 + 2] = e.bounds.right; bounds[i * 4 + 3] = e.bounds.bottom
@@ -1703,7 +1708,8 @@ class PrivilegedDisplayCore internal constructor(
             val tree = readTree(displayId(), pkg)
             val fresh = tree.elements.getOrNull(index - 1) ?: throw Fault("elementMissing")
             if (request.containsKey(Proto.LOCAL_DISMISS) &&
-                !BackgroundLocalDismiss.freshTargetSafe(tree.complete, fresh.flags, fresh.states)) throw Fault("staleSnapshot")
+                !BackgroundLocalDismiss.freshTargetSafe(tree.complete, fresh.flags, fresh.states,
+                    singleWindow = tree.visualWindow != null, hasSecrets = tree.hasSecrets)) throw Fault("staleSnapshot")
             fresh
         } else {
             val fresh = readTargetSnapshot(target.run, 0)

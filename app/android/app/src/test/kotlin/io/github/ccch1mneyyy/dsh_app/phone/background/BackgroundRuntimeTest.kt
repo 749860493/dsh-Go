@@ -16,9 +16,9 @@ class BackgroundRuntimeTest {
         dismissDescriptionSafe = true)
 
     private fun frame(facts: List<BackgroundRuntime.Fact>, complete: Boolean = true, hidden: Int = 0,
-                      id: String = "b1", keyboard: Boolean? = false, secure: Boolean = false) =
+                      id: String = "b1", keyboard: Boolean? = false, secure: Boolean = false, singleWindow: Boolean = true) =
         BackgroundRuntime.frame(ScreenSnapshot(id, "screen $id", "Example", "example.app", secure = secure),
-            facts, complete, hidden, true, keyboard)
+            facts, complete, hidden, true, keyboard, singleWindow)
 
     @Test fun theSameFreshSensitiveCaptureRefusesBeforeDispatchAndPublishesARealId() {
         for (secure in listOf(false, true)) {
@@ -130,6 +130,9 @@ class BackgroundRuntimeTest {
         val oldPeer = frame(listOf(BackgroundRuntime.Fact(raw.element, true, false, false)))
         assertTrue(oldPeer.complete)
         assertNull(LocalDismissCandidates.find(oldPeer))
+        val extraWindow = frame(listOf(raw), singleWindow = false)
+        assertTrue(extraWindow.complete) // Privacy traversal alone does not emit the other window's candidates.
+        assertNull(LocalDismissCandidates.find(extraWindow))
     }
 
     @Test fun aBackgroundCheckRoleIsNotPromotedToAnOrdinaryButton() {
