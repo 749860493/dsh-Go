@@ -78,7 +78,11 @@ void main() {
 
     testWidgets('TTS cancels a stalled error body and keeps its HTTP failure', (tester) async {
       var cancelled = false;
-      final body = StreamController<List<int>>(onCancel: () => cancelled = true);
+      final body = StreamController<List<int>>(
+        onCancel: () async {
+          cancelled = true;
+        },
+      );
       final client = MockClient.streaming((_, _) async => http.StreamedResponse(body.stream, 401));
       final speech = DirectDeepSeekSpeech('k', client: () => client);
       Object? error;
@@ -116,7 +120,11 @@ void main() {
 
     testWidgets('TTS bounds an error body without waiting for its end', (tester) async {
       var cancelled = false;
-      final body = StreamController<List<int>>(onCancel: () => cancelled = true);
+      final body = StreamController<List<int>>(
+        onCancel: () async {
+          cancelled = true;
+        },
+      );
       final client = MockClient.streaming((_, _) async => http.StreamedResponse(body.stream, 503));
       final speech = DirectDeepSeekSpeech('k', client: () => client);
       Object? error;
