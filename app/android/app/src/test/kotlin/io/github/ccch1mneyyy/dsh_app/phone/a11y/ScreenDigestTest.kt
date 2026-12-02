@@ -118,4 +118,30 @@ class ScreenDigestTest {
         assertFalse(text, text.contains("[1]"))
         assertTrue(text, text.endsWith("（只列变化：其余 6 项与 s7 相同，编号不变）"))
     }
+
+    @Test fun aMiddleListDoesNotInheritAnOmittedTopZone() {
+        fun withList(changed: Boolean, id: String): FormattedScreen {
+            val frame = Box(0, 0, 400, 1000)
+            val rows = (0..3).map { index ->
+                UiNode(className = "android.widget.Button", text = if (changed && index == 0) "更新项目" else "项目$index",
+                    bounds = Box(0, 350 + index * 100, 400, 400 + index * 100), clickable = true)
+            }
+            val nodes = listOf(
+                UiNode(className = "android.widget.Button", text = "固定顶部", bounds = Box(0, 30, 400, 80), clickable = true),
+                UiNode(className = "androidx.recyclerview.widget.RecyclerView", bounds = Box(0, 300, 400, 800),
+                    scrollable = true, children = rows),
+                UiNode(className = "android.widget.Button", text = "固定底部", bounds = Box(0, 920, 400, 970), clickable = true),
+            )
+            val window = UiWindow(1, WindowKind.APP, "example.app", "示例", frame, UiNode(bounds = frame, children = nodes))
+            return ScreenFormat.format(ScreenInput(id, "示例", "example.app", 400, 1000, false, listOf(window)))
+        }
+        val before = withList(false, "s7")
+        val after = withList(true, "s8")
+        val text = digest("s7", before, "s8", after)
+        assertTrue(after.text, after.text.lines().any { it.startsWith("列表 [") })
+        assertTrue(text, text.contains("更新项目"))
+        assertTrue(text, text.contains("只列变化"))
+        assertFalse(text, text.lines().contains("顶部"))
+        assertFalse(text, text.lines().contains("底部"))
+    }
 }
