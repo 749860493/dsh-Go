@@ -893,6 +893,7 @@ void main() {
     expect(r.completed, false);
     expect(r.reason, contains('expectFailed'));
     expect([requests, calls, aborts], [2, 2, 2]);
+    expect(r.screen.text, start.replaceFirst('s1', 's3'));
   });
   test('revisits from actual per-step observations stop before a fourth command', () async {
     final frames = [detail, start.replaceFirst('s1', 's3'), detail.replaceFirst('s2', 's4')].iterator;
