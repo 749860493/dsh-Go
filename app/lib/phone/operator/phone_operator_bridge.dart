@@ -69,6 +69,7 @@ class PhoneOperatorBridge {
     }
     if (!_attached || _tasks.containsKey(id)) throw StateError('operator invocation is not available');
     final initial = _output(args['initialOutput']);
+    var initialInterjected = initial.screenBodyOffset != null;
     var observation = initial.readRestricted ? '' : initial.text;
     var enteredLoop = false;
     Map<String, Object> stoppedHandoff() {
@@ -123,7 +124,7 @@ class PhoneOperatorBridge {
         supportsRun: args['supportsRun'] == true && args['runResultVersion'] is int && args['runResultVersion'] == 1,
         call: (name, arguments) async {
           if (task.isCancelled) throw StateError('operator invocation was cancelled');
-          return _output(
+          final output = _output(
             await channel.invokeMethod<Object?>('operatorStep', {
               'invocation': id,
               'name': name,
@@ -131,6 +132,8 @@ class PhoneOperatorBridge {
             }),
             targetSensitivity: targetSensitivity,
           );
+          if (!enteredLoop && name == 'screen' && output.screenBodyOffset != null) initialInterjected = true;
+          return output;
         },
       );
       final start = await legacy.initial(initial, task, background: background);
@@ -143,7 +146,7 @@ class PhoneOperatorBridge {
           'isError': false,
           if (args['supportsContinuation'] == true &&
               start.outcome == PhoneOperatorOutcome.stopped &&
-              initial.screenBodyOffset != null &&
+              initialInterjected &&
               !start.withholdCollected)
             'continuationSteps': <String>[],
         };
