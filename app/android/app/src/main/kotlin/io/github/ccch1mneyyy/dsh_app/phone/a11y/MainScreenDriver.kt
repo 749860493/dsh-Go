@@ -1340,7 +1340,6 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val note = if (ok) ScreenVerdict.note(comparable = comparable, changed = changed, keyboard = keyboard, scrolled = scrolled, appReported = appReported)
                 else unconfirmedActionNote(comparable, changed, keyboard)
             val canReuse = comparable && observation.sameContext(old) && observation.keyboardShown == old.keyboardShown
-            val text = if (snap.focus != null) snap.screen.text else ScreenDigest.text(previous?.id, previous?.screen, snap.id, snap.screen, canReuse = canReuse, observationChanged = changed)
             var ocrText = if (snap.screen.poorTree) "\n" + LocalOcrBoundary.message(shooter.localTextWithoutFrame()) else ""
             var nextImage: ImageObservation? = null
             var screenshotSecure = false
@@ -1393,6 +1392,10 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     LocalOcrResult.Failed(LocalOcrResult.Failure.ENGINE)) else ""
                 nextImage = null
             }
+            val current = snap.ocrScreen ?: snap.screen
+            val text = if (snap.focus != null) current.text else ScreenDigest.text(previous?.id,
+                previous?.ocrScreen ?: previous?.screen, snap.id, current,
+                canReuse = canReuse, observationChanged = changed)
             val visualNote = if (previousImage == null) "" else {
                 val change = nextImage?.changeFrom(previousImage) ?: VisualFrame.Change.UNAVAILABLE
                 when (change) {
@@ -1411,7 +1414,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val witness = if (observedNavigation?.selected == "nav_more") navigation?.app?.let {
                 io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillNavigationWitness(it.uid, it.version, it.updated, it.signers)
             } else null
-            return ActionResult(ok, message + note + visualNote, toSnapshot(snap, text + ocrText).copy(secure = snap.hidden || screenshotSecure),
+            return ActionResult(ok, message + note + visualNote,
+                toSnapshot(snap, if (snap.ocrScreen == null) text + ocrText else text).copy(secure = snap.hidden || screenshotSecure),
                 navigationWitness = witness, screenChanged = ScreenVerdict.screenChanged(comparable, changed, appReported))
         } finally { cap.recycle() }
     }

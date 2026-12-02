@@ -21,6 +21,8 @@ internal object ScreenDigest {
     fun text(previousId: String?, previous: FormattedScreen?, currentId: String, current: FormattedScreen, canReuse: Boolean = true, observationChanged: Boolean = false): String {
         val full = current.text
         if (previous == null || previousId == null || !canReuse || previous.elements.isEmpty() || current.elements.isEmpty()) return full
+        // OCR can also contain unnumbered, read-only lines. Its ids and text are replaced together.
+        if (previous.elements.any { it.coordinate != null } || current.elements.any { it.coordinate != null }) return full
         if (previous.elements.map { it.packageName to it.windowId } != current.elements.map { it.packageName to it.windowId }) return full
         val before = previous.elements.map { it.observationKey }
         val now = current.elements.map { it.observationKey }
