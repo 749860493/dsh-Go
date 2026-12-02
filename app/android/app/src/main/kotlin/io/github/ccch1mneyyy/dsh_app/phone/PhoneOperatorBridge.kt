@@ -235,6 +235,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             val queued = synchronized(lock) {
                 if (terminal != null) return false
                 terminal = { handoff(reason) }
+                slot.history = null
                 active?.let(sessions::expire)
                 lock.notifyAll()
                 pending.also { pending = null }
@@ -277,8 +278,15 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                     terminal?.let { return it() }
                     activeName = null
                     if (!restricted) rememberOutput(PhoneToolCatalog.SCREEN, initial)
-                    if (initial.isError) return handoff(initial)
                     owner = initialOwner
+                    val resumed = previous?.takeIf { !hint.isNullOrBlank() && it.task.get() === task && task.isCurrent(it.owner) &&
+                        it.goalKey.contentEquals(goalKey(goal)) }
+                    if (initial.isError) {
+                        // A retryable initial read ran no new action. Carry only the already eligible history.
+                        if (!restricted && initial.nativeInterjections.isEmpty() && owner != null && task.isCurrent(owner) &&
+                            task.admissionEpoch() == first.scopeEpoch && !task.isPaused && remaining() > 0) slot.history = resumed
+                        return handoff(initial)
+                    }
                     if (owner == null || !task.isCurrent(owner) || task.admissionEpoch() != first.scopeEpoch)
                         return handoff(stopped())
                     if (remaining() == 0L) return handoff(timeout())
@@ -289,8 +297,6 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
                         "supportsRun" to (PhoneToolCatalog.RUN in PhoneToolCatalog.names), "runResultVersion" to 1,
                         "supportsTargetSensitivity" to true, "supportsPrelaunch" to true)
                     request["supportsContinuation"] = true
-                    val resumed = previous?.takeIf { !hint.isNullOrBlank() && it.task.get() === task && task.isCurrent(it.owner) &&
-                        it.goalKey.contentEquals(goalKey(goal)) }
                     if (resumed != null) {
                         request["previousCompletedSteps"] = resumed.actions
                         if (resumed.truncated) request["previousStepsTruncated"] = true

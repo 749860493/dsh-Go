@@ -208,6 +208,76 @@ class PhoneOperatorBridgeTest {
         } finally { bridge.detach(client) }
     }
 
+    @Test fun aRetryableInitialReadPreservesOnlyEligibleContinuationHistory() {
+        var received: Map<String, Any?>? = null
+        var actions = listOf("open")
+        val client = object : PhoneOperatorBridge.Client {
+            override fun start(arguments: Map<String, Any?>, complete: (Any?) -> Unit) {
+                received = arguments
+                complete(mapOf("text" to "handoff", "isError" to false, "continuationSteps" to actions))
+            }
+            override fun cancel(invocation: String) {}
+        }
+        var serial = 0
+        fun invoke(goal: String = "goal", hint: String? = "continue", expire: Boolean = false,
+                   registry: PhoneTaskSessions = sessions): Map<String, Any?>? {
+            received = null
+            val args = mutableMapOf<String, Any?>("goal" to goal)
+            if (hint != null) args["hint"] = hint
+            val from = PhoneCaller("session", "run", "call-${++serial}", 1)
+            val work = bridge.admit(McpServer.Dispatch.Call(1, "task", args, from, server), registry)
+            if (expire) {
+                clock.addAndGet(PhoneCore.MAX_TOTAL_MS + 1)
+                assertTrue(toolResult(work.expire()).isError)
+                assertNull(work.run())
+            } else {
+                val reply = toolResult(work.run())
+                assertEquals(reply.text, received == null, reply.isError)
+            }
+            return received
+        }
+        bridge.attach(client)
+        try {
+            actions = List(32) { "read" }
+            assertNotNull(invoke(hint = null))
+            actions = listOf("open")
+            assertEquals(List(32) { "read" }, invoke()?.get("previousCompletedSteps"))
+            locked = true
+            assertNull(invoke())
+            locked = false
+            val resumed = checkNotNull(invoke())
+            assertEquals(List(31) { "read" } + "open", resumed["previousCompletedSteps"])
+            assertEquals(true, resumed["previousStepsTruncated"])
+
+            for (reason in listOf("new goal", "missing hint", "deadline", "detach", "epoch", "read refusal")) {
+                assertNotNull(invoke(hint = null))
+                if (reason == "read refusal") policies = PhonePolicies(denyPackages = listOf("example.app"))
+                else locked = true
+                assertNull(invoke(if (reason == "new goal") "other" else "goal",
+                    if (reason == "missing hint") null else "continue", expire = reason == "deadline"))
+                locked = false
+                policies = PhonePolicies()
+                if (reason == "detach") { bridge.detach(client); bridge.attach(client) }
+                if (reason == "epoch") {
+                    val tasks = sessions.all().single { it.sessionId == "session" }.tasks
+                    tasks.stop("stop test scope")
+                    tasks.clearStop()
+                }
+                assertNull(reason, checkNotNull(invoke())["previousCompletedSteps"])
+            }
+            val oldTaskId = checkNotNull(invoke(hint = null))["taskId"] as Long
+            locked = true
+            assertNull(invoke())
+            locked = false
+            val otherLegacy = PhoneTasks()
+            val otherRegistry = PhoneTaskSessions(clock::get, AtomicLong(oldTaskId - 1)::incrementAndGet,
+                { tasks, _ -> core(tasks) }, otherLegacy, core(otherLegacy))
+            val other = checkNotNull(invoke(registry = otherRegistry))
+            assertEquals(oldTaskId, other["taskId"])
+            assertNull(other["previousCompletedSteps"])
+        } finally { bridge.detach(client) }
+    }
+
     @Test fun releasingTheClientOrRunForgetsHistoryAndAnOldCallbackCannotReplaceTheNewHistory() {
         var next = listOf("read")
         val callbacks = mutableListOf<(Any?) -> Unit>()
