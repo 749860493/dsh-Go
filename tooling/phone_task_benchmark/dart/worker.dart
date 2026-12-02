@@ -27,7 +27,12 @@ class RecordingClient extends http.BaseClient {
 }
 
 Future<void> main(List<String> arguments) async {
-  final scenario = arguments.single;
+  if (arguments.length < 1 || arguments.length > 2) {
+    throw ArgumentError('Expected scenario and optional uniform fast delay in milliseconds');
+  }
+  final scenario = arguments.first;
+  final fastDelayMs = arguments.length == 2 ? int.parse(arguments[1]) : null;
+  if (fastDelayMs != null && fastDelayMs < 0) throw ArgumentError('Negative fast delay');
   final goal = benchmarkGoals[scenario]!;
   final rpc = BenchmarkRpc();
   final requests = <Map<String, Object?>>[];
@@ -71,9 +76,9 @@ Future<void> main(List<String> arguments) async {
     };
     requests.add(record);
     try {
-      record['clock_advance'] = await rpc.request('fastRequest', {
-        'think_ms': scenario == 'slow-navigation' && ordinal == 2 ? 500 : 200,
-      });
+      final thinkMs = fastDelayMs ?? (scenario == 'slow-navigation' && ordinal == 2 ? 500 : 200);
+      record['think_ms'] = thinkMs;
+      record['clock_advance'] = await rpc.request('fastRequest', {'think_ms': thinkMs});
       final commands = scenarioPlan(scenario, context);
       record['commands'] = commands;
       request.response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');

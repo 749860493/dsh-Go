@@ -43,7 +43,7 @@ def main():
         paths = HERE.joinpath("native-inputs.txt").read_text().splitlines()
         paths += [BENCHMARK + name + ".kt" for name in (
             "BenchmarkClock", "ScriptedPhoneDriver", "PhoneDeviceBenchmarks", "PhonePlanRequests",
-            "PhoneBenchmarkFixture", "PhoneTaskBenchmarkPeer",
+            "PhoneBenchmarkFixture", "PhoneTaskBenchmarkPeer", "PhoneDelayBenchmark",
         )]
         files, manifest = [], []
         for path in paths:

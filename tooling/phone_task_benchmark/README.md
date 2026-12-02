@@ -104,3 +104,15 @@ python3 tooling/phone_task_benchmark/run.py \
 前两项验证通道和 oracle 输入边界，不能代替实际跨端执行。最后一项让独立负控
 世界始终停在 Loading，保留原 Search results 断言和生产预算，预期
 `goal_verified=false`；汇总脚本不接纳它为正常 25 行数据。
+
+## 统一模型延时与 CI 运行
+
+[模型延时实验](../../docs/phone-eval/model-delay.md)固定 24 个共同目标场景，
+分别真实执行 legacy 控制、A/B/C/D 统一主/快延时和持续 Loading 负控。
+`delay_sensitivity.py` 保留失败与未知，不动态筛选子集；粗网格和加密点也必须实际运行。
+`run.py --main-delay-ms M --fast-delay-ms F` 同时覆盖所有主侧请求与快档 HTTP 请求，
+包括旧慢导航的 500 ms 特例；省略两参数保持原模式。
+
+`--native-classpath` 接收 `ci-runtime.init.gradle` 从实际 Gradle Test 导出的 JSON。
+它与独立 `benchmark.jar` 是两种明确构建入口；CI 使用本次编译的完整原生生产类，
+Dart 端仍使用上述 JSON 行传输和 Flutter 服务边界替身，不宣称执行 Android/Flutter codec。

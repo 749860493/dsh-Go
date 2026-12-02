@@ -121,3 +121,18 @@ The first two commands check transport and oracle input boundaries, not the comp
 cross-language route. The last creates a separate world that stays Loading while
 retaining the Search-results assertion and production budgets. It should return
 `goal_verified=false`; the reporter rejects it as an ordinary comparison row.
+
+## Uniform model delays and CI execution
+
+[Model-delay experiments](../../docs/phone-eval/model-delay.en.md) fix the 24 common-goal
+cases and actually execute a legacy control, A/B/C/D uniform main/fast delays, and the
+persistent-Loading negative control. `delay_sensitivity.py` retains failures and unknowns;
+it never selects a smaller successful cohort. Coarse-grid and refinement points also require
+actual execution. `run.py --main-delay-ms M --fast-delay-ms F` overrides every main request
+and fast HTTP request, including the slow-navigation 500 ms exceptions. Omitting both retains
+legacy behavior.
+
+`--native-classpath` accepts the JSON exported from the actual Gradle Test by
+`ci-runtime.init.gradle`. This is distinct from the standalone `benchmark.jar` build.
+CI uses the current complete native production classes. Dart still uses the JSON-line
+transport and Flutter service boundary substitute; Android/Flutter codec execution is not claimed.
