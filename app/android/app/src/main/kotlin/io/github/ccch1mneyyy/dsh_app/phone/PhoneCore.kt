@@ -312,8 +312,9 @@ class PhoneCore(
         }
     }
 
+    /** Null means no admission cancellation has been recorded. */
     internal fun call(prepared: PreparedCall, executionWorker: SerialWorker, remainingMs: () -> Long = { MAX_TOTAL_MS },
-                      deadlineReached: () -> Boolean = { false }): ToolOutput =
+                      deadlineReached: () -> Boolean? = { null }): ToolOutput =
         runCall(prepared.name, prepared.args, AtomicReference<PhoneTasks.Owner?>(prepared.owner), prepared, executionWorker,
             remainingMs, deadlineReached)
 
@@ -341,9 +342,11 @@ class PhoneCore(
         return null
     }
 
+    private class DeadlineBeforeDispatch : Exception()
+
     private fun runCall(name: String, args: Args, callOwner: AtomicReference<PhoneTasks.Owner?>, prepared: PreparedCall? = null,
                         executionWorker: SerialWorker = worker, remainingMs: () -> Long = { MAX_TOTAL_MS },
-                        deadlineReached: () -> Boolean = { false }): ToolOutput {
+                        deadlineReached: () -> Boolean? = { null }): ToolOutput {
         val completion = prepared?.planCompletion ?: planCompletion(name)
         if (prepared?.replay == null) rejection(name)?.let {
             completion?.closeOnce(PhonePlanResult(PlanOutcome.STOPPED, stoppedAt = 1))
@@ -351,14 +354,26 @@ class PhoneCore(
         }
         val progress = if (name == PhoneToolCatalog.RUN) AtomicReference<RuntimeProgress?>(RuntimeProgress(1, null, emptyList())) else null
         val remaining = remainingMs()
-        val workerOutcome = if (remaining <= 0) SerialWorker.Outcome.TimedOut(queued = true) else
-            executionWorker.run(budgetMs(name), remaining, owner = tasks) { scope ->
-                if (remainingMs() <= 0) throw InterruptedException()
-                execute(name, args, scope, callOwner, prepared, progress?.let { { state -> it.set(state) } }, completion)
+        val workerOutcome = if (remaining <= 0) {
+            val deadline = deadlineReached()
+            if (deadline == false || Thread.currentThread().isInterrupted && deadline != true) SerialWorker.Outcome.Interrupted
+            else SerialWorker.Outcome.TimedOut(queued = true)
+        } else executionWorker.run(budgetMs(name), remaining, owner = tasks) { scope ->
+            if (remainingMs() <= 0) {
+                val deadline = deadlineReached()
+                if (deadline == false || Thread.currentThread().isInterrupted && deadline != true) throw InterruptedException()
+                throw DeadlineBeforeDispatch()
             }
-        // A cancellation can also zero remainingMs; only the admission clock proves timeout.
-        val outcome = if (workerOutcome == SerialWorker.Outcome.Interrupted && deadlineReached())
-            SerialWorker.Outcome.TimedOut(queued = false) else workerOutcome
+            execute(name, args, scope, callOwner, prepared, progress?.let { { state -> it.set(state) } }, completion)
+        }
+        // A later clock cannot explain an interruption. A local deadline guard has its own receipt.
+        val outcome = when {
+            workerOutcome is SerialWorker.Outcome.Failed && workerOutcome.error is DeadlineBeforeDispatch ->
+                SerialWorker.Outcome.TimedOut(queued = false)
+            workerOutcome == SerialWorker.Outcome.Interrupted && deadlineReached() == true ->
+                SerialWorker.Outcome.TimedOut(queued = false)
+            else -> workerOutcome
+        }
         val owner = callOwner.get()
         if (owner != null && name in TRACE_ACTIONS && outcome !is SerialWorker.Outcome.Done) {
             skillTrace.markIncomplete(owner, PhoneTaskTrace.Gap.UNCERTAIN_RESULT)
