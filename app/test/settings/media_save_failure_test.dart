@@ -114,6 +114,15 @@ void main() {
         expect(jsonDecode(prefs.getString(key)!)['path'], next.path);
         await prefs.reload();
         expect(jsonDecode(prefs.getString(key)!)['path'], next.path, reason: 'reload still sees the platform cache');
+        if (write == _Write.refused) {
+          // Framing an existing picture keeps its established per-run behavior:
+          // a refused preference write must not become an uncaught exception.
+          if (wallpaper) {
+            await container.read(customWallpaperProvider.notifier).frame(zoom: 2, alignX: 0, alignY: 0);
+          } else {
+            await container.read(customLaunchProvider.notifier).frame(zoom: 2, alignX: 0, alignY: 0);
+          }
+        }
         if (failed) expect(store.durable['flutter.$key'], saved);
 
         // A fresh platform cache and provider read only the persisted values.
