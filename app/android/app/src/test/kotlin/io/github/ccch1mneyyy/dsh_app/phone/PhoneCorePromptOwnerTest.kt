@@ -276,7 +276,7 @@ class PhoneCorePromptOwnerTest {
                                        expireBeforeCommit: Boolean = false, cancelled: Boolean = false) {
         val remaining = AtomicLong(20L)
         var recordedDeadline: Boolean? = null
-        val owner = tasks.begin()
+        val owner = (tasks.begin() as PhoneTasks.Begin.Go).owner
         var startBoundaries = 0
         if (!expireBeforeCommit) preparedTarget = SystemTarget.Unknown
         confirm = {
