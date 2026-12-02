@@ -255,10 +255,16 @@ Future<PhoneOperatorStepResult> _runOne(
     // Only the actual tap target classified by the native gate can exempt an acknowledged ordinary tap.
     if (risk && !(outcome == PhoneOperatorOutcome.notFound && matches && row['resolved'] == null)) {
       final condition = step.json['expect'];
-      if (outcome != PhoneOperatorOutcome.done ||
-          condition is! Map<String, Object?> ||
-          !_matches(condition, after, before) ||
-          !_newExpectedState(condition, after, before)) {
+      var effectVerified = false;
+      if (outcome == PhoneOperatorOutcome.done && condition is Map<String, Object?>) {
+        try {
+          effectVerified = _matches(condition, after, before) && _newExpectedState(condition, after, before);
+        } on _StepStop {
+          // Native selectors may use attributes absent from the public frame.
+          // That leaves the effect unverified without undoing the acknowledgement.
+        }
+      }
+      if (!effectVerified) {
         if (actionConfirmed) {
           return PhoneOperatorStepResult(
             PhoneOperatorOutcome.unknown,
