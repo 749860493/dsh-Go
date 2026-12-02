@@ -201,7 +201,7 @@ class BackgroundCoordinateBaselineTest {
             payload() + (Proto.DISPATCH_READ_PACKAGES to emptyArray<String>()),
             payload() + (Proto.DISPATCH_READ_PACKAGES to arrayOf("widget.app")),
             payload() + (Proto.DISPATCH_READ_PACKAGES to arrayOf("sample.app", "")),
-            payload() + (Proto.DISPATCH_READ_PACKAGES to arrayOf("sample.app", 1)))) {
+            payload() + (Proto.DISPATCH_READ_PACKAGES to arrayOf<Any>("sample.app", 1)))) {
             var active: RuntimeFrame? = null
             var passive: RuntimeFrame? = captured
             var decodes = 0

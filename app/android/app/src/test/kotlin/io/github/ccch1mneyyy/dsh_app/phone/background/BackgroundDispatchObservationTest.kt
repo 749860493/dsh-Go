@@ -59,7 +59,7 @@ class BackgroundDispatchObservationTest {
             Proto.DISPATCH_READ_PACKAGES to emptyArray<String>(),
             Proto.DISPATCH_READ_PACKAGES to arrayOf("other.app"),
             Proto.DISPATCH_READ_PACKAGES to arrayOf("sample.app", ""),
-            Proto.DISPATCH_READ_PACKAGES to arrayOf("sample.app", 1)))
+            Proto.DISPATCH_READ_PACKAGES to arrayOf<Any>("sample.app", 1)))
             assertFalse("$key=$bad", valid(value + (key to bad)))
         for (key in listOf(Proto.DISPATCH_OBSERVATION_VERSION, Proto.TARGET_IDENTITY_VERSION,
             Proto.PKG, Proto.TARGET_UID, Proto.TREE_COMPLETE, Proto.POOR, Proto.ELEMENT_OVERFLOW,
