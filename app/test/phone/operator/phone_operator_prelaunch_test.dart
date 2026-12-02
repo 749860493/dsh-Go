@@ -198,6 +198,16 @@ void main() {
     expect(result.confirmedActions, ['open', 'open']);
   });
 
+  test('a quoted launch target must name the whole installed app', () {
+    expect(phoneLaunchApp('Open "Maps and search for cafes"', listing), isNull);
+    expect(phoneLaunchApp('Open "Maps" and search for cafes', listing)?.package, 'org.dsh.maps');
+    expect(phoneLaunchApp('Open “org.dsh.maps” and search for cafes', listing)?.package, 'org.dsh.maps');
+    expect(phoneLaunchApp('打开「微信并搜索咖啡」', listing), isNull);
+    expect(phoneLaunchApp('Search for "微信" in "Maps"', listing)?.package, 'org.dsh.maps');
+    const overlap = '共 2 个应用（名称 · 包名）：\nMaps · org.short\nMaps and search for cafes · org.long';
+    expect(phoneLaunchApp('Open "Maps and search for cafes"', overlap)?.package, 'org.long');
+  });
+
   test('complete installation list plus literal unique positive target', () {
     expect(phoneLaunchApp('在微信里查看内容', listing)?.package, 'com.tencent.mm');
     expect(phoneLaunchApp('打开“微信”并搜索 “Maps”', listing)?.package, 'com.tencent.mm');
