@@ -77,6 +77,10 @@ class PhoneLocalDismissTest {
         inner class Driver : PhoneDriver {
             override val screen = which
             var nodes = listOf(button("Continue"))
+            var packageName = "sample.app"
+            var additionalReadPackages: Set<String> = emptySet()
+            var discardActionScreen = false
+            var afterActionSettled: (String) -> Unit = {}
             var latest: RuntimeFrame? = null
             var counter = 0
             var captures = 0
@@ -91,18 +95,19 @@ class PhoneLocalDismissTest {
             var defaultWaitMs = 1000L
             var onRuntimeFrame: (() -> Unit)? = null
             override fun availability() = Availability(true)
-            override fun foregroundPackage() = "sample.app"
+            override fun foregroundPackage() = packageName
             private fun capture(id: String = "${screen.prefix}${++counter}"): RuntimeFrame {
                 captures++
                 clock.time.addAndGet(nextCaptureDelayMs)
                 nextCaptureDelayMs = 0
                 val root = UiNode(bounds = bounds, children = nodes)
-                val windows = listOf(UiWindow(windowId, WindowKind.APP, "sample.app", null, bounds, root))
+                val windows = listOf(UiWindow(windowId, WindowKind.APP, packageName, null, bounds, root))
                 fun visits(node: UiNode): Long = 1 + node.children.sumOf(::visits)
                 val count = visits(root)
                 waiting.current()?.recordNodes(count)
-                val formatted = ScreenFormat.format(ScreenInput(id, "Sample", "sample.app", 400, 800, false, windows))
-                val snapshot = ScreenSnapshot(id, formatted.text, "Sample", "sample.app", readPackages = setOf("sample.app"))
+                val formatted = ScreenFormat.format(ScreenInput(id, "Sample", packageName, 400, 800, false, windows))
+                val snapshot = ScreenSnapshot(id, formatted.text, "Sample", packageName,
+                    readPackages = setOf(packageName) + additionalReadPackages)
                 return RuntimeFrame(snapshot, formatted, ScreenFormat.observationKeys(windows), complete,
                     hasSecretFields = secretFieldBounds(windows).isNotEmpty(), treeNodeVisits = count)
             }
@@ -159,7 +164,7 @@ class PhoneLocalDismissTest {
             override fun target(screenId: String, elementId: Int): TargetInfo? {
                 val element = runtimeFrame(screenId)?.formatted?.element(elementId) ?: return null
                 return TargetInfo(screenId, elementId, element.role, element.label,
-                    if (element.label == "Skip") dismissalPackage else "sample.app", "Sample",
+                    if (element.label == "Skip") dismissalPackage else packageName, "Sample",
                     element.password, element.secret, element.editable, element.viewId,
                     inputLabel = element.label.takeIf { element.editable })
             }
@@ -184,13 +189,14 @@ class PhoneLocalDismissTest {
                 afterTap(label)
                 val scope = waiting.current()
                 if (scope == null) publish() else settle(scope, before)
+                afterActionSettled(label)
                 val after = checkNotNull(latest)
                 val text = if (digestActions && scope?.request?.fullResultScreen != true)
                     ScreenDigest.text(previous?.snapshot?.id, previous?.formatted, after.snapshot.id,
                         after.formatted, canReuse = previous?.formatted?.elements?.map { it.windowId } == after.formatted.elements.map { it.windowId },
                         observationChanged = previous?.observationKeys != after.observationKeys)
                     else after.snapshot.text
-                return ActionResult(true, "Tap done", after.snapshot.copy(text = text + resultNote))
+                return ActionResult(true, "Tap done", after.snapshot.copy(text = text + resultNote).takeUnless { discardActionScreen })
             }
 
             override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?): CollectResult {
@@ -1027,6 +1033,53 @@ class PhoneLocalDismissTest {
             assertEquals(listOf("Skip"), f.tapped)
             assertEquals(action, result.steps.single().action)
             assertEquals(listOf(closedSkip(0)), result.steps.single().localActions)
+        }
+    }
+
+    @Test fun candidatesAfterLocalDismissalKeepTheirPrivateSourcesWhenTheirFrameIsNotReturned() {
+        for (action in listOf("read", "wait", "tap")) for (denied in listOf("sample.app", "overlay.app", null)) Fixture().use { f ->
+            f.driver.packageName = "final.app"
+            f.dismissalPackage = "final.app"
+            f.driver.nodes = if (action == "tap") listOf(button("Continue")) else popup()
+            f.afterTap = { label ->
+                if (label == "Skip") {
+                    f.driver.packageName = "sample.app"
+                    f.driver.additionalReadPackages = setOf("overlay.app")
+                    f.driver.nodes = listOf(button("private-candidate"), button("private-candidate", 80))
+                } else f.driver.nodes = popup()
+            }
+            f.driver.afterActionSettled = { label ->
+                if (label == "Skip") {
+                    val scope = checkNotNull(f.driver.waiting.current())
+                    assertEquals(WaitedFor.EXPECT, scope.waitedFor)
+                    assertEquals(2, scope.candidates.size)
+                    assertEquals(setOf("sample.app", "overlay.app"), f.driver.latest!!.snapshot.readPackages)
+                    // The condition has already retained candidates, but the action's screen
+                    // attachment can be absent. Only the prior final.app screen remains public.
+                    f.driver.discardActionScreen = true
+                    f.policies = f.policies.copy(denyPackages = listOfNotNull(denied))
+                }
+            }
+            val condition = mapOf("text_equals" to mapOf(
+                "on" to mapOf("text" to "private-candidate"), "text" to "anything"))
+            val step = when (action) {
+                "wait" -> mapOf("do" to action, "until" to condition)
+                "tap" -> tap(condition)
+                else -> mapOf("do" to action, "expect" to condition)
+            }
+            val result = f.run(step)
+            val out = checkNotNull(f.last)
+            assertEquals(PlanOutcome.AMBIGUOUS, result.outcome)
+            assertEquals(if (action == "tap") listOf("Continue", "Skip") else listOf("Skip"), f.tapped)
+            assertEquals("sample.app", f.driver.latest!!.snapshot.packageName)
+            assertTrue(checkNotNull(result.screen).contains("Skip"))
+            assertFalse(checkNotNull(result.screen).contains("private-candidate"))
+            assertEquals(if (denied == null) 2 else 0, result.candidates.size)
+            assertEquals(denied == null, out.text.contains("private-candidate"))
+            val local = result.steps.single().localActions.single()
+            assertEquals("Skip", local.label)
+            assertEquals(PlanOutcome.AMBIGUOUS, local.outcome)
+            assertNull(local.closed)
         }
     }
 
