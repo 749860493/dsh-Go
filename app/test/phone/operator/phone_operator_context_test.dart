@@ -60,6 +60,13 @@ void main() {
     }
   });
 
+  test('number-independent evidence only counts original element rows before trimming', () {
+    const actual = '[2] 文本 Saved';
+    final screen = PhoneOperatorScreen('屏幕 s2 · App\n$actual\n\u0085[3] 文本 Saved');
+    expect(screen.verifyEvidence(['[3] 文本 Saved']), isNull);
+    expect(screen.verifyEvidenceRows(['[1] 文本 Saved']), [actual]);
+  });
+
   test('number-independent evidence requires a native row prefix and does not expand clipped text', () {
     final screen = PhoneOperatorScreen('屏幕 s2 · App\nstatus [2] 文本 Saved\nV1 "Map"\n[3] 文本 Very long…');
     for (final wrong in ['[1] 文本 Saved', 'V1 "Map"', '[1] 文本 Very long value', '[1] 文本 Very long', '[1]', '']) {
