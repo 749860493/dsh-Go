@@ -347,8 +347,8 @@ void main() {
       }
     }
   });
-  test('a stopped passive post-read keeps the risky execution and unverified effect with refusal clearing', () async {
-    for (final restricted in [false, true]) {
+  test('a stopped or denied passive post-read preserves risky execution without verifying its effect', () async {
+    for (final (cancel, restricted) in [(true, false), (true, true), (false, true)]) {
       final parent = PhoneOperatorCancellation();
       final calls = <String>[];
       final adapter = PhoneOperatorLegacy(
@@ -357,8 +357,12 @@ void main() {
           calls.add(name);
           if (calls.length == 1) return result('collect', detail, data: 'earlier-row');
           if (calls.length == 2) return result('type', null, postScreenConfirmed: false);
-          parent.cancel();
-          return PhoneOperatorToolOutput('读屏已停止', isError: true, readRestricted: restricted);
+          if (cancel) parent.cancel();
+          return PhoneOperatorToolOutput(
+            restricted ? '没有读取这个屏幕的内容。' : '读屏已停止',
+            isError: true,
+            readRestricted: restricted,
+          );
         },
       );
       final r = await runPhoneOperator(
@@ -378,6 +382,7 @@ void main() {
       expect(r.confirmedActions, ['collect', 'type']);
       expect(r.steps.last, contains('type → acknowledged'));
       expect(r.steps.last, contains('效果未核实，勿重试'));
+      if (restricted) expect(r.reason, contains('没有读取这个屏幕的内容。'));
       expect(r.collected, restricted ? isEmpty : ['earlier-row']);
       expect(r.screen.text, restricted ? isEmpty : detail);
       expect(calls, ['run', 'run', 'screen']);
@@ -453,7 +458,15 @@ void main() {
       expect(r.completed, false);
       expect(r.reason, contains('任务已停止'));
       expect(r.confirmedActions, ['collect', 'key']);
-      expect(r.steps.last, contains('key "back" → done'));
+      expect(r.steps, hasLength(2));
+      if (restricted) {
+        expect(r.steps.first, 'collect → done');
+        expect(r.steps.last, startsWith('key → done'));
+        expect(r.message, isNot(contains('"back"')));
+      } else {
+        expect(r.steps.first, contains('"role":"list"'));
+        expect(r.steps.last, contains('key "back" → done'));
+      }
       expect(r.collected, restricted ? isEmpty : ['earlier-record']);
       expect(r.screen.text, restricted ? isEmpty : detail);
       expect(calls, ['run', 'run', 'screen']);
@@ -613,6 +626,9 @@ void main() {
         });
         final r = await adapter.execute(cmd, PhoneOperatorScreen(before), PhoneOperatorCancellation());
         expect(r.outcome, PhoneOperatorOutcome.unknown);
+        expect(r.actionConfirmed, isTrue);
+        expect(r.effectUnverified, isTrue);
+        expect(r.detail, contains('动作已执行，效果未核实，勿重试'));
         expect(calls, 1);
       }
     }
@@ -964,7 +980,9 @@ void main() {
         request: (_, _, _) => Stream.value('{"do":"tap","on":$stepText}\n{"do":"key","key":"back"}\n'),
       );
       expect(r.completed, false);
-      expect(r.steps.single, contains('unknown'));
+      expect(r.confirmedActions, ['tap']);
+      expect(r.steps.single, contains('acknowledged'));
+      expect(r.message, contains('效果未核实，勿重试'));
       expect(calls, 1);
     }
   });
@@ -1204,6 +1222,34 @@ void main() {
       }
     },
   );
+  for (final command in [
+    {'do': 'key', 'key': 'back'},
+    {
+      'do': 'tap',
+      'on': {'text': 'Send'},
+    },
+  ]) {
+    final action = command['do'] as String;
+    test('a protected post-screen retains the confirmed $action and hands control back', () async {
+      const note = '提示：这是系统权限 / 安全相关页面，DSH 只看不操作；需要的话用 handoff 交给用户。';
+      final post = '${page('s2', '  [1] 标题 无障碍', 1)}\n$note';
+      final calls = <String>[];
+      final adapter = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (name, args) async {
+          calls.add(name);
+          return result(action, post);
+        },
+      );
+      final r = await adapter.execute(step(command), PhoneOperatorScreen(start), PhoneOperatorCancellation());
+      expect(calls, ['run']);
+      expect(r.outcome, PhoneOperatorOutcome.sensitive);
+      expect(r.screen.text, isEmpty);
+      expect(r.actionConfirmed, true);
+      expect(r.effectUnverified, action == 'tap');
+      expect(r.detail, action == 'tap' ? '$post\n动作已执行，效果未核实，勿重试' : post);
+    });
+  }
   test('advanced selector with opaque risk needs a newly visible postcondition', () async {
     final original = PhoneOperatorScreen(start);
     final adapter = PhoneOperatorLegacy(
