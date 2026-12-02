@@ -1,6 +1,13 @@
 package io.github.ccch1mneyyy.dsh_app.phone.background
 
+import io.github.ccch1mneyyy.dsh_app.phone.PhonePolicies
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
+import io.github.ccch1mneyyy.dsh_app.phone.SafetyGate
 import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
+import io.github.ccch1mneyyy.dsh_app.phone.SensitiveWords
+import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
+import io.github.ccch1mneyyy.dsh_app.phone.WriteKind
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.ConditionCheck
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhoneSelector
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanCondition
@@ -33,6 +40,18 @@ class BackgroundLabelConsistencyTest {
         assertEquals(BackgroundTree.LINE_CAP, name!!.length)
     }
 
+    @Test fun aSensitiveSuffixStillRequiresItsExistingConfirmation() {
+        val raw = "1234567890123" + "x".repeat(45) + "发送"
+        val label = BackgroundTree.label(raw, "", filled = false, password = false, secret = false)
+        val tasks = PhoneTasks().apply { begin(); approve("example.app") }
+        val gate = SafetyGate({ PhonePolicies() }, tasks, { null })
+        val target = TargetInfo("b1", 1, "按钮", label, "example.app", "Example", false, false, false)
+        val verdict = gate.checkWrite(WriteKind.TAP, target, "example.app", "Example", screen = PhoneScreen.BACKGROUND)
+        val reason = (verdict as? SafetyGate.Verdict.Confirm)?.reason
+        val evidence = "label=${label.length}, hit=${SensitiveWords.confirmHit(label, null)}, verdict=${if (verdict === SafetyGate.Verdict.Allow) "Allow" else reason}"
+        assertEquals(evidence, "sensitive:发送", reason)
+    }
+
     private fun assertRenderedTarget(raw: String, expected: String) {
         val label = BackgroundTree.label(raw, "", filled = false, password = false, secret = false)
         val target = Element(1, "按钮", label, Region.MIDDLE,
@@ -57,6 +76,7 @@ class BackgroundLabelConsistencyTest {
         val evidence = "label=${label.length}, displayed=${displayed.length}, resolution=$resolution, gone=$gone, complete=${frame.complete}"
         assertEquals(expected, displayed)
         assertTrue(frame.complete)
+        assertEquals(label, frame.formatted.elements.first().fullText)
         assertEquals(evidence, displayed, frame.formatted.elements.first().label)
         assertTrue(evidence, resolution is SelectorResolution.Found)
         assertEquals(ConditionCheck.Pending, gone)
