@@ -148,15 +148,20 @@ class PhoneOperatorLegacy {
           detail: notice,
         );
       }
+      // A completed native OPEN may reach Dart after cancellation. Record its own attested
+      // post-screen; the enclosing task still stops before it can dispatch the buffered plan.
+      if (!output.isError &&
+          !output.readRestricted &&
+          output.openedPackage == package &&
+          !_protectedScreen(output.text)) {
+        final frame = _Frame.parse(output.text, fromRead: true);
+        if (frame != null && !frame.partial && frame.id.startsWith('b') == background) {
+          return PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame);
+        }
+      }
       final result = await _observe(output, task, before, fromRead: true, background: background, legacyNotice: false);
       if (result.outcome != PhoneOperatorOutcome.done) return result;
       final frame = result.screen;
-      if (output.openedPackage == package &&
-          frame is _Frame &&
-          !frame.partial &&
-          frame.id.startsWith('b') == background) {
-        return result;
-      }
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.unknown,
         frame is _Frame && frame.id.startsWith('b') != background ? before : frame,

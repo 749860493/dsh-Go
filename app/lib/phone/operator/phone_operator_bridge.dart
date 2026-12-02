@@ -92,6 +92,19 @@ class PhoneOperatorBridge {
       if (notifyNative) channel.invokeMethod<bool>('operatorAbort', {'invocation': id}).ignore();
     }
 
+    Future<PhoneOperatorStepResult> trackStep(String action, Future<PhoneOperatorStepResult> Function() run) async {
+      final ordinal = ++stepOrdinal;
+      update?.call((ordinal: ordinal, action: action, outcome: null));
+      try {
+        final reply = await run();
+        update?.call((ordinal: ordinal, action: action, outcome: reply.outcome));
+        return reply;
+      } catch (_) {
+        update?.call((ordinal: ordinal, action: action, outcome: PhoneOperatorOutcome.unknown));
+        rethrow;
+      }
+    }
+
     final connection = PhoneOperatorModelConnection(clientFactory);
     _tasks[id] = cancel;
     final timer = Timer(budget, () => cancel(true));
@@ -140,7 +153,7 @@ class PhoneOperatorBridge {
         if (app != null) {
           launch = PhoneOperatorPrelaunch(
             app,
-            () => legacy.openForPlan(app.package, start.screen, task, background: background),
+            () => trackStep('open', () => legacy.openForPlan(app.package, start.screen, task, background: background)),
           );
         }
       }
@@ -208,15 +221,8 @@ class PhoneOperatorBridge {
         },
         execute: (step, current, dispatch) async {
           final unlink = dispatch.onCancel(() => cancel(true));
-          final ordinal = ++stepOrdinal;
-          update?.call((ordinal: ordinal, action: step.action, outcome: null));
           try {
-            final reply = await legacy.execute(step, current, dispatch);
-            update?.call((ordinal: ordinal, action: step.action, outcome: reply.outcome));
-            return reply;
-          } catch (_) {
-            update?.call((ordinal: ordinal, action: step.action, outcome: PhoneOperatorOutcome.unknown));
-            rethrow;
+            return await trackStep(step.action, () => legacy.execute(step, current, dispatch));
           } finally {
             unlink();
           }

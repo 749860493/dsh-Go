@@ -325,6 +325,55 @@ void main() {
     expect(rules, hasLength(6));
   });
 
+  test('prelaunch publishes one step and carries only a confirmed open across handoff', () async {
+    final progress = PhoneOperatorProgress(const MuxGeneration(1, 'local', 'home'));
+    addTearDown(progress.dispose);
+    final events = <PhoneOperatorStepProgress?>[];
+    final sub = progress.events.listen((event) => events.add(event.step));
+    addTearDown(sub.cancel);
+    var package = 'org.maps';
+    final names = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'operatorStep') return true;
+      final name = call.arguments['name'] as String;
+      names.add(name);
+      if (name == 'apps') return {'text': '共 1 个应用（名称 · 包名）：\nMaps · org.maps', 'isError': false};
+      return {'text': page('s2', '打开后的页面'), 'isError': false, 'openedPackage': package};
+    });
+    bridge = PhoneOperatorBridge(
+      progress: progress,
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () => MockClient((_) async => response('{"do":"open","app":"org.maps"}\n{"handoff":"到此交还"}\n')),
+    )..attach();
+    for (final confirmed in [true, false]) {
+      if (!confirmed) package = 'redirected.app';
+      final out =
+          await push('operatorStart', {
+                ...start('prelaunch'),
+                'goal': '打开 Maps',
+                'runId': 'run',
+                'callId': 'call',
+                'supportsRun': true,
+                'runResultVersion': 1,
+                'supportsPrelaunch': true,
+                'supportsContinuation': true,
+              })
+              as Map;
+      await Future<void>.delayed(Duration.zero);
+      expect(names, ['apps', 'open']);
+      expect(out['continuationSteps'], confirmed ? ['open'] : isEmpty);
+      expect(events, [
+        (ordinal: 1, action: 'open', outcome: null),
+        (ordinal: 1, action: 'open', outcome: confirmed ? PhoneOperatorOutcome.done : PhoneOperatorOutcome.unknown),
+        null,
+      ]);
+      expect(progress.active, isEmpty);
+      names.clear();
+      events.clear();
+    }
+  });
+
   test('nonblank hints leave the first action to the model, blank hints keep prelaunch', () async {
     for (final hint in [null, '', '  ', 'Wait for me to say go before doing anything.', '先等我确认，再打开。']) {
       final steps = <String>[];
