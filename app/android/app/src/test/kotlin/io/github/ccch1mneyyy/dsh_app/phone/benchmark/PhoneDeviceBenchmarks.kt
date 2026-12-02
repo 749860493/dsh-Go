@@ -100,6 +100,7 @@ internal data class BenchmarkRow(
     val events: List<BenchmarkClock.Delivered>,
     val confirmationRequests: List<ConfirmRequest>,
     val handoffRequests: List<Pair<String, Long>>,
+    val timeAccountingMs: Map<String, Long> = emptyMap(),
 ) {
     fun tsv() = listOf(scenario, modelCalls, screenReads, waitMs, outputChars, userWaitMs, elapsedMs,
         confirmations, captureNodes, dispatches, handoffs, ocrCalls, events.size,
@@ -120,7 +121,7 @@ internal object PhoneDeviceBenchmarks {
         val model = ScriptedPhoneModel()
         try {
             for (request in requests) {
-                fixture.clock.advance(request.steps.first().thinkMs)
+                fixture.clock.advance(request.steps.first().thinkMs, "main_model")
                 val (tool, args) = when (request) {
                     is BenchmarkRequest.Single -> request.step.tool to model.request(request.step)
                     is BenchmarkRequest.Plan -> PhoneToolCatalog.RUN to model.requestPlan(request.steps)
@@ -311,12 +312,13 @@ internal object PhoneDeviceBenchmarks {
 }
 
 fun main(args: Array<String>) {
-    require(args.toSet().size == args.size && args.all { it in setOf("--events", "--runtime", "--plans") })
+    require(args.toSet().size == args.size && args.all { it in setOf("--events", "--runtime", "--plans", "--time-accounting") })
     require("--plans" !in args || "--runtime" in args) { "The plan comparison uses the runtime wait policy" }
     val policy = if ("--runtime" in args) BenchmarkWaitPolicy.RUNTIME else BenchmarkWaitPolicy.BASELINE
     val rows = PhoneDeviceBenchmarks.scenarios().map {
         val requests = if ("--plans" in args) PhonePlanRequests.batch(it.model) else PhonePlanRequests.single(it.model)
         PhoneDeviceBenchmarks.run(it, policy, requests)
     }
-    print(if ("--events" in args) PhoneDeviceBenchmarks.eventReport(rows) else PhoneDeviceBenchmarks.report(rows))
+    print(if ("--time-accounting" in args) Json.write(rows.associate { it.scenario to it.timeAccountingMs })
+        else if ("--events" in args) PhoneDeviceBenchmarks.eventReport(rows) else PhoneDeviceBenchmarks.report(rows))
 }

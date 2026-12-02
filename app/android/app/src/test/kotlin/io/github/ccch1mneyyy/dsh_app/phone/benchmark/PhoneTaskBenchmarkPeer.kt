@@ -141,7 +141,7 @@ private class TaskBenchmarkDevice(private val scenario: BenchmarkScenario, priva
             concurrentModelDelay = true
             return mapOf("advanced" to false, "at_ms" to fixture.clock.now - 1)
         }
-        fixture.clock.advance(ms)
+        fixture.clock.advance(ms, if (fast) "fast_model" else "main_model")
         modelDelayMs += ms
         return mapOf("advanced" to true, "at_ms" to fixture.clock.now - 1)
     }
@@ -187,6 +187,7 @@ private class TaskBenchmarkDevice(private val scenario: BenchmarkScenario, priva
             "main_output_chars" to mainChars, "native_output_chars" to nativeChars,
             "elapsed_ms" to (fixture.clock.now - 1).takeUnless { concurrentModelDelay },
             "device_clock_ms" to fixture.clock.now - 1, "model_delay_ms" to modelDelayMs,
+            "time_accounting_ms" to fixture.clock.timeTotals(),
             "timing_complete" to !concurrentModelDelay, "original_checks" to verified,
             "goal_verified" to (failures.isEmpty() && row != null), "assertion_failures" to failures,
             "screen_reads" to fixture.driver.screenReads, "capture_nodes" to fixture.driver.captureNodes,
