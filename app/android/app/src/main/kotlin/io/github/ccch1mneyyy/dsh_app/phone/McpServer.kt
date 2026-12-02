@@ -14,6 +14,8 @@ class ToolOutput(
     internal var focusObservation: FocusObservation? = null
     /** Detailed local execution evidence; excluded from the model's MCP content. */
     internal var nativePlanResult: PhonePlanResult? = null
+    /** The singleton write or launch was accepted before a sensitive stop; this does not confirm its effect or the foreground target. */
+    internal var sensitiveWriteAcknowledged: Boolean = false
     internal var nativeInterjections: List<String> = emptyList()
     internal var openedPackage: String? = null
 }
@@ -63,7 +65,8 @@ class McpServer(
             fun ack(): String = result(id, emptyMap<String, Any?>())
         }
 
-        class Call(val id: Any?, val name: String, val args: Map<String, Any?>, val caller: PhoneCaller?, private val server: McpServer) : Dispatch {
+        class Call(val id: Any?, val name: String, val args: Map<String, Any?>, val caller: PhoneCaller?,
+                   private val server: McpServer, val dispatchSeq: Long? = null) : Dispatch {
             /** Runs the tool (blocking) and returns the response line. */
             fun run(handler: ((String, Map<String, Any?>, PhoneCaller?) -> ToolOutput)? = null): String =
                 server.runCall(id, name, args, caller, handler)
@@ -142,7 +145,12 @@ class McpServer(
                         ?: return Dispatch.Reply(error(id, INVALID_PARAMS, "Invalid phone caller context"))
                 } else null
                 unavailableTool?.invoke(name)?.let { return Dispatch.Reply(result(id, toolResult(it))) }
-                Dispatch.Call(id, name, args, caller, this)
+                // Optional host correlation, never part of caller identity or tool arguments.
+                val dispatchSeq = if (caller != null && name == PhoneToolCatalog.TASK) {
+                    ((meta?.get(PhoneCaller.META_KEY) as? Map<*, *>)?.get("dispatchSeq") as? Long)
+                        ?.takeIf { it in 0L..9_007_199_254_740_991L }
+                } else null
+                Dispatch.Call(id, name, args, caller, this, dispatchSeq)
             }
             else -> Dispatch.Reply(error(id, METHOD_NOT_FOUND, "Method not found"))
         }

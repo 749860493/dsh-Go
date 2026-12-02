@@ -28,6 +28,11 @@ internal object ScreenDigest {
         if (previous.elements.any { it.coordinate != null } || current.elements.any { it.coordinate != null }) return full
         if (previous.elements.size != current.elements.size) return appended(previousId, previous, current) ?: full
         if (previous.elements.map { it.packageName to it.windowId } != current.elements.map { it.packageName to it.windowId }) return full
+        // Changed ancestry needs the current parent/list context, even when node keys stay equal.
+        if (current.elements.indices.any { index ->
+            previous.elements[index].parentId != current.elements[index].parentId ||
+                previous.elements[index].listId != current.elements[index].listId
+        }) return full
         val before = previous.elements.map { it.observationKey }
         val now = current.elements.map { it.observationKey }
         val changed = now.indices.filter { before[it] != now[it] }
@@ -79,13 +84,20 @@ internal object ScreenDigest {
 
     private fun changedLines(current: FormattedScreen, keep: Set<Int>): StringBuilder {
         val out = StringBuilder()
+        var zone: String? = null
         for ((index, line) in current.text.split('\n').withIndex()) {
+            // l10n:keep a middle list is its own header, even when its row is unchanged
+            if (line.startsWith("列表 [")) zone = null
             val id = ELEMENT_LINE.find(line)?.groupValues?.get(1)?.toIntOrNull()
             when {
                 index == 0 || line.startsWith(NOTE) -> out.append(line).append('\n')
-                id != null -> if (ELEMENT_ID.findAll(line).any { it.groupValues[1].toIntOrNull() in keep }) out.append(line).append('\n')
+                id != null -> if (ELEMENT_ID.findAll(line).any { it.groupValues[1].toIntOrNull() in keep }) {
+                    zone?.let { out.append(it).append('\n') }
+                    zone = null
+                    out.append(line).append('\n')
+                }
                 // l10n:keep agent screen format
-                line.trim() in ZONES -> out.append(line).append('\n')
+                line.trim() in ZONES -> zone = line
             }
         }
         return out
