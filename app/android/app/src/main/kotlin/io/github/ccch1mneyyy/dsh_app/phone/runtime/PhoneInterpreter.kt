@@ -237,10 +237,21 @@ internal class PhoneInterpreter(
                 }
                 // Publish postconditions together only after the returned frame has passed
                 // every required check. Failed, skipped and unacknowledged steps keep none.
+                fun publishedCondition(value: PlanCondition?): PlanCondition? {
+                    val public = value?.publicCondition() ?: return null
+                    if (public == value) return public
+                    val publicOcr = knownOcrSelectors.map {
+                        (it as? PlanSelector.Literal)?.publicLiteral() ?: it
+                    }.toSet()
+                    // The wire predicate can hold after its public ordinal no longer does.
+                    return public.takeIf {
+                        RuntimeConditions.check(it, frame!!, before, selectorFrames, publicOcr) == ConditionCheck.Met
+                    }
+                }
                 results[results.lastIndex] = results.last().copy(
                     packageAfter = frame.takeIf { frameCurrent }?.snapshot?.packageName,
-                    satisfiedExpect = step.expect?.publicCondition(),
-                    satisfiedUntil = (action as? PlanAction.Wait)?.until?.publicCondition(), expectMetAtDispatch = expectMetAtDispatch)
+                    satisfiedExpect = publishedCondition(step.expect),
+                    satisfiedUntil = publishedCondition((action as? PlanAction.Wait)?.until), expectMetAtDispatch = expectMetAtDispatch)
                 checkpoint()
             } catch (error: InterruptedException) {
                 if (legacy) throw error
