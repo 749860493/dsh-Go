@@ -201,14 +201,21 @@ internal class PhoneSkillRuns(private val trace: PhoneTaskTrace) {
             original.desc != null && original.desc != resolved.desc ||
             original.viewId != null && original.viewId != resolved.viewId) return false
         val region = original.within as? PlanSelector.Literal ?: return false
-        return region == resolved.within && identifiedRepairRegion(region)
+        return matchesRepairRegion(region, resolved.within as? PlanSelector.Literal ?: return false)
     }
 
-    private fun identifiedRepairRegion(region: PlanSelector.Literal): Boolean =
-        region.index == null && (!region.text.isNullOrBlank() || !region.desc.isNullOrBlank() || !region.viewId.isNullOrBlank()) &&
-            when (val parent = region.within) {
+    private fun matchesRepairRegion(original: PlanSelector.Literal, resolved: PlanSelector.Literal): Boolean =
+        original.index == null && resolved.index == null &&
+            (!original.text.isNullOrBlank() || !original.desc.isNullOrBlank() || !original.viewId.isNullOrBlank()) &&
+            (original.text == null || original.text == resolved.text) &&
+            (original.desc == null || original.desc == resolved.desc) &&
+            (original.viewId == null || original.viewId == resolved.viewId) &&
+            (original.role == null || original.role == resolved.role) &&
+            when (val parent = original.within) {
                 null -> true
-                is PlanSelector.Literal -> identifiedRepairRegion(parent)
+                is PlanSelector.Literal -> (resolved.within as? PlanSelector.Literal)?.let {
+                    matchesRepairRegion(parent, it)
+                } == true
                 else -> false
             }
 
