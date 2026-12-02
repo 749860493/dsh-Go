@@ -799,7 +799,12 @@ class PhoneCore(
                         is PlanAction.Type -> { args["text"] = action.text; args["submit"] = action.submit; act(PhoneToolCatalog.TYPE, Args(args), scope, owner) }
                         is PlanAction.Scroll -> { args["direction"] = action.direction.name.lowercase(); act(PhoneToolCatalog.SCROLL, Args(args), scope, owner) }
                         is PlanAction.Key -> { args["key"] = action.key.name.lowercase(); key(Args(args), owner) }
-                        is PlanAction.Collect -> { args["list"] = checkNotNull(target).id; args["max_pages"] = action.maxPages; collect(Args(args), owner, runtime = true) }
+                        is PlanAction.Collect -> {
+                            args["list"] = checkNotNull(target).id
+                            args["max_pages"] = action.maxPages
+                            action.until?.let { args["until"] = it }
+                            collect(Args(args), owner, runtime = true)
+                        }
                         else -> error("read and wait are handled by the interpreter")
                     }
                 }
