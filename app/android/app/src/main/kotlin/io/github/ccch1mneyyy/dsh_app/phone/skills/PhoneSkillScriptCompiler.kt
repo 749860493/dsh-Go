@@ -467,16 +467,25 @@ internal object PhoneSkillScriptCompiler {
             return fields
         }
         // Replay conditions must retain their full observed predicate.
-        fun condition(raw: Any?): Map<String, Any?> = objectMap(raw).mapValues { (key, value) -> when (key) {
-            "exists" -> selector(value, allowReduction = false, allowScopeReduction = false)
-            "gone" -> selector(value, allowReduction = false)
-            "text_equals" -> objectMap(value).let {
-                mapOf("on" to selector(it["on"], allowReduction = false), "text" to text(it["text"]))
-            }
-            "any", "all" -> (value as? List<*> ?: reject(Reason.INVALID_INPUT)).map(::condition)
-            "app", "changed" -> value
-            else -> reject(Reason.INVALID_INPUT)
-        } }
+        // E is shared by the primary and its optional Changed fallback. Reuse only a successful
+        // projection under this exact input set; no scan result survives sanitize or an append.
+        val conditionProjections = mutableMapOf<Map<String, Any?>, Map<String, Any?>>()
+        fun condition(raw: Any?): Map<String, Any?> {
+            val source = objectMap(raw)
+            conditionProjections[source]?.let { return it }
+            val projected = source.mapValues { (key, value) -> when (key) {
+                "exists" -> selector(value, allowReduction = false, allowScopeReduction = false)
+                "gone" -> selector(value, allowReduction = false)
+                "text_equals" -> objectMap(value).let {
+                    mapOf("on" to selector(it["on"], allowReduction = false), "text" to text(it["text"]))
+                }
+                "any", "all" -> (value as? List<*> ?: reject(Reason.INVALID_INPUT)).map(::condition)
+                "app", "changed" -> value
+                else -> reject(Reason.INVALID_INPUT)
+            } }
+            conditionProjections[source] = projected
+            return projected
+        }
         val retainedFallbacks = linkedMapOf<Int, Map<String, Any?>>()
         val steps = (document["steps"] as List<*>).mapIndexed { index, raw ->
             val step = objectMap(raw)
