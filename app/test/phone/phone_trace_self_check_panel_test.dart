@@ -81,4 +81,76 @@ void main() {
     await tester.pumpAndSettle();
     expect(calls, ['startPhoneTraceSelfCheck', 'cancelPhoneTraceSelfCheck']);
   });
+
+  for (final pendingRead in [true, false]) {
+    testWidgets('a busy restart preserves the handle after ${pendingRead ? 'a pending read' : 'a failed refresh'}', (
+      tester,
+    ) async {
+      final firstRead = Completer<Map<String, Object?>>();
+      final cancelled = <Object?>[];
+      var starts = 0;
+      var reads = 0;
+      messenger.setMockMethodCallHandler(actionChannel, (call) async {
+        if (call.method == 'startPhoneTraceSelfCheck') {
+          return ++starts == 1
+              ? {'v': 1, 'accepted': true, 'run_handle': 'local-run'}
+              : {'v': 1, 'accepted': false, 'reason': 'busy'};
+        }
+        cancelled.add(call.arguments);
+        return true;
+      });
+      messenger.setMockMethodCallHandler(readChannel, (call) async {
+        expect(call.arguments, {'run_handle': 'local-run'});
+        if (++reads == 1) {
+          if (pendingRead) return firstRead.future;
+          return report()..addAll({
+            'state': 'running',
+            'active': true,
+            'sum_ms': null,
+            'remainder_ms': null,
+            'timing_consistent': null,
+            'all_positive': null,
+          });
+        }
+        throw PlatformException(code: 'trace_read_failed');
+      });
+      await mount(tester);
+      final start = find.byKey(const ValueKey('trace-self-check-start'));
+      await tester.ensureVisible(start);
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      if (!pendingRead) {
+        final refresh = find.byKey(const ValueKey('trace-self-check-refresh'));
+        await tester.ensureVisible(refresh);
+        await tester.tap(refresh);
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(start);
+      }
+      await tester.tap(start);
+      await tester.pumpAndSettle();
+      expect(starts, 2);
+      final refresh = find.byKey(const ValueKey('trace-self-check-refresh'));
+      final cancel = find.byKey(const ValueKey('trace-self-check-cancel'));
+      expect(refresh, findsOneWidget);
+      expect(cancel, findsOneWidget);
+      await tester.ensureVisible(refresh);
+      await tester.tap(refresh);
+      await tester.pumpAndSettle();
+      expect(reads, pendingRead ? 3 : 4);
+      await tester.ensureVisible(cancel);
+      await tester.tap(cancel);
+      await tester.pumpAndSettle();
+      expect(cancelled, [
+        {'v': 1, 'run_handle': 'local-run'},
+      ]);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+      await tester.pump();
+      expect(cancelled.last, {'v': 1, 'run_handle': 'local-run'});
+      expect(cancelled, hasLength(2));
+      if (pendingRead) firstRead.complete(report());
+      await tester.pumpWidget(const SizedBox.shrink());
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+    });
+  }
 }

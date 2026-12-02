@@ -70,7 +70,6 @@ class _PhoneTraceSelfCheckPanelState extends State<PhoneTraceSelfCheckPanel> {
     setState(() {
       _pending = true;
       _snapshot = null;
-      _handle = null;
       _reason = null;
     });
     try {
@@ -81,7 +80,9 @@ class _PhoneTraceSelfCheckPanelState extends State<PhoneTraceSelfCheckPanel> {
       }
       setState(() {
         _pending = false;
-        _handle = started.runHandle;
+        if (started.runHandle case final handle?) {
+          _handle = handle;
+        }
         _reason = started.reason;
       });
       if (!_visible && started.runHandle != null) await _cancelQuietly(started.runHandle!);
