@@ -67,7 +67,7 @@ Future<void> importTavernPresets(BuildContext context, WidgetRef ref) async {
     }
     messenger?.showBriefNotice(notice);
   }
-  ref.invalidate(tavernPresetSelectionProvider);
+  if (context.mounted) ref.invalidate(tavernPresetSelectionProvider);
 }
 
 /// [presets]' name for [id]; SillyTavern's own for none.

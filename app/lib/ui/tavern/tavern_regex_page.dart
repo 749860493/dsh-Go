@@ -51,7 +51,7 @@ class TavernRegexPage extends ConsumerWidget {
         );
       }
     }
-    ref.invalidate(tavernRegexProvider);
+    if (context.mounted) ref.invalidate(tavernRegexProvider);
   }
 
   Future<void> _export(WidgetRef ref, TavernRegexScript script, String name) async {

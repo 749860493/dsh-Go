@@ -61,7 +61,7 @@ class TavernLorebooksPage extends ConsumerWidget {
         );
       }
     }
-    ref.invalidate(tavernLorebooksProvider);
+    if (context.mounted) ref.invalidate(tavernLorebooksProvider);
   }
 
   /// [id] in or out of the global binding: every chat's lorebooks.
