@@ -332,6 +332,8 @@ class PhoneLocalDismissTest {
             assertEquals(PlanOutcome.DENIED, result.outcome)
             assertTrue(result.steps.single().output.orEmpty().contains("row one"))
             assertTrue(result.steps.single().output.orEmpty().contains("row two"))
+            assertFalse(f.last!!.text, f.last!!.text.contains("row one"))
+            assertFalse(f.last!!.text, f.last!!.text.contains("row two"))
             assertEquals("denied", f.log.last()?.decision)
         }
     }

@@ -763,7 +763,9 @@ class PhoneCore(
 
             private fun preserveReceipt(initial: RuntimeDispatch, completed: RuntimeDispatch): RuntimeDispatch =
                 if (initial.outcome == PlanOutcome.DONE && completed.outcome != PlanOutcome.DONE && completed.localActions.isNotEmpty())
-                    completed.copy(message = listOfNotNull(initial.message, completed.message).distinct().joinToString("\n"))
+                    completed.copy(message = listOfNotNull(initial.message.takeUnless {
+                        call.name == PhoneToolCatalog.RUN && initial.output != null
+                    }, completed.message).distinct().joinToString("\n"))
                 else completed
 
             private fun localWait(wait: RuntimeWait, attempted: Set<List<String?>>): RuntimeWait = wait.copy(
