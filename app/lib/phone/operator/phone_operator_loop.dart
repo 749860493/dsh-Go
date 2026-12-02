@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'phone_operator_context.dart';
 import 'phone_operator_plan.dart';
 import 'phone_operator_stream.dart';
+import 'phone_operator_prelaunch.dart';
 
 class PhoneOperatorCancellation {
   bool _cancelled = false;
@@ -44,10 +45,19 @@ enum PhoneOperatorOutcome {
 }
 
 class PhoneOperatorStepResult {
-  const PhoneOperatorStepResult(this.outcome, this.screen, {this.detail = '', this.expectationKey, this.data});
+  const PhoneOperatorStepResult(
+    this.outcome,
+    this.screen, {
+    this.detail = '',
+    this.expectationKey,
+    this.data,
+    this.withholdCollected = false,
+  });
 
   /// Use unknown for an uncertain commit. Only expectFailed/notFound allow replanning.
   final PhoneOperatorOutcome outcome;
+
+  /// Reuse the supplied screen object when no new observation was made.
   final PhoneOperatorScreen screen;
 
   /// A short result or candidates, never a raw tool envelope, typed input, or screen.
@@ -56,6 +66,9 @@ class PhoneOperatorStepResult {
   /// Collected native content, distinct from both the status summary and current screen.
   final String? data;
 
+  /// This native receipt restricted disclosure before cancellation or an interjection took precedence.
+  final bool withholdCollected;
+
   /// Stable resolved identity if the executor knows the actual target and expectation.
   final String? expectationKey;
 }
@@ -63,6 +76,7 @@ class PhoneOperatorStepResult {
 class PhoneOperatorResult {
   PhoneOperatorResult._(this.completed, this.reason, this.evidence, PhoneOperatorContext context)
     : steps = List.unmodifiable(context.steps),
+      confirmedActions = List.unmodifiable(context.confirmedActions),
       collected = List.unmodifiable(context.collected),
       goal = context.goal,
       screen = context.current;
@@ -73,6 +87,7 @@ class PhoneOperatorResult {
   final String goal;
   final List<String> steps;
   final List<String> collected;
+  final List<String> confirmedActions;
   final PhoneOperatorScreen screen;
 
   // l10n:keep tool result for the calling model
@@ -89,6 +104,8 @@ class PhoneOperatorResult {
 Future<PhoneOperatorResult> runPhoneOperator({
   required String goal,
   String? hint,
+  List<String> previousCompletedSteps = const [],
+  bool previousStepsTruncated = false,
   required PhoneOperatorScreen initialScreen,
   required Stream<String> Function(String rules, String input, PhoneOperatorCancellation round) request,
   required Future<PhoneOperatorStepResult> Function(
@@ -97,10 +114,13 @@ Future<PhoneOperatorResult> runPhoneOperator({
     PhoneOperatorCancellation task,
   )
   execute,
+  Future<PhoneOperatorStepResult?> Function(PhoneOperatorScreen current, PhoneOperatorCancellation task)?
+  observeForRequest,
   required PhoneOperatorCancellation cancellation,
   required int maxSteps,
   required Duration timeBudget,
   Duration Function()? now,
+  PhoneOperatorPrelaunch? prelaunch,
 }) async {
   final clock = Stopwatch()..start();
   final readTime = now ?? () => clock.elapsed;
@@ -108,17 +128,31 @@ Future<PhoneOperatorResult> runPhoneOperator({
   final task = PhoneOperatorCancellation();
   final removeCancel = cancellation.onCancel(task.cancel);
   final timer = Timer(timeBudget, task.cancel);
-  final context = PhoneOperatorContext(goal, hint, initialScreen);
+  final context = PhoneOperatorContext(
+    goal,
+    hint,
+    initialScreen,
+    previousCompletedSteps: previousCompletedSteps,
+    previousStepsTruncated: previousStepsTruncated,
+  );
   final seen = {initialScreen.identity};
   var previousRepeated = false;
   String? previousFailure;
+  PhoneLaunchApp? heldOpen;
+  var consumedOpen = false;
+  String? openStopNotice;
   PhoneOperatorResult handoff(String reason) => PhoneOperatorResult._(false, reason, const [], context);
-  // l10n:keep model handoff reasons
+  // l10n:keep-begin model handoff reasons
   String? interrupted() {
-    if (cancellation.isCancelled) return '任务已停止';
-    if (task.isCancelled || readTime() >= deadline) return '时间预算已用完';
-    return null;
+    final reason = cancellation.isCancelled
+        ? '任务已停止'
+        : task.isCancelled || readTime() >= deadline
+        ? '时间预算已用完'
+        : null;
+    if (reason == null || openStopNotice == null) return reason;
+    return '$reason\n$openStopNotice';
   }
+  // l10n:keep-end
 
   try {
     while (true) {
@@ -127,8 +161,48 @@ Future<PhoneOperatorResult> runPhoneOperator({
       StreamIterator<PhoneOperatorCommand>? commands;
       final unlink = task.onCancel(round.cancel);
       try {
-        final stream = request(phoneOperatorRules, context.takeModelInput(), round);
-        commands = StreamIterator(parsePhoneOperatorStream(stream));
+        final launch = prelaunch;
+        prelaunch = null;
+        if (launch != null && maxSteps < 1) return handoff('步数预算已用完'); // l10n:keep
+        if (observeForRequest != null) {
+          final observation = await observeForRequest(context.current, task);
+          if (observation != null) {
+            // The capture has its own numbered targets. Its pixels never enter screen history.
+            context.replaceCurrent(observation.screen);
+            if (observation.withholdCollected) context.withholdCollections();
+            if (observation.outcome != PhoneOperatorOutcome.done) {
+              final reason = interrupted();
+              return handoff([?reason, if (observation.detail.isNotEmpty) observation.detail].join('\n'));
+            }
+            seen.add(observation.screen.identity);
+          }
+          if (interrupted() case final reason?) return handoff(reason);
+        }
+        final stream = request(phoneOperatorRules, context.takeModelInput(openingApp: launch?.app.package), round);
+        final plan = parsePhoneOperatorStream(
+          stream,
+          background: context.current.text.startsWith('屏幕 b') ? true : null,
+        );
+        commands = StreamIterator(
+          launch == null
+              ? plan
+              : launch.guard(plan, round, (result) {
+                  // OPEN reuses the launch baseline if it could not observe a new screen.
+                  final reusedBaseline = identical(result.screen, initialScreen) && !result.withholdCollected;
+                  context.record(
+                    'open ${launch.app.package} → ${result.outcome.name} ${result.detail}'.trimRight(),
+                    reusedBaseline ? context.current : result.screen,
+                    withholdCollected: result.withholdCollected,
+                  );
+                  if (result.outcome == PhoneOperatorOutcome.stopped && result.detail.isNotEmpty) {
+                    openStopNotice = result.detail;
+                  }
+                  if (result.outcome == PhoneOperatorOutcome.done) {
+                    heldOpen = launch.app;
+                    previousRepeated = !seen.add(result.screen.identity);
+                  }
+                }),
+        );
         plan:
         while (!task.isCancelled && await commands.moveNext()) {
           if (interrupted() case final reason?) return handoff(reason);
@@ -140,6 +214,14 @@ Future<PhoneOperatorResult> runPhoneOperator({
             case PhoneOperatorHandoff(:final reason):
               return handoff(reason);
             case PhoneOperatorStep step:
+              if (heldOpen case final app?) {
+                if (step.action == 'open' && (step.json['app'] == app.package || step.json['app'] == app.label)) {
+                  if (consumedOpen || step.json.length != 2) return handoff('目标应用已打开，请核对所附后屏及本步预期'); // l10n:keep
+                  consumedOpen = true;
+                  continue;
+                }
+                heldOpen = null;
+              }
               if (context.steps.length >= maxSteps) {
                 return handoff('步数预算已用完'); // l10n:keep
               }
@@ -152,9 +234,17 @@ Future<PhoneOperatorResult> runPhoneOperator({
                 context.record('${step.action} → unknown', context.current);
                 return handoff('未收到动作结果，勿重试；所附为最后确认的屏幕'); // l10n:keep
               }
+              if (result.outcome == PhoneOperatorOutcome.done) context.confirmedActions.add(step.action);
               final summary = _summary(step, result);
-              context.record(summary, result.screen, data: result.data);
-              if (interrupted() case final reason?) return handoff(reason);
+              context.record(summary, result.screen, data: result.data, withholdCollected: result.withholdCollected);
+              if (interrupted() case final reason?) {
+                // A native interjection can arrive in the final receipt after cancellation.
+                return handoff(
+                  result.outcome == PhoneOperatorOutcome.stopped && result.detail.isNotEmpty
+                      ? '$reason\n${result.detail}'
+                      : reason,
+                );
+              }
               switch (result.outcome) {
                 case PhoneOperatorOutcome.expectFailed:
                 case PhoneOperatorOutcome.notFound:
@@ -170,17 +260,22 @@ Future<PhoneOperatorResult> runPhoneOperator({
                   if (failure == previousFailure) return handoff(summary);
                   previousFailure = failure;
                 case PhoneOperatorOutcome.done:
-                case PhoneOperatorOutcome.skipped:
                   previousFailure = null;
+                case PhoneOperatorOutcome.skipped:
+                  break;
                 default:
                   return handoff(summary);
               }
-              final repeated = !seen.add(result.screen.identity);
-              if (repeated && previousRepeated) {
-                return handoff('连续两屏重复，已停止循环'); // l10n:keep
+              // A missing optional target or cached lookup is not another observation.
+              if (!identical(before, result.screen)) {
+                final repeated = !seen.add(result.screen.identity);
+                if (repeated && previousRepeated) {
+                  return handoff('连续两屏重复，已停止循环'); // l10n:keep
+                }
+                previousRepeated = repeated;
               }
-              previousRepeated = repeated;
-              if (previousFailure != null) {
+              if (result.outcome == PhoneOperatorOutcome.expectFailed ||
+                  result.outcome == PhoneOperatorOutcome.notFound) {
                 // A changed expectation invalidates every later step from this request.
                 break plan;
               }
