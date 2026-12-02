@@ -403,7 +403,8 @@ class PhoneTaskSessions(
                 executionWorker = lane
                 lane
             }
-            return task.core.call(call, selected, { remainingMs(admission) })
+            return task.core.call(call, selected, { remainingMs(admission) },
+                deadlineReached = { clock() >= deadlineMs(admission) })
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return stopped()

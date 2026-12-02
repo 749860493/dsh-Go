@@ -312,8 +312,10 @@ class PhoneCore(
         }
     }
 
-    internal fun call(prepared: PreparedCall, executionWorker: SerialWorker, remainingMs: () -> Long = { MAX_TOTAL_MS }): ToolOutput =
-        runCall(prepared.name, prepared.args, AtomicReference<PhoneTasks.Owner?>(prepared.owner), prepared, executionWorker, remainingMs)
+    internal fun call(prepared: PreparedCall, executionWorker: SerialWorker, remainingMs: () -> Long = { MAX_TOTAL_MS },
+                      deadlineReached: () -> Boolean = { false }): ToolOutput =
+        runCall(prepared.name, prepared.args, AtomicReference<PhoneTasks.Owner?>(prepared.owner), prepared, executionWorker,
+            remainingMs, deadlineReached)
 
     fun call(name: String, args: Map<String, Any?>, admittedOwner: PhoneTasks.Owner? = null): ToolOutput {
         // In flight from here until the result goes back: no turn ends while a call runs (PhoneTasks.finish).
@@ -340,7 +342,8 @@ class PhoneCore(
     }
 
     private fun runCall(name: String, args: Args, callOwner: AtomicReference<PhoneTasks.Owner?>, prepared: PreparedCall? = null,
-                        executionWorker: SerialWorker = worker, remainingMs: () -> Long = { MAX_TOTAL_MS }): ToolOutput {
+                        executionWorker: SerialWorker = worker, remainingMs: () -> Long = { MAX_TOTAL_MS },
+                        deadlineReached: () -> Boolean = { false }): ToolOutput {
         val completion = prepared?.planCompletion ?: planCompletion(name)
         if (prepared?.replay == null) rejection(name)?.let {
             completion?.closeOnce(PhonePlanResult(PlanOutcome.STOPPED, stoppedAt = 1))
@@ -348,11 +351,14 @@ class PhoneCore(
         }
         val progress = if (name == PhoneToolCatalog.RUN) AtomicReference<RuntimeProgress?>(RuntimeProgress(1, null, emptyList())) else null
         val remaining = remainingMs()
-        val outcome = if (remaining <= 0) SerialWorker.Outcome.TimedOut(queued = true) else
+        val workerOutcome = if (remaining <= 0) SerialWorker.Outcome.TimedOut(queued = true) else
             executionWorker.run(budgetMs(name), remaining, owner = tasks) { scope ->
                 if (remainingMs() <= 0) throw InterruptedException()
                 execute(name, args, scope, callOwner, prepared, progress?.let { { state -> it.set(state) } }, completion)
             }
+        // A cancellation can also zero remainingMs; only the admission clock proves timeout.
+        val outcome = if (workerOutcome == SerialWorker.Outcome.Interrupted && deadlineReached())
+            SerialWorker.Outcome.TimedOut(queued = false) else workerOutcome
         val owner = callOwner.get()
         if (owner != null && name in TRACE_ACTIONS && outcome !is SerialWorker.Outcome.Done) {
             skillTrace.markIncomplete(owner, PhoneTaskTrace.Gap.UNCERTAIN_RESULT)
