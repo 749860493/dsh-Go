@@ -2,6 +2,8 @@ package io.github.ccch1mneyyy.dsh_app.phone.skills
 
 import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
+import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 import org.junit.Assert.*
 import org.junit.Test
@@ -105,6 +107,51 @@ class PhoneSkillObservedConditionTest {
     @Test fun aRequestedConditionWithoutItsSuccessfulObservationCannotUseNewFactsAsAReplacement() {
         compile(mapOf("do" to "read", "expect" to mapOf("exists" to page.selector.toJson())), listOf(PlanCondition.Changed)).forEach {
             assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.MISSING_OBSERVATION), it)
+        }
+    }
+
+    @Test fun aRequiredStableResultLocatorDoesNotAcquireTheTrainingCountLabel() {
+        val locator = PlanSelector.Literal(viewId = "$pkg:id/count", role = "text")
+        val required = PlanCondition.Exists(locator)
+        val candidate = PlanCondition.Exists(locator.copy(text = "12 results"))
+        val bounds = Box(0, 0, 500, 2000)
+        val windows = listOf(UiWindow(1, WindowKind.APP, pkg, null, bounds,
+            UiNode(bounds = bounds, children = listOf(UiNode(text = "3 results", viewId = locator.viewId,
+                bounds = Box(20, 40, 400, 100))))))
+        val formatted = ScreenFormat.format(ScreenInput("s2", "Observed", pkg, 500, 2000, false, windows))
+        val replay = RuntimeFrame(ScreenSnapshot("s2", formatted.text, "Observed", pkg), formatted,
+            ScreenFormat.observationKeys(windows), true)
+        for (result in compile(mapOf("do" to "type", "text" to "training term", "submit" to true,
+            "expect" to mapOf("exists" to locator.toJson())), listOf(candidate, PlanCondition.Changed), required, input)) {
+            val script = ready(result)
+            val expected = script.bind(mapOf(script.parameters.single().name to "another term")).steps.single().expect!!
+            assertEquals(required, expected)
+            assertEquals(ConditionCheck.Met, RuntimeConditions.check(expected, replay, null))
+            assertFalse(Json.write(script.toMap()).contains("12 results"))
+        }
+        // A repeated resource id or a different enclosing scope does not prove the same target.
+        for (other in listOf(locator.copy(index = 0),
+            locator.copy(within = PlanSelector.Literal(text = "Other panel")))) {
+            val explicit = PlanCondition.Exists(other)
+            for (result in compile(mapOf("do" to "read", "expect" to mapOf("exists" to other.toJson())),
+                listOf(candidate), explicit))
+                assertEquals(PlanCondition.AllOf(listOf(explicit, candidate)), ready(result).bind(emptyMap()).steps.single().expect)
+        }
+    }
+
+    @Test fun derivedConditionsDoNotPushAnAdmittedRequestedPredicatePastScriptDepth() {
+        val selector = PlanSelector.Literal(text = "Leaf", within = PlanSelector.Literal(text = "Row",
+            within = PlanSelector.Literal(text = "Panel")))
+        for (kind in listOf("all", "any")) {
+            var encoded: Map<String, Any?> = mapOf("exists" to selector.toJson())
+            repeat(4) { encoded = mapOf(kind to listOf(encoded)) }
+            val step = mapOf("do" to "read", "expect" to encoded)
+            val required = PhonePlanParser.parse(mapOf("steps" to listOf(step))).steps.single().expect!!
+            for (result in compile(step, listOf(page), required)) {
+                val expected = ready(result).bind(emptyMap()).steps.single().expect
+                assertEquals(if (required is PlanCondition.AllOf)
+                    required.copy(conditions = required.conditions + page) else required, expected)
+            }
         }
     }
 }

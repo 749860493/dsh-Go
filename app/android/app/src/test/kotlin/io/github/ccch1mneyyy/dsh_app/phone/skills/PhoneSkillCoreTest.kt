@@ -14,6 +14,25 @@ import org.junit.rules.TemporaryFolder
 
 /** Real Core, worker and safety boundary with contract fakes; no Android stubs or log parsing. */
 class PhoneSkillCoreTest {
+    @Test fun scriptedKeyKeepsItsFreshChangedBaselineForLearning() {
+        val scenario = PhoneDeviceBenchmarks.scenarios().single { it.id == "keyboard-obscures" }
+        PhoneBenchmarkFixture(scenario, BenchmarkWaitPolicy.RUNTIME).use { fixture ->
+            val output = fixture.core.call(PhoneToolCatalog.RUN, mapOf("steps" to listOf(
+                mapOf("do" to "read"),
+                mapOf("do" to "type", "on" to mapOf("text" to "Message", "role" to "input"), "text" to "hello"),
+                mapOf("do" to "key", "key" to "back", "expect" to mapOf("changed" to true)),
+                mapOf("do" to "tap", "on" to mapOf("text" to "Done")),
+            )))
+            val result = checkNotNull(output.nativePlanResult)
+            assertEquals(output.text, PlanOutcome.DONE, result.outcome)
+            assertEquals(PlanCondition.Changed, result.steps[2].satisfiedExpect)
+            assertTrue(result.steps[2].observedPostconditions.toString(),
+                PlanCondition.Changed in result.steps[2].observedPostconditions)
+            assertTrue(output.text, "Completed" in output.text)
+            assertEquals(3, fixture.finish(1, output.text.length.toLong()).dispatches)
+        }
+    }
+
     private class Fixture(worker: SerialWorker = SerialWorker("skill-core-test"),
                           private val clock: () -> Long = SerialWorker::now) : AutoCloseable {
         val tasks = PhoneTasks()
