@@ -117,11 +117,16 @@ void main() {
 
   testWidgets('a file read failure is reported without importing chats', (tester) async {
     final tavern = _Files();
-    await _open(tester, tavern, const [], picker: () async => throw const FileSystemException('read failed'));
+    await _open(
+      tester,
+      tavern,
+      const [],
+      picker: () async => throw const FileSystemException('read failed', 'unreadable.jsonl'),
+    );
     await _importFromMore(tester);
 
     expect(tavern.imported, isEmpty);
-    expect(find.text('没能导入：FileSystemException: read failed'), findsOneWidget);
+    expect(find.text("没能导入：FileSystemException: read failed, path = 'unreadable.jsonl'"), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 

@@ -51,7 +51,8 @@ Future<void> importTavernPresets(BuildContext context, WidgetRef ref) async {
   final l10n = context.l10n;
   final messenger = ScaffoldMessenger.maybeOf(context);
   final tavern = ref.read(tavernProvider);
-  for (final file in await pickTavernFiles(context, ref)) {
+  final picked = await pickTavernFiles(context, ref);
+  for (final file in picked) {
     String notice;
     try {
       final result = await tavern.importPreset(tavernTextOf(file.bytes), fileName: file.fileName);
