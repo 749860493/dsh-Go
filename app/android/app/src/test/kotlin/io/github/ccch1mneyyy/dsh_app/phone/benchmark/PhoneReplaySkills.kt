@@ -144,7 +144,7 @@ internal class PhoneReplaySkills(
         val accepted = skillWorker.submit {
             store.accept(store.putDraft(document, compiled.origin, script = compiled.script.toMap()).id)
         }.get()
-        check(accepted.script == compiled.script.toMap()) { "The accepted script changed during storage" }
+        check(Json.write(accepted.script) == Json.write(compiled.script.toMap())) { "The accepted script changed during storage" }
         return linkedMapOf("skill" to accepted.document.name, "params" to compiled.params)
     }
 
