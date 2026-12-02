@@ -258,6 +258,15 @@ Future<PhoneOperatorStepResult> _runOne(
           condition is! Map<String, Object?> ||
           !_matches(condition, after, before) ||
           !_newExpectedState(condition, after, before)) {
+        if (actionConfirmed) {
+          return PhoneOperatorStepResult(
+            PhoneOperatorOutcome.unknown,
+            screen,
+            detail: effectNotice,
+            actionConfirmed: true,
+            effectUnverified: true,
+          );
+        }
         return unknown();
       }
     }
