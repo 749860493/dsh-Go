@@ -923,6 +923,91 @@ class PhoneSkillCoreTest {
         }
     }
 
+    @Test fun aClippedResultEchoOnlyKeepsAnUnambiguousActionSelector() {
+        for (duplicate in listOf(false, true)) {
+            val input = "orchard path ".repeat(30).trim()
+            val clipped = ScreenFormat.clip(input, ScreenFormat.LABEL_CAP)
+            val queryId = "${DeviceFrame.PACKAGE}:id/query"
+            val searchId = "${DeviceFrame.PACKAGE}:id/search"
+            val resultId = "${DeviceFrame.PACKAGE}:id/result"
+            fun frame(page: Int): DeviceFrame {
+                val controls = when (page) {
+                    0 -> listOf(UiNode(ref = 1, className = "android.widget.EditText", desc = "Query",
+                        viewId = queryId, bounds = Box(0, 20, 300, 80), editable = true, clickable = true),
+                        UiNode(ref = 2, className = "android.widget.Button", text = "Search", viewId = searchId,
+                            bounds = Box(0, 100, 300, 150), clickable = true))
+                    1 -> listOf(UiNode(ref = 3, className = "android.widget.Button", text = input,
+                        viewId = resultId, bounds = Box(0, 200, 300, 250), clickable = true)) +
+                        if (duplicate) listOf(UiNode(ref = 4, className = "android.widget.Button", text = "Another result",
+                            viewId = resultId, bounds = Box(0, 260, 300, 310), clickable = true)) else emptyList()
+                    else -> listOf(UiNode(ref = 5, className = "android.widget.TextView", text = "Result details",
+                        bounds = Box(0, 320, 300, 370)))
+                }
+                val labels = listOf("Catalog", "Recent searches", "Suggestions", "Help").mapIndexed { index, label ->
+                    UiNode(ref = index + 10, className = "android.widget.TextView", text = label,
+                        bounds = Box(0, 400 + index * 50, 300, 440 + index * 50))
+                }
+                return DeviceFrame(listOf(UiWindow(1, WindowKind.APP, DeviceFrame.PACKAGE, null,
+                    DeviceFrame.DISPLAY, UiNode(bounds = DeviceFrame.DISPLAY, children = controls + labels))))
+            }
+            val resultFrame = frame(1)
+            val formatted = ScreenFormat.format(ScreenInput("s0", DeviceFrame.LABEL, DeviceFrame.PACKAGE,
+                400, 800, false, resultFrame.windows))
+            val full = PlanSelector.Literal(text = clipped, viewId = resultId, role = "button")
+            assertTrue(PhoneSelector.resolve(full, formatted) is SelectorResolution.Found)
+            val projected = PhoneSelector.resolve(full.copy(text = null), formatted)
+            assertEquals(duplicate, projected is SelectorResolution.Ambiguous)
+            val clock = BenchmarkClock()
+            val device = ScriptedPhoneDriver(clock, frame(0), listOf(
+                DeviceTransition(PhoneToolCatalog.TYPE, queryId, frame(0), readyMs = 0, eventsMs = listOf(0), typed = input),
+                DeviceTransition(PhoneToolCatalog.TAP, searchId, resultFrame, readyMs = 0, eventsMs = listOf(0)),
+                DeviceTransition(PhoneToolCatalog.TAP, resultId, frame(2), readyMs = 0, eventsMs = listOf(0))),
+                BenchmarkWaitPolicy.RUNTIME)
+            Fixture(SerialWorker("skill-clipped-selector", { clock.now }, { it.await(); true }), { clock.now }).use { f ->
+                val runs = PhoneSkillRuns(f.core.skillTrace)
+                f.mainDriver = device
+                val key = PhoneSkillRuns.Key("chat", "clipped-selector")
+                val owner = (f.tasks.begin() as PhoneTasks.Begin.Go).owner
+                val epoch = checkNotNull(runs.start(owner, key.session, key.run))
+                val calls = mutableListOf<PhoneSkillScriptCompiler.Run>()
+                f.recordPlan = { actualOwner, plan, result, start, end ->
+                    calls += PhoneSkillScriptCompiler.Run(plan, result, result.steps.associate { step ->
+                        step.step to PhoneSkillScriptCompiler.Observation(step.packageAfter, step.satisfiedExpect)
+                    })
+                    runs.recordPlan(actualOwner, plan, result, start, end)
+                }
+                val expected = mapOf("app" to DeviceFrame.PACKAGE)
+                val returned = f.core.call(PhoneToolCatalog.RUN, mapOf("steps" to listOf(
+                    mapOf("do" to "type", "on" to mapOf("view_id" to queryId), "text" to input, "expect" to expected),
+                    mapOf("do" to "tap", "on" to mapOf("view_id" to searchId), "expect" to expected),
+                    mapOf("do" to "tap", "on" to full.toJson(), "expect" to expected))), owner)
+                assertFalse(returned.text, returned.isError)
+                assertEquals(PlanOutcome.DONE, returned.nativePlanResult?.outcome)
+                assertEquals(3, device.actions)
+                device.assertFinished()
+                assertTrue(runs.complete(owner, epoch, "completed"))
+                assertTrue(f.tasks.finish(owner.taskId))
+                val completed = checkNotNull(runs.awaitFinish(key, epoch))
+                assertTrue(completed.trace.canDraft)
+                assertTrue(completed.planCoverageComplete)
+                val prepared = completed.plans.single()
+                val direct = PhoneSkillScriptCompiler.compile(completed.trace, calls)
+                if (duplicate) {
+                    assertNull(prepared.script)
+                    assertEquals(PhoneSkillScriptCompiler.Reason.MISSING_RESOLUTION, prepared.rejection)
+                    assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.MISSING_RESOLUTION), direct)
+                } else {
+                    assertNull(prepared.rejection)
+                    val script = checkNotNull(prepared.script)
+                    assertFalse(script.toMap().toString().contains(clipped))
+                    assertTrue(direct is PhoneSkillScriptCompiler.Result.Ready)
+                    val action = script.bind(mapOf(script.parameters.single().name to "new query")).steps.last().action as PlanAction.Tap
+                    assertTrue(PhoneSelector.resolve(action.on, formatted) is SelectorResolution.Found)
+                }
+            }
+        }
+    }
+
     @Test fun aDisplayNormalizedInputEchoLeavesOnlyTheDocumentDraft() =
         normalizedInputEcho("elm  orbit", "elm orbit")
 
