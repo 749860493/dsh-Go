@@ -358,7 +358,8 @@ class PhoneCore(
             val deadline = deadlineReached()
             if (deadline == false || Thread.currentThread().isInterrupted && deadline != true) SerialWorker.Outcome.Interrupted
             else SerialWorker.Outcome.TimedOut(queued = true)
-        } else executionWorker.run(budgetMs(name), remaining, owner = tasks) { scope ->
+        } else executionWorker.run(budgetMs(name), remaining, owner = tasks,
+            callerDeadlineReached = { deadlineReached() == true }) { scope ->
             if (remainingMs() <= 0) {
                 val deadline = deadlineReached()
                 if (deadline == false || Thread.currentThread().isInterrupted && deadline != true) throw InterruptedException()
@@ -366,11 +367,9 @@ class PhoneCore(
             }
             execute(name, args, scope, callOwner, prepared, progress?.let { { state -> it.set(state) } }, completion)
         }
-        // A later clock cannot explain an interruption. A local deadline guard has its own receipt.
+        // Worker interruption causes are already captured; only the local guard needs decoding.
         val outcome = when {
             workerOutcome is SerialWorker.Outcome.Failed && workerOutcome.error is DeadlineBeforeDispatch ->
-                SerialWorker.Outcome.TimedOut(queued = false)
-            workerOutcome == SerialWorker.Outcome.Interrupted && deadlineReached() == true ->
                 SerialWorker.Outcome.TimedOut(queued = false)
             else -> workerOutcome
         }

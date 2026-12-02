@@ -138,6 +138,19 @@ class SerialWorkerAdmissionTest {
         }
     }
 
+    @Test fun workerInterruptionDoesNotBorrowTheCallersDeadline() {
+        val worker = SerialWorker("worker-stop")
+        val deadlineReads = AtomicInteger()
+        try {
+            val result = worker.run(10_000, 10_000, callerDeadlineReached = {
+                deadlineReads.incrementAndGet()
+                true
+            }) { throw InterruptedException() }
+            assertSame(SerialWorker.Outcome.Interrupted, result)
+            assertEquals("a worker stop has its own cause", 0, deadlineReads.get())
+        } finally { worker.shutdown() }
+    }
+
     private fun awaitIgnoringInterrupt(release: CountDownLatch, interrupted: CountDownLatch) {
         while (true) try { check(release.await(5, TimeUnit.SECONDS)); return }
         catch (_: InterruptedException) { interrupted.countDown() }
