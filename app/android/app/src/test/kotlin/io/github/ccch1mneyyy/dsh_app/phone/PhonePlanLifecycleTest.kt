@@ -361,7 +361,7 @@ class PhonePlanLifecycleTest {
         }
     }
 
-    private enum class Interruption { DEADLINE, EARLY_EXPIRY, CALLER }
+    private enum class Interruption { DEADLINE, EARLY_EXPIRY, EARLY_EXPIRY_DELAYED, EARLY_EXPIRY_REPEATED, CALLER }
 
     private fun interruptedAdmissionKeepsItsTerminalUntilDrain(interruption: Interruption) {
         Fixture(recordCalls = true).use { f ->
@@ -398,6 +398,15 @@ class PhonePlanLifecycleTest {
                     f.sessions.expire(admission)
                     assertEquals(0L, f.sessions.remainingMs(admission))
                     assertTrue(f.now() < f.sessions.deadlineMs(admission))
+                } else if (interruption == Interruption.EARLY_EXPIRY_DELAYED ||
+                    interruption == Interruption.EARLY_EXPIRY_REPEATED) synchronized(f.clockLock) {
+                    // The same thread may reenter the clock while expiry records its first cause.
+                    assertTrue(f.now() < f.sessions.deadlineMs(admission))
+                    f.sessions.expire(admission)
+                    assertEquals(0L, f.sessions.remainingMs(admission))
+                    // Keep the runner's classification clock behind this controlled boundary.
+                    f.time.set(f.sessions.deadlineMs(admission) + 1)
+                    if (interruption == Interruption.EARLY_EXPIRY_REPEATED) f.sessions.expire(admission)
                 } else {
                     assertTrue(f.sessions.remainingMs(admission) > 0)
                     checkNotNull(runner.get()).interrupt()
@@ -450,6 +459,14 @@ class PhonePlanLifecycleTest {
 
     @Test fun earlyAdmissionExpiryKeepsStoppedUntilAndAfterTheActualDeadline() {
         interruptedAdmissionKeepsItsTerminalUntilDrain(Interruption.EARLY_EXPIRY)
+    }
+
+    @Test fun earlyExpiryClassifiedAfterTheDeadlineStillKeepsStopped() {
+        interruptedAdmissionKeepsItsTerminalUntilDrain(Interruption.EARLY_EXPIRY_DELAYED)
+    }
+
+    @Test fun aRepeatedLateExpiryCannotReplaceAnEarlierCancellation() {
+        interruptedAdmissionKeepsItsTerminalUntilDrain(Interruption.EARLY_EXPIRY_REPEATED)
     }
 
     @Test fun anAlreadyDeliveredPlanCannotBeReclassifiedByALateAdmissionDeadline() {
