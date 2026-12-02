@@ -48,6 +48,7 @@ class PhonePlanLifecycleTest {
         val actions = AtomicInteger()
         val collections = AtomicInteger()
         @Volatile var collectionItems: List<String>? = null
+        @Volatile var afterCollect: () -> Unit = {}
         @Volatile var beforeObserve: () -> Unit = {}
         @Volatile var beforeLog: () -> Unit = {}
         @Volatile var prepareLaunch: () -> Unit = {}
@@ -78,7 +79,8 @@ class PhonePlanLifecycleTest {
                     val nodes = listOf(UiNode(ref = 1, className = "android.widget.Button", text = "Next",
                         clickable = true, bounds = Box(0, 20, 300, 80))) + if (collectionItems == null) emptyList() else
                         listOf(UiNode(ref = 2, className = "androidx.recyclerview.widget.RecyclerView", text = "Rows",
-                            scrollable = true, bounds = Box(0, 100, 400, 700)))
+                            scrollable = true, bounds = Box(0, 100, 400, 700),
+                            children = listOf(UiNode(ref = 3, text = "List row", bounds = Box(0, 120, 300, 180)))))
                     val formatted = ScreenFormat.format(ScreenInput(id, "Sample", "sample.app", 400, 800, false,
                         listOf(UiWindow(1, WindowKind.APP, "sample.app", null, bounds, UiNode(bounds = bounds,
                             children = nodes)))))
@@ -102,7 +104,9 @@ class PhonePlanLifecycleTest {
                 }
                 override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?): CollectResult {
                     collections.incrementAndGet()
-                    return CollectResult(checkNotNull(collectionItems), 1, "end", capture(), readPackages = setOf("sample.app"))
+                    val items = checkNotNull(collectionItems)
+                    afterCollect()
+                    return CollectResult(items, 1, "end", capture(), readPackages = setOf("sample.app"))
                 }
             } }
             return PhoneCore(object : PhoneEnv {
@@ -274,7 +278,10 @@ class PhonePlanLifecycleTest {
             val completion = checkNotNull(prepared.planCompletion)
             var deliveries = 0
             var replacement: PhoneTasks.Owner? = null
-            f.beforeLog = {
+            val caller = Thread.currentThread()
+            f.beforeLog = beforeOutput@{
+                // Per-step logs run on the worker; only the caller settles the final output.
+                if (Thread.currentThread() !== caller) return@beforeOutput
                 deliveries++
                 assertEquals(1, f.collections.get())
                 assertEquals(if (tail == "Next") 1 else 0, f.actions.get())
@@ -332,6 +339,52 @@ class PhonePlanLifecycleTest {
 
     @Test fun sourceRefusalSettlementCannotRestoreRetiredCollectionBodies() =
         collectionAtOutputBoundary(retire = true, replace = true, refuse = true)
+
+    @Test fun aShorterCollectedBodyCannotLeaveTheNextCollectionsPrivateSuffix() {
+        for (screen in PhoneScreen.entries) for (retire in listOf(false, true)) Fixture().use { f ->
+            val first = "private collection prefix"
+            val suffix = " private collection suffix"
+            f.collectionItems = listOf(first)
+            f.afterCollect = { f.collectionItems = listOf(first + suffix) }
+            val collect = PlanAction.Collect(PlanSelector.Literal(role = "列表"), maxPages = 1)
+            val plan = f.plan(listOf(collect, collect), screen)
+            f.resolve = { Either.Right(plan) }
+            val caller = Thread.currentThread()
+            var deliveries = 0
+            f.beforeLog = beforeOutput@{
+                if (Thread.currentThread() !== caller) return@beforeOutput
+                deliveries++
+                assertEquals(2, f.collections.get())
+                if (retire) f.tasks.endTask()
+            }
+
+            val output = f.direct()
+            val result = checkNotNull(output.nativePlanResult)
+            assertEquals(1, deliveries)
+            assertFalse(output.isError)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(listOf("collect", "collect"), result.steps.map { it.action })
+            assertTrue(result.steps.all { it.completed })
+            assertEquals(0, f.actions.get())
+            assertSame(result, f.recorded.single().result)
+            assertSame(result, f.finished.single())
+            if (retire) {
+                assertFalse(output.text.contains(first))
+                assertFalse(output.text.contains(suffix))
+                val native = Json.write(result.toJson())
+                assertFalse(native.contains(first))
+                assertFalse(native.contains(suffix))
+                assertNull(result.screen)
+            } else {
+                val shorter = checkNotNull(result.steps.first().output)
+                val longer = checkNotNull(result.steps.last().output)
+                assertTrue(longer.startsWith(shorter))
+                assertNotEquals(shorter, longer)
+                assertEquals(longer, result.message)
+                assertTrue(output.text.contains(longer))
+            }
+        }
+    }
 
     @Test fun consecutiveCoreCallsCaptureTheirOwnTraceIntervalsIncludingAReadOnlyCall() {
         Fixture().use { f ->
