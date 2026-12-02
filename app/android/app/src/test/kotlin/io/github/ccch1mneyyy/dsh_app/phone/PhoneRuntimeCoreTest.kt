@@ -190,6 +190,46 @@ class PhoneRuntimeCoreTest {
     private fun tap(text: String, vararg extra: Pair<String, Any?>) = mapOf("do" to "tap", "on" to mapOf("text" to text)) + extra
     private fun steps(result: Map<*, *>) = (result["steps"] as List<*>).map { it as Map<*, *> }
 
+    @Test fun ocrElementTapUsesTheExistingCoordinateConfirmationAndDispatch() {
+        for (background in listOf(false, true)) Fixture().use { f ->
+            val driver = if (background) f.background else f.main
+            driver.resolvedTarget = { it.copy(role = "文字区域", coordinate = 17 to 23) }
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to background))
+            val sid = driver.latest!!.snapshot.id
+            val result = f.core.call(PhoneToolCatalog.TAP, mapOf("screen" to sid, "id" to 1))
+            assertFalse(result.isError)
+            assertEquals(listOf(PhoneAction.TapXY(sid, 17, 23)), f.actions)
+            assertEquals(1, f.prompts.size)
+            assertFalse(f.prompts.single().allowRound)
+            assertNull(f.prompts.single().visualScope)
+        }
+    }
+
+    @Test fun ocrLongTapKeepsTheCoordinateLongGesture() {
+        Fixture().use { f ->
+            f.main.resolvedTarget = { it.copy(role = "文字区域", coordinate = 7 to 11) }
+            f.core.call(PhoneToolCatalog.SCREEN, emptyMap())
+            val sid = f.main.latest!!.snapshot.id
+            val result = f.core.call(PhoneToolCatalog.TAP, mapOf("screen" to sid, "id" to 1, "long" to true))
+            assertFalse(result.isError)
+            assertEquals(listOf(PhoneAction.TapXY(sid, 7, 11, PhoneAction.CoordinateGesture.LONG)), f.actions)
+            assertFalse(f.prompts.single().allowRound)
+        }
+    }
+
+    @Test fun ocrRegionsDoNotDispatchNativeTypeOrScroll() {
+        for (name in listOf(PhoneToolCatalog.TYPE, PhoneToolCatalog.SCROLL)) Fixture().use { f ->
+            f.background.resolvedTarget = { it.copy(role = "文字区域", coordinate = 5 to 9) }
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to true))
+            val sid = f.background.latest!!.snapshot.id
+            val args = mapOf("screen" to sid, "id" to 1) +
+                if (name == PhoneToolCatalog.TYPE) mapOf("text" to "fixture") else mapOf("direction" to "down")
+            assertTrue(f.core.call(name, args).isError)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.prompts.isEmpty())
+        }
+    }
+
     @Test fun realCoreRunsConsecutiveLiteralActionsWithSeparateTimingAndNoExtraPostRead() {
         Fixture().use { f ->
             f.afterAction = { f.main.nodes = listOf(button(if (f.actions.size == 1) "第二步" else "完成")) }
