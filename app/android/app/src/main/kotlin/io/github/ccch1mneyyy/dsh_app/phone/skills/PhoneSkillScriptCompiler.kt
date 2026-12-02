@@ -718,7 +718,7 @@ internal object PhoneSkillScriptCompiler {
         })
         fun on(row: Entry, requested: PlanSelector?): PlanSelector? = row.result.resolved
             ?: if (requested == null) null else reject(Reason.MISSING_RESOLUTION)
-        val compiled = rows.map { row ->
+        val compiled = rows.mapIndexed { index, row ->
             if (row.step.expect != null && row.observation.observedExpect == null) reject(Reason.MISSING_OBSERVATION)
             val step = linkedMapOf<String, Any?>("do" to row.step.action.name)
             when (val action = row.step.action) {

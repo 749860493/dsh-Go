@@ -36,10 +36,10 @@ class PhoneSkillObservedConditionTest {
 
     @Test fun requiredExpectationsAndObservedAlternativesAreConjoinedWithoutDuplication() {
         val original = PlanCondition.App(pkg)
-        for (result in compile(mapOf("do" to "read", "expect" to original.toJson()), listOf(page), original)) {
+        for (result in compile(mapOf("do" to "read", "expect" to mapOf("app" to pkg)), listOf(page), original)) {
             assertEquals(PlanCondition.AllOf(listOf(original, page)), ready(result).bind(emptyMap()).steps.single().expect)
         }
-        for (result in compile(mapOf("do" to "read", "expect" to page.toJson()), listOf(page), page)) {
+        for (result in compile(mapOf("do" to "read", "expect" to mapOf("exists" to page.selector.toJson())), listOf(page), page)) {
             assertEquals(page, ready(result).bind(emptyMap()).steps.single().expect)
         }
         for (result in compile(mapOf("do" to "read"), listOf(page))) {
@@ -77,7 +77,7 @@ class PhoneSkillObservedConditionTest {
         val value = "private-query-417"
         val privatePage = PlanCondition.Exists(PlanSelector.Literal(text = "Results for $value"))
         val inputs = listOf(
-            compile(mapOf("do" to "type", "text" to value, "expect" to privatePage.toJson()),
+            compile(mapOf("do" to "type", "text" to value, "expect" to mapOf("exists" to privatePage.selector.toJson())),
                 listOf(page, PlanCondition.Changed), privatePage, input),
             compile(mapOf("do" to "type", "text" to value), listOf(privatePage), resolved = input),
         ).flatten()
@@ -86,7 +86,7 @@ class PhoneSkillObservedConditionTest {
     }
 
     @Test fun aRequestedConditionWithoutItsSuccessfulObservationCannotUseNewFactsAsAReplacement() {
-        compile(mapOf("do" to "read", "expect" to page.toJson()), listOf(PlanCondition.Changed)).forEach {
+        compile(mapOf("do" to "read", "expect" to mapOf("exists" to page.selector.toJson())), listOf(PlanCondition.Changed)).forEach {
             assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.MISSING_OBSERVATION), it)
         }
     }
