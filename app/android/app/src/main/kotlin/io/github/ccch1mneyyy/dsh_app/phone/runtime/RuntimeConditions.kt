@@ -4,7 +4,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.ElementKind
 
 /** Conditions have already had their numbered selectors bound to literals. */
 internal object RuntimeConditions {
-    fun check(condition: PlanCondition, current: RuntimeFrame, before: RuntimeFrame?): ConditionCheck = when (condition) {
+    fun check(condition: PlanCondition, current: RuntimeFrame, before: RuntimeFrame?,
+              selectorFrames: List<RuntimeFrame> = listOfNotNull(before)): ConditionCheck = when (condition) {
         is PlanCondition.Exists -> when (val found = resolve(condition.selector, current)) {
             is SelectorResolution.Found -> ConditionCheck.Met
             is SelectorResolution.Ambiguous -> if (found.scope) ConditionCheck.Ambiguous(found.candidates) else ConditionCheck.Met
@@ -13,7 +14,8 @@ internal object RuntimeConditions {
         is PlanCondition.Gone -> when (val found = resolve(condition.selector, current)) {
             is SelectorResolution.Found -> ConditionCheck.Pending
             is SelectorResolution.Ambiguous -> if (found.scope) ConditionCheck.Ambiguous(found.candidates) else ConditionCheck.Pending
-            SelectorResolution.NotFound -> met(current.complete && current.formatted.hidden == 0)
+            SelectorResolution.NotFound -> met(current.complete && current.formatted.hidden == 0 &&
+                !ocrSelector(condition.selector, selectorFrames))
         }
         is PlanCondition.App -> met(current.snapshot.packageName == condition.packageName)
         PlanCondition.Changed -> met(before != null && before.complete && current.complete &&
@@ -28,17 +30,29 @@ internal object RuntimeConditions {
             }
         }
         is PlanCondition.AnyOf -> {
-            val results = condition.conditions.map { check(it, current, before) }
+            val results = condition.conditions.map { check(it, current, before, selectorFrames) }
             if (ConditionCheck.Met in results) ConditionCheck.Met
             else results.filterIsInstance<ConditionCheck.Ambiguous>().firstOrNull() ?: ConditionCheck.Pending
         }
         is PlanCondition.AllOf -> {
-            val results = condition.conditions.map { check(it, current, before) }
+            val results = condition.conditions.map { check(it, current, before, selectorFrames) }
             results.filterIsInstance<ConditionCheck.Ambiguous>().firstOrNull()
                 ?: met(results.all { it == ConditionCheck.Met })
         }
     }
 
     private fun resolve(selector: PlanSelector, frame: RuntimeFrame) = PhoneSelector.resolve(selector, frame.formatted)
+
+    /** A native-only read cannot establish absence of a previously recognized visual region. */
+    private fun ocrSelector(selector: PlanSelector, frames: List<RuntimeFrame>): Boolean {
+        if (selector is PlanSelector.Literal && (selector.role == "文字区域" || // l10n:keep native role
+                selector.within?.let { ocrSelector(it, frames) } == true)) return true
+        return frames.any { frame -> when (val found = resolve(selector, frame)) {
+            is SelectorResolution.Found -> found.element.coordinate != null
+            is SelectorResolution.Ambiguous -> found.candidates.any { frame.formatted.element(it.id)?.coordinate != null }
+            SelectorResolution.NotFound -> false
+        } }
+    }
+
     private fun met(value: Boolean) = if (value) ConditionCheck.Met else ConditionCheck.Pending
 }

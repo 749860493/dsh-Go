@@ -398,6 +398,12 @@ class BackgroundDisplay internal constructor(
 
     override fun target(screenId: String, elementId: Int): TargetInfo? {
         if (screenId != lastScreenId) return null
+        runtimeFrame(screenId)?.formatted?.element(elementId)?.takeIf { it.coordinate != null }?.let { region ->
+            if (!coordinateEpochCurrent()) return null
+            return TargetInfo(screenId, region.id, region.role, region.ocrText ?: region.label,
+                region.packageName, lastRuntime?.snapshot?.appLabel, false, false, false,
+                coordinate = region.coordinate)
+        }
         val e = lastElements.getOrNull(elementId - 1) ?: return null
         return TargetInfo(
             screenId = screenId,
@@ -844,11 +850,12 @@ class BackgroundDisplay internal constructor(
             // l10n:keep agent coordinate protocol
             text += "\n本次截图没有可用坐标凭据（窗口、隐私、几何或帧条件未满足）。请用元素操作或交给用户。"
         }
-        if (localText != null) text += "\n" + localText.text
+        val shownLocal = if (coordinate != null) localText?.numbered(elements.size + 1, 0, pkg) else localText
+        if (shownLocal != null) text += "\n" + shownLocal.text
         val shownImage = image.takeIf { publishImage }
         return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, secure = false, poorTree = poor,
             image = shownImage, imageMime = if (shownImage == null) null else response.getString("imageMime"),
-            readPackages = setOf(pkg)).also { rememberRuntime(it, response, elements) }
+            readPackages = setOf(pkg)).also { rememberRuntime(it, response, elements, shownLocal) }
     }
 
     private fun runtimeCondition() = collecting.get() != true && runtimeWaits.current()?.request?.condition != null
@@ -901,8 +908,11 @@ class BackgroundDisplay internal constructor(
         return publishSnapshot(response, target, false, publishImage = false, coordinatesAllowed = false)
     }
 
-    private fun rememberRuntime(snapshot: ScreenSnapshot, response: Bundle, elements: List<Element>) {
-        lastRuntime = runtimeMetadata(snapshot, response, elements)
+    private fun rememberRuntime(snapshot: ScreenSnapshot, response: Bundle, elements: List<Element>,
+                                ocr: LocalOcrVisual.Output? = null) {
+        val native = runtimeMetadata(snapshot, response, elements)
+        lastRuntime = if (ocr != null && ocr.elements.isNotEmpty())
+            native.copy(formatted = ocr.appendTo(native.formatted, snapshot.text)) else native
         lastRuntimeResponse = response
     }
 

@@ -87,6 +87,7 @@ internal class PhoneInterpreter(
                     else -> step.expect
                 }
                 val selector = selector(action)
+                val previousFrame = frame
                 val needsFrame = selector != null || action is PlanAction.Type || action is PlanAction.Scroll ||
                     action is PlanAction.Wait || action is PlanAction.Read || condition?.needsBaseline() == true
                 if (!legacy && (action is PlanAction.Wait || action is PlanAction.Read || !frameCurrent && needsFrame)) {
@@ -145,9 +146,10 @@ internal class PhoneInterpreter(
                 }
                 val needsDispatchBaseline = condition?.needsBaseline() == true && action !is PlanAction.Read && action !is PlanAction.Wait
                 val dispatchFrame = frame.takeIf { frameCurrent }
+                val selectorFrames = listOfNotNull(previousFrame, dispatchFrame)
                 var before = dispatchFrame.takeUnless { needsDispatchBaseline }
                 val wait = RuntimeWait(remainingMs, step.timeoutMs,
-                    condition?.let { expected -> { current: RuntimeFrame -> RuntimeConditions.check(expected, current, before) } },
+                    condition?.let { expected -> { current: RuntimeFrame -> RuntimeConditions.check(expected, current, before, selectorFrames) } },
                     onBeforeDispatch = if (needsDispatchBaseline) { fresh -> before = fresh } else null)
                 val resolveMs = item.bindMs + host.nowMs() - started
                 check()?.let {
@@ -174,7 +176,7 @@ internal class PhoneInterpreter(
                     return finish(if (condition == null) PlanOutcome.TIMEOUT else PlanOutcome.EXPECT_FAILED, number)
                 }
                 if (condition != null) {
-                    when (val verified = frame.takeIf { frameCurrent }?.let { RuntimeConditions.check(condition, it, before) } ?: ConditionCheck.Pending) {
+                    when (val verified = frame.takeIf { frameCurrent }?.let { RuntimeConditions.check(condition, it, before, selectorFrames) } ?: ConditionCheck.Pending) {
                         ConditionCheck.Met -> Unit
                         ConditionCheck.Pending -> return finish(PlanOutcome.EXPECT_FAILED, number)
                         is ConditionCheck.Ambiguous -> return finish(PlanOutcome.AMBIGUOUS, number, verified.candidates)
