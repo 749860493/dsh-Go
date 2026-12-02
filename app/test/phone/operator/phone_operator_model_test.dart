@@ -376,7 +376,7 @@ void main() {
   test('Messages rejects text from a closed block and still accepts distinct or unindexed blocks', () async {
     Map<String, Object?> delta(int? i) => {
       'type': 'content_block_delta',
-      if (i != null) 'index': i,
+      'index': ?i,
       'delta': {'type': 'text_delta', 'text': 'next'},
     };
     const stop = {'type': 'content_block_stop', 'index': 0};
