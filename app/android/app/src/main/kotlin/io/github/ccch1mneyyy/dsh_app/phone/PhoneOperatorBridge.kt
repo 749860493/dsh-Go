@@ -367,13 +367,14 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
                         }
                         synchronized(lock) {
                             if (terminal == null) {
-                                val failure = when {
-                                    remaining() == 0L -> timeout()
+                                val taskFailure = when {
                                     !task.isCurrent(owner) || task.admissionEpoch() != first.scopeEpoch -> stopped()
                                     task.isPaused -> paused()
                                     else -> null
                                 }
-                                if (failure != null && remaining() > 0) stopBeforeDeadline = failure
+                                val beforeDeadline = remaining() > 0
+                                val failure = if (beforeDeadline) taskFailure else timeout()
+                                if (beforeDeadline && taskFailure != null) stopBeforeDeadline = taskFailure
                                 if (failure == null) {
                                     if (!result.isError) {
                                         slot.history = continuation(task, owner, goal, resumed, (value as Map<*, *>)["continuationSteps"])

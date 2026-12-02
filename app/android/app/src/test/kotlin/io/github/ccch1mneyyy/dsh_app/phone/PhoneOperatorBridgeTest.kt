@@ -241,7 +241,8 @@ class PhoneOperatorBridgeTest {
     private fun core(tasks: PhoneTasks) = PhoneCore(env, tasks, ActionLog(), worker)
     private val sessions = PhoneTaskSessions(clock::get, AtomicLong()::incrementAndGet,
         { tasks, _ -> core(tasks) }, legacy, core(legacy), changed = { afterSessionChanged() }, trace = trace)
-    private val bridge = PhoneOperatorBridge(clock::get, trace.processId)
+    private var bridgeClock: () -> Long = clock::get
+    private val bridge = PhoneOperatorBridge({ bridgeClock() }, trace.processId)
     private val start = CompletableFuture<Map<String, Any?>>()
     private lateinit var finish: (ToolOutput?) -> Unit
     private val cancelled = CompletableFuture<String>()
@@ -1206,7 +1207,7 @@ class PhoneOperatorBridgeTest {
 
     @Test fun aPauseAtTheDeadlineDoesNotReplaceThePublicTimeout() = pauseAtCommit(0L)
 
-    @Test fun aPauseFirstSeenByDartCompletionSurvivesTheDeadline() = pauseAtCommit(2L, completionFirst = true)
+    @Test fun aPauseFirstSeenByDartCompletionSurvivesTheDeadline() = pauseAtCommit(1L, completionFirst = true)
 
     @Test fun dartCompletionFirstSeeingAPauseAtTheDeadlineKeepsTimeout() = pauseAtCommit(0L, completionFirst = true)
 
@@ -1221,6 +1222,8 @@ class PhoneOperatorBridgeTest {
             record.tasks.addListener { state ->
                 if (state.paused && !completionObservedPause) {
                     completionObservedPause = true
+                    // The next clock sample is the last one before the cutoff when timeLeft is positive.
+                    bridgeClock = { clock.getAndSet(deadline) }
                     finish(ToolOutput("normal-result"))
                 }
             }
