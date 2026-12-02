@@ -390,7 +390,7 @@ class PhoneCore(
             val result = PhonePlanResult(if (out.decision == "timeout") PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
                 it.currentStep, steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null,
                     localActions = step.localActions.map { action -> action.copy(resolved = null) }) },
-                message = out.text)
+                message = out.text, sourceReadDenied = completion?.sourceReadDenied == true)
             val local = localActionSummary(result.steps.flatMap { step -> step.localActions })
             out.copy(text = if (name == PhoneToolCatalog.RUN) "" else
                 listOf(out.text, local).filter { it.isNotEmpty() }.joinToString("\n"), planResult = result)
@@ -400,8 +400,10 @@ class PhoneCore(
                 steps = value.planResult.steps.map { step -> step.copy(
                     localActions = step.localActions.map { action -> action.copy(resolved = null) }) })) else value
         }
-        return try { output(name, owner, terminal) } finally {
-            completion?.closeOnce(terminal.planResult ?: PhonePlanResult(runtimeOutcome(terminal), stoppedAt = 1))
+        var reply: ToolOutput? = null
+        return try { output(name, owner, terminal).also { reply = it } } finally {
+            val completed = completion?.closeOnce(terminal.planResult ?: PhonePlanResult(runtimeOutcome(terminal), stoppedAt = 1))
+            if (completed != null && terminal.planResult != null) reply?.nativePlanResult = completed
         }
     }
 
@@ -1136,6 +1138,7 @@ class PhoneCore(
                 safety.checkReadSources(policy, localSources) == null
             finalFrame(null, policy)
             finalSourceRefusal = safety.checkReadSources(policy, collectedSources)
+            if (finalSourceRefusal != null) call.planCompletion?.markSourceReadDenied()
             val traced = raw.copy(steps = localSteps(raw.steps).map { step ->
                 if (localReadable) step else step.copy(localActions = step.localActions.map { it.copy(resolved = null) })
             })
@@ -1146,6 +1149,7 @@ class PhoneCore(
             val it = if (finalSourceRefusal == null) readable else readable.copy(
                 outcome = if (raw.outcome == PlanOutcome.DONE) PlanOutcome.DENIED else raw.outcome,
                 message = finalSourceRefusal!!.message,
+                sourceReadDenied = true,
                 steps = readable.steps.map { step -> step.copy(output = null, inputLabel = null) })
             when {
                 !legacy && !current(owner) -> it.copy(outcome = if (it.outcome == PlanOutcome.TIMEOUT) PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
