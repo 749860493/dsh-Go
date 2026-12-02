@@ -4,6 +4,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
 import io.github.ccch1mneyyy.dsh_app.phone.benchmark.ModelStep
 import io.github.ccch1mneyyy.dsh_app.phone.benchmark.ScriptedPhoneModel
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillScriptCompiler
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -1162,6 +1163,32 @@ class PhoneRuntimeCoreTest {
             if (stop) assertTrue(result.steps.all { it.observedPostconditions.isEmpty() })
             else assertTrue(result.steps.all { it.observedPostconditions.isNotEmpty() })
             assertEquals(2, f.actions.size)
+        }
+    }
+
+    @Test fun aDismissalCannotReplaceTheOriginalActionsLearningBaseline() {
+        Fixture().use { f ->
+            f.main.dispatchCapture = { f.main.runtimeBaseline() }
+            val visibleResult = button("Observed result", 80)
+            f.afterAction = {
+                f.main.nodes = if (f.actions.size == 1)
+                    listOf(button("Skip").copy(viewId = "sample.app:id/skip"), visibleResult)
+                else listOf(visibleResult)
+            }
+            val step = tap("继续")
+            f.run(step)
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(2, f.actions.size)
+            assertEquals("Skip", result.steps.single().localActions.single().label)
+            assertEquals(true, result.steps.single().localActions.single().closed)
+            // Absent before the original tap, already visible before the auxiliary Skip.
+            val expected = PlanCondition.Exists(PlanSelector.Literal(text = "Observed result", role = "button"))
+            assertEquals(expected, result.steps.single().observedPostconditions.first())
+            val prepared = PhoneSkillScriptCompiler.prepareRun(
+                PhonePlanParser.parse(mapOf("steps" to listOf(step))), result)
+            assertNull(prepared.record.rejection)
+            assertEquals(expected, checkNotNull(prepared.record.script).bind(emptyMap()).steps.single().expect)
         }
     }
 
