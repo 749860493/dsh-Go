@@ -849,7 +849,7 @@ class PhoneCore(
         }
         if (call.name != PhoneToolCatalog.RUN) {
             if (!current(owner)) return stoppedOut(call.name)
-            lastOut?.let { if (runtimeOutcome(it) == result.outcome) return it.copy(screen = latestShown ?: it.screen, planResult = result) }
+            lastOut?.let { if (runtimeOutcome(it) == result.outcome) return it.copy(screen = it.screen?.let { shown -> latestShown ?: shown }, planResult = result) }
             val reason = result.message?.takeIf { it.isNotEmpty() } ?: when (result.outcome) {
                 PlanOutcome.NOT_FOUND -> "没有找到匹配的目标，请核对当前屏幕。" // l10n:keep
                 PlanOutcome.AMBIGUOUS -> "多个目标匹配，请补充选择器：" + result.candidates.joinToString("；") { "${it.id} ${it.role} ${it.text}" } // l10n:keep
