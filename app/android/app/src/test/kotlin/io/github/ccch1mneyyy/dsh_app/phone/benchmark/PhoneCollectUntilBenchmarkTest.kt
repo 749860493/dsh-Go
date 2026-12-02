@@ -70,7 +70,7 @@ private fun collectUntilAttempt(): Map<String, Any?> {
 }
 
 class PhoneCollectUntilBenchmarkTest {
-    @Test fun nativeCollectionCompletionDoesNotReplaceTheOriginalPublicResultCheck() {
+    @Test fun publicCollectionBodyPassesTheOriginalCountAndOrderChecks() {
         val report = collectUntilAttempt()
         val root = generateSequence(File(System.getProperty("user.dir"))) { it.parentFile }
             .first { File(it, "docs/phone-eval").isDirectory }
@@ -81,9 +81,11 @@ class PhoneCollectUntilBenchmarkTest {
         assertEquals(true, report["all_native_steps_completed"])
         assertEquals(true, report["native_collection_equals_single_body"])
         assertEquals(false, report["public_is_error"])
-        assertEquals(false, report["goal_verified"])
-        assertTrue((report["public_assertion_failure"] as String).startsWith(
-            "Expected '收集到 15 条（翻了 3 页'"))
+        assertEquals(true, report["goal_verified"])
+        assertNull(report["public_assertion_failure"])
+        assertTrue((report["additional_public_order_check"] as List<*>).all {
+            (it as Map<*, *>)["found_in_order"] == true
+        })
     }
 }
 

@@ -1,5 +1,13 @@
 # collect.until 与三条请求路线
 
+## 当前整合与待验证范围
+
+当前源码同时包含主线 [`86285f6a`](https://github.com/ccch1mneyyy/dsh-Go/commit/86285f6a8488b1a76173cdf8f91190a8f3fdbcd9) 和收集正文修复 [`d9bf9113`](https://github.com/ccch1mneyyy/dsh-Go/commit/d9bf911328ef36d526bd0c165a91090308b060e8)。运行时现在把已获准的收集正文按执行顺序投影到公开 `run` 回包。原收集调用、`max_pages=5`、停止文字、15 条 / 3 页及跨页顺序检查均不变；JUnit 现在要求这些公开结果检查实际通过，不能只凭内部 `DONE` 判成功。
+
+**该整合尚未运行（NOT_RUN）。** 新计数和目标完成状态须读取本次 CI 的原始 JSON；下面的旧表、失败回包和 29 项验证只属于 [`988140b2` 冻结版本](https://github.com/ccch1mneyyy/dsh-Go/tree/988140b2726f0c6ebdd0157f1011ee9ac91fb91c)。旧 40 次路线后来暴露了慢导航等待契约缺失，不能继续充当当前运行时的等价完成证据；修正后的固定版本见[合批脚本说明](plan-roundtrips.md)。
+
+## 历史冻结：988140b2
+
 本次把 [运行时收集终止文本](https://github.com/ccch1mneyyy/dsh-Go/pull/2476) 的固定提交 `8893b31944e4e94e761224473c4eec0c26daffff` 与主线 `f1008e2c29dd878a9f77ff3a84799112b2525b29`、[完整屏幕夹具适配](https://github.com/ccch1mneyyy/dsh-Go/commit/db4a7519ac9f490a8ce5a48c6342cad80e799839) 真合后，重新编译并用原 25 场景实际执行逐步、保守 `run`、`read` 也放入 `run` 三条路线。每条路线均保留原动作队列、目标控件、确认/接管和公开结果断言。S10 仍固定在 `8893b319`；下述公开收集正文边界尚未修复。
 
 **三条原脚本路线仍分别为 58、52、40 次请求。** 它们的收集步骤仍单独调用 `collect`。说明文本的更新不会自动改写这个确定性脚本；新增 `collect.until` 的真实合批尝试另列在下文，并按原任务目标判断。
@@ -37,7 +45,7 @@
 | web-page-two | 2 / 295 / 620 | 2 / 295 / 620 | 1 / 185 / 420 |
 | **总计** | **58 / 10485 / 26355** | **52 / 9355 / 25180** | **40 / 7330 / 22760** |
 
-三份实际输出分别对应 [逐步资源](../../app/android/app/src/test/resources/phone/benchmark-core-runtime.tsv)、[保守计划资源](../../app/android/app/src/test/resources/phone/benchmark-plan-runtime.tsv) 和 [read 计划资源](../../app/android/app/src/test/resources/phone/benchmark-read-plan-runtime.tsv)。每份含同样的 25 个、按名称排序的场景，以及 14 个非负整数计数列。
+三份实际输出分别对应 [逐步资源](https://github.com/ccch1mneyyy/dsh-Go/blob/988140b2726f0c6ebdd0157f1011ee9ac91fb91c/app/android/app/src/test/resources/phone/benchmark-core-runtime.tsv)、[保守计划资源](https://github.com/ccch1mneyyy/dsh-Go/blob/988140b2726f0c6ebdd0157f1011ee9ac91fb91c/app/android/app/src/test/resources/phone/benchmark-plan-runtime.tsv) 和 [read 计划资源](https://github.com/ccch1mneyyy/dsh-Go/blob/988140b2726f0c6ebdd0157f1011ee9ac91fb91c/app/android/app/src/test/resources/phone/benchmark-read-plan-runtime.tsv)。每份含同样的 25 个、按名称排序的场景，以及 14 个非负整数计数列。
 
 同一运行时中，逐步到 read 计划仍减少 18 次假模型请求。总时长差可对账为 `-18 × 200 + 1 × 5 = -3595 ms`：少 18 次普通思考、多 1 次 capture。保守计划到 read 计划为 `-12 × 200 - 4 × 5 = -2420 ms`。这些等式只解释这个固定离散事件模型。
 
@@ -64,7 +72,7 @@
 
 另一次[无 S10 控制](https://github.com/ccch1mneyyy/dsh-Go/commit/db4a7519ac9f490a8ce5a48c6342cad80e799839)在同一 main `f1008e2c` 和相同完整屏幕夹具上实际运行。其三份 25 行 TSV 与本片本轮重新执行的三表逐字相同：在这些固定脚本下，S10 前后所有指标均无变化。这不测量真实模型如何响应新的工具说明或选择合批。
 
-旧 [read 计划比较](plan-roundtrips.md) 的固定结果来自 `defe96c9c78e0fb3158428c72a2988a6e0844bc1`：三路字符总计为 10917 / 9661 / 7358。首轮 S25 的 [b1aeb2d7 冻结表](https://github.com/ccch1mneyyy/dsh-Go/tree/b1aeb2d7fc294538022bd8507c2e1bde429c799a/app/android/app/src/test/resources/phone)在 main `c22bf75c` 上得到 10485 / 9277 / 7070，分别少 432 / 384 / 288；当时逐场景的其他计数列均相同。`collect-until` 的原三路线从各 678 字变为各 662 字，请求和时长没有变化。
+旧 [read 计划比较](https://github.com/ccch1mneyyy/dsh-Go/blob/defe96c9c78e0fb3158428c72a2988a6e0844bc1/docs/phone-eval/plan-roundtrips.md) 的固定结果来自 `defe96c9c78e0fb3158428c72a2988a6e0844bc1`：三路字符总计为 10917 / 9661 / 7358。首轮 S25 的 [b1aeb2d7 冻结表](https://github.com/ccch1mneyyy/dsh-Go/tree/b1aeb2d7fc294538022bd8507c2e1bde429c799a/app/android/app/src/test/resources/phone)在 main `c22bf75c` 上得到 10485 / 9277 / 7070，分别少 432 / 384 / 288；当时逐场景的其他计数列均相同。`collect-until` 的原三路线从各 678 字变为各 662 字，请求和时长没有变化。
 
 首轮运行继承了主线 [屏幕头格式调整](https://github.com/ccch1mneyyy/dsh-Go/commit/0197ea1b468f178b8ce449d068aead3f1cc33ed5)：四个 ` · ` 分隔符变为 `·`，每个完整屏幕头少 8 个 UTF-16 字符。这与首轮总差相容；当时未保存逐回包屏幕头次数，未做逐回包归因。
 
@@ -84,8 +92,8 @@ gradle :app:testArm64DebugUnitTest \
 cd ../..
 ```
 
-报告写入仓库根 `app/build/reports/phone-benchmark/`：三路线为 `core-runtime.tsv`、`plan-runtime.tsv`、`read-plan-runtime.tsv`；额外尝试为 `collect-until-attempt.json`。现有 JVM CI 自动发现新测试，并上传三份 TSV 和该 JSON。该测试通过表示当前内部/公开结果边界与原检查相符，**不表示 JSON 中目标未达的尝试成功**。
+报告写入仓库根 `app/build/reports/phone-benchmark/`：三路线为 `core-runtime.tsv`、`plan-runtime.tsv`、`read-plan-runtime.tsv`；额外尝试为 `collect-until-attempt.json`。现有 JVM CI 自动发现新测试，并上传三份 TSV 和该 JSON。当前测试要求实际公开回包满足原数量和顺序检查，且 `goal_verified=true`；本次整合的通过结果仍待 CI。旧冻结版本中预期失败的测试与 `goal_verified=false` 报告不作为当前通过结果。CI 会把这份 JSON 原样写入日志，并保留 artifact。
 
 在已编译的测试 classpath 上，`PhoneDeviceBenchmarksKt --runtime`、`--runtime --plans`、`--runtime --read-plans` 输出三表；`PhoneCollectUntilBenchmarkTestKt` 输出额外尝试 JSON。额外入口退出码表示执行是否完成，任务是否等价请读 `goal_verified`。
 
-本地验证使用 Kotlin 2.2.20 / JDK 21 的纯 JVM 子集：本次把 41 个生产源、11 个测试/夹具源及 2 个明确的 Android-free 支持源一同鲜编为新的 jar，没有加载旧生产 jar。最终 29 项行为/基线检查通过，三路各 25 个实际场景及单独尝试均有命令与原始输出。没有执行完整 Android/Flutter 构建或真机测量，场景的驱动和时钟仍为合成输入。
+988140b2 历史版本的本地验证使用 Kotlin 2.2.20 / JDK 21 的纯 JVM 子集：本次把 41 个生产源、11 个测试/夹具源及 2 个明确的 Android-free 支持源一同鲜编为新的 jar，没有加载旧生产 jar。最终 29 项行为/基线检查通过，三路各 25 个实际场景及单独尝试均有命令与原始输出。没有执行完整 Android/Flutter 构建或真机测量，场景的驱动和时钟仍为合成输入。
