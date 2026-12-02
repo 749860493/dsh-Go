@@ -152,7 +152,10 @@ class _SshHostFormPageState extends ConsumerState<SshHostFormPage> with FieldPas
     }
     final SshSecrets secrets;
     try {
-      secrets = await ref.read(hostsProvider.notifier).loadSecrets(_id);
+      secrets = await ref.read(hostsProvider.notifier).loadSecrets(_id, throwOnReadError: true);
+    } catch (e) {
+      if (mounted) setState(() => _formError = context.l10n.remoteErrReadKey('$e'));
+      return;
     } finally {
       for (final controller in controllers) {
         controller.removeListener(trackEdits);
