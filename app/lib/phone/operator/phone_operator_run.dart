@@ -206,6 +206,9 @@ Future<PhoneOperatorStepResult> _runOne(
           current,
           data: data,
           detail: digest ? '未取得完整后屏，勿重试动作。所附为上次完整读屏；本次公开差异：\n$raw' : '未取得可靠后屏，勿重试动作。所附为上次完整读屏',
+          // Native already ran it: the continuation must still see it as done.
+          actionConfirmed: actionConfirmed,
+          effectUnverified: actionConfirmed && risk,
         );
       }
       after = observed;
