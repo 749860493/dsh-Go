@@ -57,7 +57,7 @@ BackupRestore _pending(SessionBackup backup, {String requestId = 'private-reques
   requestId: requestId,
 );
 
-class _CatalogReadFailure extends IOOverrides {
+final class _CatalogReadFailure extends IOOverrides {
   _CatalogReadFailure(this.catalogPath, this.error);
 
   final String catalogPath;
