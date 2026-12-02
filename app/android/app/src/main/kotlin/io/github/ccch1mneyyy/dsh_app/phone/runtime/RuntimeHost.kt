@@ -34,7 +34,7 @@ data class RuntimeWait(
     val stopOnSensitive: Boolean = false,
     /** Detection only: return the retained observation to the host before any local action. */
     val onLocalAction: ((RuntimeFrame) -> Boolean)? = null,
-    /** The action result must not reuse a screen that was only observed inside this call. */
+    /** Earlier captures may stay inside this call; render the returned capture without a screen delta. */
     val fullResultScreen: Boolean = false,
     /** Only this auxiliary tap must revalidate the dismissal rules on its normal fresh capture. */
     val localDismissAction: Boolean = false,

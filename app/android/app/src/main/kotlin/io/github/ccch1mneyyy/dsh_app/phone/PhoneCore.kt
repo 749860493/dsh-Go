@@ -145,6 +145,8 @@ class PhoneCore(
         // Only Sessions reads/writes acquisition under its registry lock; never a Core-wide grant.
         internal var borrowedMainForBackgroundOpen = false
         @Volatile internal var backgroundOpenConfirmed = false
+        // The new plan approval exited before any interpreter step could dispatch.
+        @Volatile internal var planPreflightRejected = false
         val knownApp: PhoneAppIdentity? get() = (launch?.target as? SystemTarget.Known)?.app?.identity ?: replayApp
         val knownApps: Set<PhoneAppIdentity> get() = plannedApps + listOfNotNull(knownApp)
         val borrowsMainForBackgroundOpen: Boolean get() =
@@ -699,6 +701,36 @@ class PhoneCore(
             remaining() <= 0 -> RuntimeStop(PlanOutcome.TIMEOUT, "计划时间预算已用完；请核对当前屏幕，不要自动重试。") // l10n:keep
             else -> null
         }
+        if (call.name == PhoneToolCatalog.RUN) {
+            val apps = linkedMapOf<String, String?>()
+            for (prepared in call.runtimeOpens.values) {
+                val target = (prepared as? Either.Right)?.value?.launch?.target as? SystemTarget.Known ?: continue
+                apps[target.app.packageName] = target.app.label
+            }
+            for (step in plan.steps) {
+                val selector = when (val action = step.action) {
+                    is PlanAction.Tap -> action.on
+                    is PlanAction.Type -> action.on
+                    else -> null
+                } as? PlanSelector.Id ?: continue
+                val frame = references[selector.screen] ?: continue
+                val pkg = frame.formatted.element(selector.id)?.packageName ?: continue
+                apps.putIfAbsent(pkg, frame.snapshot.appLabel.takeIf { pkg == frame.snapshot.packageName })
+            }
+            if (apps.isNotEmpty()) {
+                interrupted()?.let { stop ->
+                    call.planPreflightRejected = true
+                    return Out("", error = true, decision = stop.outcome.wire,
+                        planResult = PhonePlanResult(stop.outcome, stoppedAt = 1, message = stop.message))
+                }
+                val approval = safety.resolve(safety.checkPlanApps(apps), scope, owner)
+                if (approval is SafetyGate.Result.No) {
+                    call.planPreflightRejected = true
+                    val out = Out(approval.message, error = true, summary = PhoneToolCatalog.RUN, decision = approval.decision)
+                    return out.copy(planResult = PhonePlanResult(runtimeOutcome(out), stoppedAt = 1, message = approval.message))
+                }
+            }
+        }
         fun finalFrame(snapshot: ScreenSnapshot?, policy: PhonePolicies): RuntimeFrame? {
             val source = snapshot ?: latestShown ?: return null
             val shown = safety.filterScreen(source, policy)
@@ -746,6 +778,7 @@ class PhoneCore(
             private fun guarded(wait: RuntimeWait, refused: AtomicReference<RuntimeStop?>): RuntimeWait = wait.copy(
                 remainingMs = { if (interrupted() == null) wait.remainingMs() else 0L },
                 stopOnSensitive = call.name == PhoneToolCatalog.RUN,
+                // Initial reads and earlier steps are private; only this call's final screen is returned.
                 fullResultScreen = true,
                 condition = wait.condition?.let { condition -> { current: RuntimeFrame ->
                     val snap = current.snapshot
@@ -926,6 +959,7 @@ class PhoneCore(
 
             override fun dispatch(action: PlanAction, frame: RuntimeFrame?, target: ScreenElement?, wait: RuntimeWait): RuntimeDispatch {
                 val refused = AtomicReference<RuntimeStop?>(null)
+                // Numbered actions bind an owned screen. A key has no such reference requirement.
                 val attempted = mutableSetOf<List<String?>>()
                 val detected = localWait(wait, attempted)
                 val request = if (legacy) detected.copy(fullResultScreen = call.name == PhoneToolCatalog.KEY)

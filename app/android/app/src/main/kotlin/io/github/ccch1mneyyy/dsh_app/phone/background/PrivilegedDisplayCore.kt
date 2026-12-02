@@ -159,6 +159,8 @@ class PrivilegedDisplayCore internal constructor(
                     request.get(Proto.AFTER_LOCAL_VISUAL))) throw Fault("invalidArguments")
             if (!BackgroundLocalDismiss.validRequest(op, request.containsKey(Proto.LOCAL_DISMISS),
                     request.get(Proto.LOCAL_DISMISS))) throw Fault("invalidArguments")
+            if (!BackgroundRuntime.validRequest(op, request.containsKey(Proto.RUNTIME_WAIT),
+                    request.get(Proto.RUNTIME_WAIT))) throw Fault("invalidArguments")
             if (op == Proto.OP_PROBE) {
                 response.putBoolean(Proto.OK, true)
                 response.putInt(Proto.UID, Process.myUid())
@@ -169,6 +171,7 @@ class PrivilegedDisplayCore internal constructor(
                 response.putInt(Proto.BACKGROUND_COORDINATES, 1)
                 response.putInt(Proto.AFTER_LOCAL_VISUAL, 1)
                 response.putInt(Proto.REPLAY_NAVIGATION, 1)
+                response.putInt(Proto.RUNTIME_WAIT, 1)
                 // Protocol facts of this APK, not device checks: a device that cannot do something
                 // reports it from the real operation, with its own error code.
                 response.putInt(Proto.RELEASE_RECEIPT, 1)
@@ -353,7 +356,7 @@ class PrivilegedDisplayCore internal constructor(
             Proto.OP_TAP -> {
                 requireShown(pkg, expected?.uid)
                 tap(pkg, request)
-                sleepChecked(250)
+                waitAfterAction(request)
                 observeAfterAction(pkg, request, response, localVisual = localVisual)
                 if (localVisual) response.putString(Proto.VISUAL_CHANGE,
                     visualObservation?.changeFrom(previousVisual, SystemClock.uptimeMillis()) ?: "unavailable")
@@ -361,7 +364,7 @@ class PrivilegedDisplayCore internal constructor(
             Proto.OP_SCROLL -> {
                 requireShown(pkg, expected?.uid)
                 scroll(pkg, request)
-                sleepChecked(250)
+                waitAfterAction(request)
                 observeAfterAction(pkg, request, response, localVisual = localVisual)
                 if (localVisual) response.putString(Proto.VISUAL_CHANGE,
                     visualObservation?.changeFrom(previousVisual, SystemClock.uptimeMillis()) ?: "unavailable")
@@ -369,13 +372,13 @@ class PrivilegedDisplayCore internal constructor(
             Proto.OP_KEY -> {
                 requireShown(pkg, expected?.uid)
                 globalKey(request.getString(Proto.DIR))
-                sleepChecked(250)
+                waitAfterAction(request)
                 observeAfterAction(pkg, request, response)
             }
             Proto.OP_TEXT -> {
                 requireShown(pkg, expected?.uid)
                 typeText(pkg, request, response)
-                sleepChecked(200)
+                waitAfterAction(request)
                 observeAfterAction(pkg, request, response)
             }
             else -> throw Fault("invalidArguments")
@@ -972,18 +975,26 @@ class PrivilegedDisplayCore internal constructor(
 
     // ---- observation (tree + optional screenshot) --------------------------
 
+    /** Only a peer that advertises the capability may move this delay to the App waiter. */
+    private fun waitAfterAction(request: Bundle) {
+        sleepChecked(if (BackgroundRuntime.supported(request.get(Proto.RUNTIME_WAIT))) 0L
+            else BackgroundRuntime.firstMs(checkNotNull(request.getString(Proto.OP))))
+    }
+
     /** Exactly the original post-action read; a diagnostic attachment cannot rewrite the action ACK. */
     private fun observeAfterAction(pkg: String, request: Bundle, response: Bundle,
                                    localVisual: Boolean = false,
                                    coordinatePost: BackgroundCoordinateObservation? = null) {
         if (!request.containsKey(Proto.AFTER_LOCAL_VISUAL)) {
-            observe(openedPackage(request, pkg), false, response, detail = request.getBoolean(Proto.DETAIL),
+            observe(openedPackage(request, pkg), false, response,
+                detail = request.getBoolean(Proto.DETAIL) || BackgroundRuntime.supported(request.get(Proto.RUNTIME_WAIT)),
                 localVisual = localVisual, coordinatePost = coordinatePost)
             return
         }
         val after = Bundle()
         try {
-            observe(openedPackage(request, pkg), true, after, detail = request.getBoolean(Proto.DETAIL),
+            observe(openedPackage(request, pkg), true, after,
+                detail = request.getBoolean(Proto.DETAIL) || BackgroundRuntime.supported(request.get(Proto.RUNTIME_WAIT)),
                 localVisual = localVisual, coordinates = true, coordinatePost = coordinatePost)
             after.putBoolean(Proto.OK, after.containsKey(Proto.COUNT) && !after.getBoolean(Proto.FRAME_NOT_READY))
         } catch (error: Exception) {
