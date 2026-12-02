@@ -1071,8 +1071,21 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 ?.takeIf { typedCurrent(r.cap) } else null
             val dispatchObservation = beforeRuntimeDispatch(r.cap)
             val before = clock.count
-            val out = actuator.click(r.node, r.el.bounds, r.cap.screen, a.long) {
-                val admitted = !cancelled(gen) && allowed() && actionSourcesAllowed(sources)
+            val admission = MainTapAdmission(
+                localDismiss = runtimeWaits.current()?.request?.localDismissAction == true,
+                target = r.el, nativeTarget = r.node, originalSources = sources,
+                withCapture = { accept ->
+                    val fresh = capture()
+                    try {
+                        val frame = runtimeCapture(fresh, observation(fresh))
+                        val target = LocalDismissCandidates.find(frame)
+                        accept(frame, target?.let { fresh.native(it.ref) })
+                    } finally { fresh.recycle() }
+                },
+                allowed = { currentSources -> !cancelled(gen) && allowed() && actionSourcesAllowed(currentSources) },
+            )
+            val out = actuator.click(r.node, r.el.bounds, r.cap.screen, a.long) { native ->
+                val admitted = admission.permits(native)
                 if (!typedCurrent(r.cap)) navigation = null
                 admitted
             }
