@@ -342,6 +342,8 @@ void main() {
       final r = await future;
       expect(r.completed, false);
       expect(r.steps.length, 1);
+      expect(r.reason, isNotEmpty);
+      expect(r.steps.single, endsWith(' ${r.reason}'), reason: 'handoff must report the recorded OPEN failure');
       expect(f.calls, ['open']);
       expect(f.aborts, 1);
     }
