@@ -59,6 +59,23 @@ class PhoneSkillObservedConditionTest {
         }
     }
 
+    @Test fun anAlreadyRequiredConjunctIsRetainedWithoutGrowingReplayConditions() {
+        val app = PlanCondition.App(pkg)
+        for (nested in listOf(false, true)) {
+            val leaf = mapOf("exists" to page.selector.toJson())
+            val original = PlanCondition.AllOf(listOf(app,
+                if (nested) PlanCondition.AllOf(listOf(page)) else page))
+            val encoded = mapOf("all" to listOf(mapOf("app" to pkg),
+                if (nested) mapOf("all" to listOf(leaf)) else leaf))
+            for (result in compile(mapOf("do" to "read", "expect" to encoded), listOf(page), original))
+                assertEquals(original, ready(result).bind(emptyMap()).steps.single().expect)
+        }
+        val any = PlanCondition.AnyOf(listOf(app, page))
+        val encoded = mapOf("any" to listOf(mapOf("app" to pkg), mapOf("exists" to page.selector.toJson())))
+        for (result in compile(mapOf("do" to "read", "expect" to encoded), listOf(page), any))
+            assertEquals(PlanCondition.AllOf(listOf(any, page)), ready(result).bind(emptyMap()).steps.single().expect)
+    }
+
     @Test fun anUnsafeDerivedLabelCanUseAnotherActuallyObservedCandidate() {
         val value = "private-query-417"
         val privatePage = PlanCondition.Exists(PlanSelector.Literal(text = "Results for $value", role = "text"))

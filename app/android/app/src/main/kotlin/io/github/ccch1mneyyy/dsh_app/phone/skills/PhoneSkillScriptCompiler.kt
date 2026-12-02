@@ -766,6 +766,8 @@ internal object PhoneSkillScriptCompiler {
                                   project: (PlanCondition) -> Map<String, Any?>): Map<String, Any?> {
         // A requested condition is never weakened, even if a derived alternative is private.
         val required = facts.observedExpect?.let(project)
+        fun alreadyRequired(condition: PlanCondition?, candidate: PlanCondition): Boolean = condition == candidate ||
+            condition is PlanCondition.AllOf && condition.conditions.any { alreadyRequired(it, candidate) }
         var unsafe: CannotCompile? = null
         for (candidate in alternatives) {
             val projected = try { project(candidate) } catch (failure: CannotCompile) {
@@ -774,7 +776,8 @@ internal object PhoneSkillScriptCompiler {
                 unsafe = failure
                 continue
             }
-            return if (required == null || candidate == facts.observedExpect) projected
+            return if (required == null) projected
+                else if (alreadyRequired(facts.observedExpect, candidate)) required
                 else mapOf("all" to listOf(required, projected))
         }
         // An unusable observed fact is not evidence that an app-only wait is sufficient.
