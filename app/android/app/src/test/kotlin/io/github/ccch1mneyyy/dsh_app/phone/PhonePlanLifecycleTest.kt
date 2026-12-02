@@ -317,6 +317,8 @@ class PhonePlanLifecycleTest {
             val native = checkNotNull(output.nativePlanResult)
             assertEquals(PlanOutcome.TIMEOUT, native.outcome)
             assertEquals(1, native.stoppedAt)
+            assertEquals("这一步尚未开始执行就已超时。", native.message)
+            assertTrue(output.text.contains(checkNotNull(native.message)))
             assertSame(native, f.recorded.single().result)
             assertSame(native, f.finished.single())
             assertEquals(2, checks.get())
