@@ -4,6 +4,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
 import io.github.ccch1mneyyy.dsh_app.phone.benchmark.ModelStep
 import io.github.ccch1mneyyy.dsh_app.phone.benchmark.ScriptedPhoneModel
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillScriptCompiler
 import java.time.ZoneId
 import java.util.PriorityQueue
 import java.util.concurrent.atomic.AtomicLong
@@ -187,6 +188,7 @@ class PhoneLocalDismissTest {
                     return ActionResult(false, "Auxiliary target changed; no tap", before.snapshot)
                 }
                 waiting.current()?.request?.onBeforeDispatch?.invoke(before)
+                waiting.current()?.request?.onExistingDispatchCapture?.invoke(before)
                 waiting.current()?.request?.onDispatchObservation?.invoke(dispatchObservation(label, before))
                 actions += action
                 tapped += label
@@ -532,6 +534,27 @@ class PhoneLocalDismissTest {
             assertEquals(PlanOutcome.DONE, result.outcome)
             assertEquals(listOf("Continue", "Skip", "Ready"), f.tapped)
             assertEquals(listOf(false, true, false), f.driver.localDispatchFlags)
+        }
+    }
+
+    @Test fun aDismissalCannotReplaceTheOriginalActionsLearningBaseline() {
+        Fixture().use { f ->
+            val visibleResult = button("Observed result", 80)
+            f.afterTap = { label ->
+                f.driver.nodes = if (label == "Continue") popup() + visibleResult else listOf(visibleResult)
+            }
+            val step = mapOf("do" to "tap", "on" to mapOf("text" to "Continue"), "timeout_ms" to 1000)
+            val result = f.run(step)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(listOf("Continue", "Skip"), f.tapped)
+            assertEquals(true, result.steps.single().localActions.single().closed)
+            // The result was absent before Continue, but already present before the auxiliary Skip.
+            val expected = PlanCondition.Exists(PlanSelector.Literal(text = "Observed result", role = "button"))
+            assertEquals(expected, result.steps.single().observedPostconditions.first())
+            val prepared = PhoneSkillScriptCompiler.prepareRun(
+                PhonePlanParser.parse(mapOf("steps" to listOf(step))), result)
+            assertNull(prepared.record.rejection)
+            assertEquals(expected, checkNotNull(prepared.record.script).bind(emptyMap()).steps.single().expect)
         }
     }
 

@@ -1173,7 +1173,8 @@ class PhoneRuntimeCoreTest {
             f.run(tap("继续"))
             val result = checkNotNull(f.lastOutput!!.nativePlanResult)
             assertTrue(f.lastOutput!!.isError)
-            assertFalse(result.steps.single().completed)
+            assertNotEquals(PlanOutcome.DONE, result.outcome)
+            assertTrue(result.steps.single().completed) // An unsuccessful receipt was fully returned.
             assertTrue(result.steps.single().observedPostconditions.isEmpty())
             assertEquals(1, f.actions.size)
         }

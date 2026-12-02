@@ -1030,7 +1030,8 @@ class PhoneCore(
                 }
                 fun remainingWait() = wait.timeoutMs?.let { (it - result.waitMs).coerceAtLeast(0) }
                 fun nextWait(automatic: Boolean) = wait.copy(timeoutMs = remainingWait(), onBeforeDispatch = null,
-                    onDispatchObservation = null, onLocalAction = wait.onLocalAction.takeIf { automatic })
+                    onDispatchObservation = null, onExistingDispatchCapture = null,
+                    onLocalAction = wait.onLocalAction.takeIf { automatic })
                 while (result.outcome == PlanOutcome.DONE) {
                     interrupted()?.let { return result.copy(outcome = it.outcome, message = it.message, localActions = actions.toList()) }
                     val frame = result.frame ?: break
