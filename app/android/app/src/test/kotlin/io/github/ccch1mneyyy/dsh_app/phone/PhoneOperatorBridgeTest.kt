@@ -43,6 +43,7 @@ class PhoneOperatorBridgeTest {
         override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
             reads.incrementAndGet()
             val id = "${screen.prefix}1"
+            if (launches > 0) return ScreenSnapshot("s2", "屏幕 s2 · Maps\n[1] 地图", "Maps", openedForeground)
             return ScreenSnapshot(id, "屏幕 $id · Example\n[1] 公开屏幕", "Example", "example.app")
         }
         override fun target(screenId: String, elementId: Int) =
@@ -55,6 +56,8 @@ class PhoneOperatorBridgeTest {
     }
     private val drivers = PhoneScreen.entries.associateWith(::Driver)
     private var appLabel = "Maps"
+    private var launches = 0
+    private var openedForeground = "example.maps"
     private val env = object : PhoneEnv {
         override fun enabled() = true
         override fun policies() = policies
@@ -70,9 +73,17 @@ class PhoneOperatorBridgeTest {
         override fun zone(): ZoneId = ZoneId.of("UTC")
         override fun notifyFix(kind: String) {}
         override fun system(): SystemApi = java.lang.reflect.Proxy.newProxyInstance(
-            SystemApi::class.java.classLoader, arrayOf(SystemApi::class.java)) { _, method, _ ->
+            SystemApi::class.java.classLoader, arrayOf(SystemApi::class.java)) { _, method, args ->
                 when (method.name) {
                     "apps" -> listOf(AppEntry(appLabel, PhoneAppIdentity("example.maps", 42)))
+                    "prepareLaunch" -> Either.Right(object : SystemLaunch {
+                        override val target = SystemTarget.Known(args[0] as AppEntry)
+                    })
+                    "launch" -> {
+                        check((args[1] as PhoneTasks.SystemDispatch).commitStart())
+                        launches++
+                        SysResult(true, "opened", (args[0] as SystemLaunch).target)
+                    }
                     else -> error("unused system call: " + method.name)
                 }
             } as SystemApi
@@ -460,6 +471,53 @@ class PhoneOperatorBridgeTest {
         }
         assertNull(reply.get(3, TimeUnit.SECONDS))
         assertEquals(id, cancelled.get(3, TimeUnit.SECONDS))
+    }
+
+    @Test fun aCompletedOpenIsStillConfirmedAfterAbortDuringNativeCleanup() = stoppedOpen()
+
+    @Test fun aCompletedOpenIsStillConfirmedAtTheHardDeadline() = stoppedOpen(expire = true)
+
+    @Test fun anOpenWhoseDestinationWasNotSeenIsStillUnconfirmedAfterAbort() = stoppedOpen(wrong = true)
+
+    @Test fun anInterjectedOpenStillHandsBackTheNoticeAfterAbort() = stoppedOpen(interject = true)
+
+    private fun stoppedOpen(expire: Boolean = false, wrong: Boolean = false, interject: Boolean = false) {
+        val (work, reply) = startRun()
+        val id = invocation()
+        val record = sessions.all().single { it.sessionId == caller.sessionId }
+        if (wrong) openedForeground = "example.other"
+        val notice = "先停一下"
+        if (interject) record.tasks.interject(notice)
+        var intercepted = false
+        var deadlineReply: String? = null
+        afterSessionChanged = {
+            val event = record.core.log.last()
+            if (!intercepted && event?.tool == "open" && event.decision == "ok") {
+                intercepted = true
+                if (expire) {
+                    clock.addAndGet(PhoneCore.MAX_TOTAL_MS)
+                    deadlineReply = work.expire()
+                } else {
+                    assertTrue(bridge.abort(host, id))
+                }
+            }
+        }
+        val child = step(id, "open", mapOf("app" to "example.maps"))
+        val ordinary = reply.get(3, TimeUnit.SECONDS)
+        if (expire) assertNull(ordinary)
+        val parent = toolResult(deadlineReply ?: ordinary)
+        assertTrue(intercepted)
+        for (result in listOf(parent, child)) {
+            assertTrue(result.isError)
+            assertEquals(!wrong && !interject, "open → ok" in result.text)
+            assertEquals(wrong || interject, "在途步骤（结果未确认）：open" in result.text)
+            if (!wrong && !interject) assertTrue("屏幕 s2 · Maps" in result.text)
+            if (interject) assertTrue(notice in result.text)
+        }
+        assertTrue(step(id, "screen").isError)
+        assertEquals(1, launches)
+        assertEquals(2, reads.get())
+        assertEquals(0, actions.get())
     }
 
     @Test fun allowedAndDeniedStepsUseTheSameManagedOwnerAndExistingConfirmation() {

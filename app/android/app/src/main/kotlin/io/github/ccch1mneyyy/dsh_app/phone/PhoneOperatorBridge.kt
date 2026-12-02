@@ -226,7 +226,11 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             if (result == null) return
             activeStep = null
             val restricted = rememberReceiptMetadata(step.name, result)
-            if (terminal == null || restricted) {
+            // A cancelled invocation still reports its own completed launch. Never infer the destination from text.
+            val confirmedOpen = step.name == PhoneToolCatalog.OPEN && !result.isError &&
+                result.nativeInterjections.isEmpty() && result.openedPackage != null &&
+                result.openedPackage == step.arguments["app"]
+            if (terminal == null || restricted || confirmedOpen) {
                 activeName = null
                 rememberStep(step, result, restricted)
             }
