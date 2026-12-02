@@ -4,6 +4,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.PhoneTaskSessions
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlan
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlanResult
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanAction
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 
@@ -27,7 +28,9 @@ internal class PhoneSkillRuns(private val trace: PhoneTaskTrace) {
     class Repair internal constructor(val use: ScriptUse, val original: PhoneSkillScript,
         val apps: List<String>, val plans: List<PhoneSkillScriptCompiler.RunRecord>)
     private class RepairCandidate(val use: ScriptUse, val original: PhoneSkillScript, val apps: List<String>,
-        var plans: List<PhoneSkillScriptCompiler.PreparedRun>)
+        var plans: List<PhoneSkillScriptCompiler.PreparedRun>) {
+        var hasReplacementTap = false
+    }
     private data class Covered(val use: ScriptUse, val end: Int)
     private class Run {
         var owner: PhoneTasks.Owner? = null
@@ -158,7 +161,26 @@ internal class PhoneSkillRuns(private val trace: PhoneTaskTrace) {
                         prepared.record.rejection != null)) {
                     run.repair = null
                 } else {
-                    if (!first) candidate.plans = PhoneSkillScriptCompiler.appendPrepared(candidate.plans, prepared)
+                    if (!first) {
+                        candidate.plans = PhoneSkillScriptCompiler.appendPrepared(candidate.plans, prepared)
+                        val missed = candidate.original.bind(emptyMap()).steps.last().action as PlanAction.Tap
+                        val tapped = result.steps.any { actual ->
+                            (plan.steps[actual.step - 1].action as? PlanAction.Tap)?.long == missed.long &&
+                                actual.completed && !actual.skipped && actual.resolved != null
+                        }
+                        if (tapped && !candidate.hasReplacementTap) {
+                            val from = maxOf(checkNotNull(start), checkNotNull(candidate.use.end))
+                            val endCursor = checkNotNull(end)
+                            val auxiliary = result.steps.flatMap { it.localActions }.mapNotNull { it.traceIndex }.toSet()
+                            val kind = if (missed.long) PhoneTaskTrace.Action.LONG_TAP else PhoneTaskTrace.Action.TAP
+                            // Match this recovery call's actual action interval, never the replay prefix
+                            // or a local close dispatched while a read/wait was inspecting the page.
+                            candidate.hasReplacementTap = trace.snapshot(owner)?.steps?.withIndex()?.any { (index, step) ->
+                                index in from until endCursor && index !in auxiliary && step.action == kind &&
+                                    step.receipt == PhoneTaskTrace.Receipt.RETURNED_OK
+                            } == true
+                        }
+                    }
                     if (candidate.plans.any { it.record.rejection != null } ||
                         !PhoneSkillScriptCompiler.repairFits(candidate.original,
                             candidate.apps + candidate.use.read.name + candidate.use.read.fingerprint, run.plans, candidate.plans))
@@ -203,7 +225,7 @@ internal class PhoneSkillRuns(private val trace: PhoneTaskTrace) {
             val coveredPlans = run.planCoverage && run.pendingPlans == 0 && run.planCalls > 0 &&
                 run.plans.size == run.planCalls && run.planEnd == it.steps.size
             val repair = run.repair?.takeIf { candidate ->
-                coveredPlans && run.planCalls > 1 && run.scriptStarts == 1 && outcome == "ok" && it.canLearn &&
+                coveredPlans && run.planCalls > 1 && run.scriptStarts == 1 && outcome == "ok" && it.canLearn && candidate.hasReplacementTap &&
                     (it.steps.map { step -> step.packageName } +
                         candidate.plans.flatMap { plan -> plan.record.result.steps.map { step -> step.packageAfter } })
                         .all { pkg -> pkg != null && pkg in candidate.apps }

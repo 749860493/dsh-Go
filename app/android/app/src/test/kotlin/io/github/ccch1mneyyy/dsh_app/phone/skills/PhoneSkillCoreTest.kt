@@ -374,6 +374,62 @@ class PhoneSkillCoreTest {
         }
     }
 
+    @Test fun aReadOnlyRecoveryCannotUseThreePrefixActionsToReplaceTheMissingTap() {
+        RepairFixture(prefixCount = 3).use { f ->
+            val failed = f.invoke(mapOf("skill" to f.saved.document.name))
+            assertEquals(PlanOutcome.NOT_FOUND, failed.outcome)
+            assertEquals(4, failed.stoppedAt)
+            assertNull(failed.steps.last().resolved)
+            assertEquals(3, f.device.actions)
+            val read = f.invoke(mapOf("steps" to listOf(mapOf("do" to "read"))))
+            assertEquals(PlanOutcome.DONE, read.outcome)
+            assertEquals(3, f.device.actions)
+            assertEquals(listOf(0 to 3, 3 to 3), f.ranges)
+            val drained = f.drain()
+            assertTrue(drained.trace.canLearn)
+            assertTrue(drained.planCoverageComplete)
+            assertTrue(drained.replayOnly)
+            assertFalse(drained.hasNaturalUse)
+            val beforeFinish = listOf(f.device.actions.toLong(), f.device.screenReads.toLong(), f.clock.now, f.clock.waitMs)
+            assertTrue(f.finish(drained).isEmpty())
+            assertEquals(beforeFinish,
+                listOf(f.device.actions.toLong(), f.device.screenReads.toLong(), f.clock.now, f.clock.waitMs))
+            val saved = f.reopen().get(f.saved.document.name)
+            assertEquals(Json.write(f.script.toMap()), Json.write(saved.script))
+            assertEquals(1, PhoneSkillScript.parse(checkNotNull(saved.script)).revision)
+            assertEquals(f.saved.status.record("miss"), saved.status)
+            assertTrue(saved.history.isEmpty())
+            assertTrue(f.reopen().list().drafts.isEmpty())
+        }
+    }
+
+    @Test fun successfulRecoveryTapsStillQualifyWhenFollowedByARead() {
+        RepairFixture().use { f ->
+            assertEquals(PlanOutcome.NOT_FOUND, f.invoke(mapOf("skill" to f.saved.document.name)).outcome)
+            assertEquals(PlanOutcome.DONE, f.invoke(mapOf("steps" to f.recovery)).outcome)
+            assertEquals(PlanOutcome.DONE, f.invoke(mapOf("steps" to listOf(mapOf("do" to "read")))).outcome)
+            assertEquals(listOf(0 to 1, 1 to 3, 3 to 3), f.ranges)
+            val drained = f.drain()
+            assertTrue(drained.trace.canLearn)
+            assertTrue(drained.planCoverageComplete)
+            assertTrue(drained.hasNaturalUse)
+            val beforeFinish = listOf(f.device.actions.toLong(), f.device.screenReads.toLong(), f.clock.now, f.clock.waitMs)
+            assertTrue(f.finish(drained).isEmpty())
+            assertEquals(beforeFinish,
+                listOf(f.device.actions.toLong(), f.device.screenReads.toLong(), f.clock.now, f.clock.waitMs))
+            val saved = f.reopen().get(f.saved.document.name)
+            val repaired = PhoneSkillScript.parse(checkNotNull(saved.script))
+            assertEquals(2, repaired.revision)
+            assertEquals(f.script.steps.take(1), repaired.steps.take(1))
+            assertEquals(listOf("tap", "tap", "tap", "read"), repaired.bind(emptyMap()).steps.map { it.action.name })
+            assertEquals(3, f.device.actions)
+            assertEquals(3, f.calls.size) // Native plans, not provider/model requests.
+            assertEquals(f.saved.status.record("miss").record("ok"), saved.status)
+            assertEquals(1, saved.history.size)
+            assertTrue(f.reopen().list().drafts.isEmpty())
+        }
+    }
+
     @Test fun recoveryNeedsOneScriptCompleteCoverageAndSuccessfulTaskCompletion() {
         for (boundary in listOf("coverage", "second-script", "task-failed", "learning-disabled", "draft-disabled")) RepairFixture().use { f ->
             assertEquals(PlanOutcome.NOT_FOUND, f.invoke(mapOf("skill" to f.saved.document.name)).outcome)
@@ -475,7 +531,7 @@ class PhoneSkillCoreTest {
     }
 
     /** The device describes both executions. All results, tracing and scoring still come from Core. */
-    private class RepairFixture(prefix: Boolean = true) : AutoCloseable {
+    private class RepairFixture(prefix: Boolean = true, prefixCount: Int = if (prefix) 1 else 0) : AutoCloseable {
         private val folder = TemporaryFolder().apply { create() }
         val root = folder.newFolder("rootfs").also { File(it, "root/.dsh").mkdirs() }
         private val native = folder.newFolder("native")
@@ -493,20 +549,21 @@ class PhoneSkillCoreTest {
                     }))))
         fun tap(label: String, expect: Map<String, Any?> = mapOf("app" to DeviceFrame.PACKAGE)) =
             mapOf("do" to "tap", "on" to mapOf("view_id" to id(label)), "expect" to expect)
+        private val prefixLabels = List(prefixCount) { if (it == 0) "Start" else "Start${it + 1}" }
         val recovery = (if (prefix) listOf("First", "Second") else listOf("First", "Second", "Third")).mapIndexed { i, label ->
             tap(label, if (i == (if (prefix) 1 else 2)) mapOf("exists" to mapOf("view_id" to id("Complete")))
                 else mapOf("app" to DeviceFrame.PACKAGE))
         }
         val script = PhoneSkillScript.parse(mapOf("version" to 1, "revision" to 1,
             "parameters" to emptyList<Any>(), "apps" to listOf(mapOf("package" to DeviceFrame.PACKAGE)),
-            "steps" to (if (prefix) listOf(tap("Start")) else emptyList()) + tap("Missing")))
+            "steps" to prefixLabels.map { tap(it) } + tap("Missing")))
         val saved = store.accept(store.putDraft(PhoneSkillDocument("phone-navigation", "Navigation", "Open the destination",
             "When navigating", listOf(DeviceFrame.PACKAGE),
             PhoneSkillDocument.englishHeadings.mapValues { "Open the destination and check its page." }, true),
             PhoneSkillOrigin("chat", 1), script = script.toMap()).id)
         val clock = BenchmarkClock()
-        val initial = frame(if (prefix) "Start" else "First")
-        private val route = if (prefix) listOf("Start", "First", "Second", "Complete")
+        val initial = frame(prefixLabels.firstOrNull() ?: "First")
+        private val route = prefixLabels + if (prefix) listOf("First", "Second", "Complete")
             else listOf("First", "Second", "Third", "Complete")
         private val transitions = route.zipWithNext().map { (from, to) ->
             DeviceTransition(PhoneToolCatalog.TAP, id(from), frame(to), readyMs = 0, eventsMs = listOf(0))
@@ -519,6 +576,7 @@ class PhoneSkillCoreTest {
         val epoch = runs.start(owner, key.session, key.run)!!
         val worker = PhoneSkillPlanResolverTest.Worker(store)
         val calls = mutableListOf<PhonePlanResult>()
+        val ranges = mutableListOf<Pair<Int?, Int?>>()
         init {
             fixture.mainDriver = device
             runs.readSaved(key, listOf(saved), epoch)
@@ -527,6 +585,7 @@ class PhoneSkillCoreTest {
             }
             fixture.recordPlan = { actualOwner, plan, result, start, end ->
                 calls += result
+                ranges += start to end
                 runs.recordPlan(actualOwner, plan, result, start, end)
             }
         }
