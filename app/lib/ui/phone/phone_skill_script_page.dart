@@ -151,10 +151,12 @@ class PhoneSkillScriptPage extends ConsumerWidget {
       await ref.read(phoneSkillsProvider.notifier).removeScript(name);
       if (!context.mounted) return;
       showBriefNotice(context, l10n.phoneSkillScriptRemoved);
+      // Already left (possibly still animating out): nothing to close.
+      if (page == null || !page.isActive) return;
       // A rename sheet opened while removal ran sits above this page: close it, then the page.
       final navigator = Navigator.of(context);
-      navigator.popUntil((route) => route == page || route.isFirst);
-      if (page?.isCurrent ?? false) navigator.pop();
+      navigator.popUntil((route) => route == page);
+      navigator.pop();
     } on PhoneSkillException catch (e) {
       if (context.mounted) showBriefNotice(context, skillErrorText(context, e));
     }
