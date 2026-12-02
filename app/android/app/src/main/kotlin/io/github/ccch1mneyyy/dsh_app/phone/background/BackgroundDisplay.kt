@@ -559,7 +559,7 @@ class BackgroundDisplay internal constructor(
         when (action) {
             is PhoneAction.Tap -> {
                 request.putString(Proto.OP, Proto.OP_TAP)
-                if (runtimeWaits.current()?.request?.localDismissAction == true) putInt(Proto.LOCAL_DISMISS, 1)
+                if (runtimeWaits.current()?.request?.localDismissAction == true) request.putInt(Proto.LOCAL_DISMISS, 1)
                 request.putBoolean(Proto.LOCAL_VISUAL, true)
                 request.putInt(Proto.ELEMENT, action.elementId)
                 request.putBoolean(Proto.LONG, action.long)
