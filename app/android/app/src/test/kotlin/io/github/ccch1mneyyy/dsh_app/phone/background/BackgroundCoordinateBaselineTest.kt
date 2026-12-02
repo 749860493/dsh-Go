@@ -127,4 +127,50 @@ class BackgroundCoordinateBaselineTest {
         val extended = request + (Proto.COORDINATE_BEFORE to payload())
         assertNull(BackgroundCoordinateRequest.parse(extended.keys, extended::get))
     }
+
+    @Test fun passiveCoordinatesUseTheExistingBeforeCaptureWithoutAnActiveBaseline() {
+        val captured = frame("before injection")
+        var callbacks = 0
+        var decodes = 0
+        val wait = RuntimeWait({ 1000 }, onDispatchObservation = {
+            callbacks++
+            assertSame(captured, it)
+        })
+        BackgroundCoordinateBaseline.accept(wait, target, { payload() },
+            { values, key -> values[key] }, { decodes++; captured })
+        assertEquals(1, callbacks)
+        assertEquals(1, decodes)
+        assertNull(wait.onBeforeDispatch)
+    }
+
+    @Test fun activeAndPassiveCoordinatesShareOneValidatedCapture() {
+        val captured = frame("before injection")
+        var active: RuntimeFrame? = null
+        var passive: RuntimeFrame? = null
+        var decodes = 0
+        val wait = RuntimeWait({ 1000 }, onBeforeDispatch = { active = it },
+            onDispatchObservation = { passive = it })
+        BackgroundCoordinateBaseline.accept(wait, target, { payload() },
+            { values, key -> values[key] }, { decodes++; captured })
+        assertSame(captured, active)
+        assertSame(captured, passive)
+        assertEquals(1, decodes)
+        assertEquals(ConditionCheck.Pending, RuntimeConditions.check(PlanCondition.Changed, captured, active))
+    }
+
+    @Test fun partialCoordinateAttachmentsKeepBothConsumersUnknown() {
+        for (values in listOf(payload() + (Proto.TREE_COMPLETE to false),
+            payload() + (Proto.ELEMENT_OVERFLOW to 1), payload() - Proto.SECURE)) {
+            var active: RuntimeFrame? = frame("stale active")
+            var passive: RuntimeFrame? = frame("stale passive")
+            var callbacks = 0
+            val wait = RuntimeWait({ 1000 }, onBeforeDispatch = { active = it; callbacks++ },
+                onDispatchObservation = { passive = it; callbacks++ })
+            BackgroundCoordinateBaseline.accept(wait, target, { values },
+                { before, key -> before[key] }, { error("partial coordinate facts must not decode") })
+            assertEquals(2, callbacks)
+            assertNull(active)
+            assertNull(passive)
+        }
+    }
 }
