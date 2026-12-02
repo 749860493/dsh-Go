@@ -42,10 +42,14 @@ internal class PhoneSkillScriptReplay(private val store: PhoneSkillStore) {
             private val fingerprint: String,
             private val script: PhoneSkillScript,
             private val appsChanged: Boolean,
+            private val documentApps: List<String>,
         ) : Preparation {
             val readStamp = PhoneSkillReadStamp(name, fingerprint)
             private var settled = false
             private var finished: Reply.Finished? = null
+
+            fun prepareRepair(runs: PhoneSkillRuns, use: PhoneSkillRuns.ScriptUse?, result: PhonePlanResult) =
+                runs.prepareRepair(use, script, documentApps, plan, result)
 
             fun settle(result: PhonePlanResult): Reply.Finished {
                 finished?.let { return it }
@@ -137,7 +141,7 @@ internal class PhoneSkillScriptReplay(private val store: PhoneSkillStore) {
             current != null && (compiled.version != null && current.version != null && compiled.version != current.version ||
                 compiled.signature != null && current.signature != null && compiled.signature != current.signature)
         }
-        return Preparation.Ready(plan, store, name, saved.readFingerprint, script, changed)
+        return Preparation.Ready(plan, store, name, saved.readFingerprint, script, changed, saved.document.apps)
     }
 
     /** Synchronous fixture adapter; the native resolvePlanSkill ABI leaves execution to core. */
