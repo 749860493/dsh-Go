@@ -361,7 +361,7 @@ class PhonePlanLifecycleTest {
         }
     }
 
-    private enum class Interruption { DEADLINE, EARLY_EXPIRY, EARLY_EXPIRY_DELAYED, EARLY_EXPIRY_REPEATED, CALLER }
+    private enum class Interruption { DEADLINE, EARLY_EXPIRY, EARLY_EXPIRY_DELAYED, EARLY_EXPIRY_REPEATED, CALLER, CALLER_DELAYED }
 
     private fun interruptedAdmissionKeepsItsTerminalUntilDrain(interruption: Interruption) {
         Fixture(recordCalls = true).use { f ->
@@ -407,6 +407,11 @@ class PhonePlanLifecycleTest {
                     // Keep the runner's classification clock behind this controlled boundary.
                     f.time.set(f.sessions.deadlineMs(admission) + 1)
                     if (interruption == Interruption.EARLY_EXPIRY_REPEATED) f.sessions.expire(admission)
+                } else if (interruption == Interruption.CALLER_DELAYED) synchronized(f.clockLock) {
+                    assertTrue(f.sessions.remainingMs(admission) > 0)
+                    checkNotNull(runner.get()).interrupt()
+                    // Cancellation precedes the deadline; classification resumes only after it.
+                    f.time.set(f.sessions.deadlineMs(admission) + 1)
                 } else {
                     assertTrue(f.sessions.remainingMs(admission) > 0)
                     checkNotNull(runner.get()).interrupt()
@@ -455,6 +460,10 @@ class PhonePlanLifecycleTest {
 
     @Test fun ordinaryCallerInterruptionBeforeDeadlineKeepsStoppedAfterLateDrain() {
         interruptedAdmissionKeepsItsTerminalUntilDrain(Interruption.CALLER)
+    }
+
+    @Test fun callerInterruptionClassifiedAfterDeadlineStillKeepsStopped() {
+        interruptedAdmissionKeepsItsTerminalUntilDrain(Interruption.CALLER_DELAYED)
     }
 
     @Test fun earlyAdmissionExpiryKeepsStoppedUntilAndAfterTheActualDeadline() {
