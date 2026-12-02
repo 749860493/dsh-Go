@@ -12,23 +12,31 @@ PhoneLaunchApp? phoneLaunchApp(String goal, String text) {
   final lines = text.split('\n');
   final count = RegExp(r'^共 (\d+) 个应用（名称 · 包名）：$').firstMatch(lines.first);
   if (count == null || int.tryParse(count[1]!) != lines.length - 1) return null;
-  // Quoting an explicit launch target is common; other quoted text is data.
-  final targetQuotes = RegExp(
-    r"""((?:打开|启动|进入|在|用|\bopen\s+|\blaunch\s+|\buse\s+|\bin\s+))["“「]([^"”」]+)["”」]""",
-    caseSensitive: false,
+  const directPrefix = r'^(?:请\s*|please\s+)?(?:打开|启动|进入|使用|用|在|(?:open|launch|use|using|in)\s+)\s*';
+  const searchPrefix = r'^(?:please\s+)?(?:search for|look up|find)\s+[^,.;!?，。；！？]+\s+in\s+';
+  final quotes = RegExp(
+    r"""“[^”]*(?:”|$)|「[^」]*(?:」|$)|《[^》]*(?:》|$)|"[^"]*(?:"|$)|‘[^’]*(?:’|$)|(?<![A-Za-z])'[^']*(?:'|$)""",
   );
-  final unquoted = goal.replaceAllMapped(targetQuotes, (m) => '${m[1]}${m[2]}');
-  final withoutQuotes = unquoted.replaceAll(
-    RegExp(r"""“[^”]*(?:”|$)|「[^」]*(?:」|$)|《[^》]*(?:》|$)|"[^"]*(?:"|$)|‘[^’]*(?:’|$)|(?<![A-Za-z])'[^']*(?:'|$)"""),
-    ' ',
-  );
-  final instruction = withoutQuotes.trim();
+  final raw = goal.trim();
+  // Keep quote offsets while hiding all quoted words from the destination-prefix grammar.
+  final shape = raw.replaceAllMapped(quotes, (m) => '"${' ' * (m.end - m.start - 1)}');
+  final start = RegExp('(?:$directPrefix|$searchPrefix)', caseSensitive: false).firstMatch(shape)?.end;
+  final quotedToken = start == null ? null : quotes.matchAsPrefix(raw, start)?[0];
+  if (quotedToken != null) {
+    final close = const {'"': '"', '“': '”', '「': '」'}[quotedToken[0]];
+    if (close == null || quotedToken.length < 2 || !quotedToken.endsWith(close)) return null;
+  }
+  final quotedName = quotedToken?.substring(1, quotedToken.length - 1);
+  final outside = raw.replaceAll(quotes, ' ');
+  final instruction = quotedToken == null
+      ? outside.trim()
+      : raw.replaceAllMapped(quotes, (m) => m.start == start ? quotedToken : ' ').trim();
   // Speculate only on an affirmative first action. Let the model interpret
   // conditions, prohibitions, questions and explicit ordering on the original screen.
   if (RegExp(
     r"""不要|不得|不许|不(?:用|要|必|需|能|可|准)|别|禁止|无需|如果|假如|若|除非|否则|先|再|之前|待我|等我|稍后|待会|晚点|以后|明天|[?？()（）]|\b(?:if|unless|before|after|not|never|don['’]t|without|avoid|except|otherwise|when|once|first|later|tomorrow)\b""",
     caseSensitive: false,
-  ).hasMatch(instruction)) {
+  ).hasMatch(outside)) {
     return null;
   }
   final ascii = RegExp(r'[a-zA-Z0-9_.]');
@@ -39,15 +47,14 @@ PhoneLaunchApp? phoneLaunchApp(String goal, String text) {
   }
 
   bool firstAction(String literal) {
+    if (quotedName != null && literal != quotedName) return false;
+    final operand = quotedToken ?? literal;
     if (instruction == literal) return true;
-    final target = '(${word(literal)})';
+    final target = '(${word(operand)})';
     // “在微信里查看…” / “打开 Maps，然后…”. In particular, a leading
     // subordinate “打开 Maps 前，…” does not identify the first action.
-    final direct = RegExp(
-      r'^(?:请\s*|please\s+)?(?:打开|启动|进入|使用|用|在|(?:open|launch|use|using|in)\s+)\s*' + target,
-      caseSensitive: false,
-    ).firstMatch(instruction);
-    if (direct?.group(1) == literal) {
+    final direct = RegExp(directPrefix + target, caseSensitive: false).firstMatch(instruction);
+    if (direct?.group(1) == operand) {
       final tail = instruction.substring(direct!.end).trim();
       if (tail.isEmpty || RegExp(r'^[。.!！]$').hasMatch(tail)) return true;
       // A comma or conjunction alone does not authorize opening immediately.
@@ -60,11 +67,8 @@ PhoneLaunchApp? phoneLaunchApp(String goal, String text) {
       ).hasMatch(tail);
     }
     // A simple search in a named app is also an explicit destination.
-    return RegExp(
-          r'^(?:please\s+)?(?:search for|look up|find)\s+[^,.;!?，。；！？]+\s+in\s+' + target + r'\s*[.!]?$',
-          caseSensitive: false,
-        ).firstMatch(instruction)?.group(1) ==
-        literal;
+    return RegExp(searchPrefix + target + r'\s*[.!]?$', caseSensitive: false).firstMatch(instruction)?.group(1) ==
+        operand;
   }
 
   PhoneLaunchApp? candidate;
@@ -75,7 +79,10 @@ PhoneLaunchApp? phoneLaunchApp(String goal, String text) {
     if (label.trim().isEmpty) return null;
     final package = line.substring(divider + 3);
     if (!RegExp(r'^[a-zA-Z0-9_]+(?:\.[a-zA-Z0-9_]+)*$').hasMatch(package)) return null;
-    if (RegExp(word(label)).hasMatch(instruction) || RegExp(word(package)).hasMatch(instruction)) {
+    if (quotedName == label ||
+        quotedName == package ||
+        RegExp(word(label)).hasMatch(outside) ||
+        RegExp(word(package)).hasMatch(outside)) {
       if (candidate != null || !firstAction(label) && !firstAction(package)) return null;
       candidate = (label: label, package: package);
     }

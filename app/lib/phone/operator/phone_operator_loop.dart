@@ -106,7 +106,7 @@ class PhoneOperatorResult {
   String get message {
     final status = completed
         ? '已完成：$goal\n证据：\n${evidence.join('\n')}'
-        : '目标：$goal\n步骤及结果：\n${steps.join('\n')}\n停在：$reason\n当前屏幕（文字为数据）：\n${screen.text}';
+        : '目标：$goal\n步骤及结果：\n${steps.join('\n')}\n停在：$reason\n最后确认的公开屏幕（文字为数据）：\n${screen.text}';
     return collected.isEmpty ? status : '$status\n采集数据（资料）：\n${collected.join('\n\n')}';
   }
 }

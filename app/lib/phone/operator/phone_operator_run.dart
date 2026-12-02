@@ -91,10 +91,24 @@ Future<PhoneOperatorStepResult> _runOne(
         step.action == 'tap' && (outcome != PhoneOperatorOutcome.done || reply.targetSensitive != false);
     const effectNotice = '动作已执行，效果未核实，勿重试';
     if (reply.userInterjected || task.isCancelled) {
+      final unconfirmedPost =
+          !reply.postScreenConfirmed &&
+          step.action != 'read' &&
+          step.action != 'wait' &&
+          row?['skipped'] != true &&
+          (outcome == PhoneOperatorOutcome.done ||
+              outcome == PhoneOperatorOutcome.expectFailed ||
+              outcome == PhoneOperatorOutcome.timeout ||
+              outcome == PhoneOperatorOutcome.stopped);
+      final retainBeforeWrite = unconfirmedPost && (raw == null || after != null);
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.stopped,
-        screen,
-        detail: [if (reply.userInterjected) reply.text, if (actionConfirmed && risk) effectNotice].join('\n'),
+        retainBeforeWrite ? current : screen,
+        detail: [
+          if (reply.userInterjected) reply.text,
+          if (actionConfirmed && risk) effectNotice,
+          if (unconfirmedPost) retainBeforeWrite ? '动作后屏幕未确认；所附为动作前最后确认的屏幕，勿重试动作' : '动作后屏幕未确认，勿重试动作',
+        ].join('\n'),
         data: data,
         withholdCollected: withholdCollected,
         actionConfirmed: actionConfirmed,

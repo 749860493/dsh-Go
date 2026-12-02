@@ -510,6 +510,55 @@ class PhoneOperatorBridgeTest {
         assertEquals(id, cancelled.get(3, TimeUnit.SECONDS))
     }
 
+    @Test fun aDirectTapReceiptIsReconciledBeforeReturningTheAbortedCall() =
+        stoppedDirectTap(Decision.ALLOW_ONCE, postFrame = true)
+
+    @Test fun aDirectTapWithoutAConfirmedPostScreenKeepsOnlyItsExecutionAtTheDeadline() =
+        stoppedDirectTap(Decision.ALLOW_ONCE, postFrame = false)
+
+    @Test fun aDeniedDirectTapIsNotReportedAsExecutedWhenTheCallStops() =
+        stoppedDirectTap(Decision.DENY, postFrame = true)
+
+    private fun stoppedDirectTap(answer: Decision, postFrame: Boolean) {
+        val (work, reply) = startRun()
+        val id = invocation()
+        val record = sessions.all().single { it.sessionId == caller.sessionId }
+        drivers.getValue(PhoneScreen.MAIN).reportPostFrame = postFrame
+        decision = answer
+        var stopped = false
+        var expired: String? = null
+        afterSessionChanged = {
+            if (!stopped && record.core.log.last()?.tool == "tap") {
+                stopped = true
+                if (postFrame) assertTrue(bridge.abort(host, id))
+                else {
+                    clock.addAndGet(PhoneCore.MAX_TOTAL_MS)
+                    expired = work.expire()
+                }
+            }
+        }
+        val child = step(id, "tap", mapOf("screen" to "s1", "id" to 1))
+        val parent = toolResult(expired ?: reply.get(3, TimeUnit.SECONDS))
+        val executed = answer == Decision.ALLOW_ONCE
+        assertTrue(stopped)
+        assertEquals(1, confirms.get())
+        assertEquals(if (executed) 1 else 0, actions.get())
+        for (output in listOf(parent, child)) {
+            assertTrue(output.isError)
+            assertNull(output.nativePlanResult)
+            val rows = output.text.substringAfter("步骤及结果：").lineSequence()
+            assertEquals(output.text, if (executed) 1 else 0, rows.count { it.startsWith("tap → 已执行") })
+            if (executed) {
+                assertFalse(output.text.contains("在途步骤"))
+                assertEquals(!postFrame, output.text.contains("后屏未确认"))
+                assertEquals(postFrame, output.text.contains("[2] 已保存"))
+            }
+        }
+        assertTrue(step(id, "screen").isError)
+        assertEquals(1, reads.get())
+        if (expired != null) assertNull(reply.get(3, TimeUnit.SECONDS))
+    }
+
     @Test fun aCompletedOpenIsStillConfirmedAfterAbortDuringNativeCleanup() = stoppedOpen()
 
     @Test fun aCompletedOpenIsStillConfirmedAtTheHardDeadline() = stoppedOpen(expire = true)
