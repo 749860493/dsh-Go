@@ -26877,7 +26877,7 @@ abstract class L10n {
   /// No description provided for @phoneOperatorModelHint.
   ///
   /// In zh, this message translates to:
-  /// **'手机上的每一步由它来定，不开思考。选一个快的模型，操作会更快。'**
+  /// **'手机上的每一步由它来定，思考开到最低。选一个快的模型，操作会更快。'**
   String get phoneOperatorModelHint;
 
   /// No description provided for @phoneSelfCheckTechnicalDetails.

@@ -14427,7 +14427,7 @@ class L10nZh extends L10n {
   String get phoneOperatorModelTitle => '操控用的模型';
 
   @override
-  String get phoneOperatorModelHint => '手机上的每一步由它来定，不开思考。选一个快的模型，操作会更快。';
+  String get phoneOperatorModelHint => '手机上的每一步由它来定，思考开到最低。选一个快的模型，操作会更快。';
 
   @override
   String get phoneSelfCheckTechnicalDetails => '技术详情';

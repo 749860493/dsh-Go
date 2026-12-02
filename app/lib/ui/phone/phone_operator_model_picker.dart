@@ -27,7 +27,7 @@ class PhoneOperatorModelPicker extends ConsumerWidget {
     return ListPageRow(
       icon: AppIcons.model,
       title: l10n.phoneOperatorModelTitle,
-      subtitle: [selected?.model ?? l10n.engineFieldFollowChat, l10n.botsEffortOff].join(l10n.viewListSeparator),
+      subtitle: selected?.model ?? l10n.engineFieldFollowChat,
       onTap: preference.isLoading ? null : () => _pick(context, ref, selected),
     );
   }

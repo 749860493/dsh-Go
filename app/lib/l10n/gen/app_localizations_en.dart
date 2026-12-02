@@ -15237,7 +15237,7 @@ class L10nEn extends L10n {
 
   @override
   String get phoneOperatorModelHint =>
-      'This model decides each step on the phone, with thinking off. A fast model makes phone tasks faster.';
+      'This model decides each step on the phone, with thinking at its lowest. A fast model makes phone tasks faster.';
 
   @override
   String get phoneSelfCheckTechnicalDetails => 'Technical details';
