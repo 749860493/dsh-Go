@@ -135,3 +135,21 @@ Refinement requires another actual run with --suite points --point MAIN_MS:FAST_
 For example, --point 200:150 is merely a new input, not evidence that 150 is near a boundary.
 State measured endpoints and resolution; do not extrapolate real-phone thresholds from
 one fixed trajectory.
+
+## 63-point refinement of the measured coarse grid
+
+The [first coarse-grid CI job](https://github.com/ccch1mneyyy/dsh-Go/actions/runs/46843840007/job/143332909802) actually ran 34 parameter points and the legacy control. Its checkout was `91c58c77abd534f93cf78f81ee33a19f809b2036`, merging main `59fe5353` with `aaf9e423`, with tree `16fa9cb7d4efdb78c7632ed20eb64eaa4a6118cf`. This batch uses the existing `--suite points` entry point to divide each of six measured sign-change intervals into ten equal parts:
+
+| Fixed M (ms) | Measured coarse F interval against run (ms) | Measured coarse F interval against individual calls (ms) | This batch's F step (ms) | Unique points |
+|---:|---:|---:|---:|---:|
+| 2000 | 500–1000 | 1000–1500 | 50 | 21 |
+| 5000 | 1250–2500 | 2500–3750 | 125 | 21 |
+| 8000 | 2000–4000 | 4000–6000 | 200 | 21 |
+
+Each shared interval endpoint runs once, giving 63 points: nine previously measured endpoints rerun in this batch and 54 new inputs. The F/M sampling interval is 2.5 percentage points in all three groups. All eight M=200 coarse points were ineligible because original goals failed. Their failure records remain intact; this batch does not refine them.
+
+Every point still executes the fixed 24 cases. The two baselines for each M are cached only within this batch; legacy and the persistent-Loading negative control run again. The original four-recovery limit, failure and unknown semantics, model scripts, and goal assertions remain unchanged. Results report adjacent valid measured sign-change intervals and observed ties, not continuous roots or a globally unique boundary.
+
+The existing 25-minute job limit remains. Coarse-grid wall time informs scheduling only, not performance results for the refinement points. Before comparison, verify that the new CI's actual production sources, fixtures, oracle, and helpers match the coarse checkout above; report any changed version separately.
+
+At the time this record was written, the 63-point refinement had not run (NOT_RUN). See the [PR's CI records](https://github.com/ccch1mneyyy/dsh-Go/pull/2516/checks) for current execution status and raw results.

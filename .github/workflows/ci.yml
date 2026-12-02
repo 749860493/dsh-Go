@@ -606,9 +606,17 @@ jobs:
               "-s", "tooling/phone_task_benchmark", "-p", "test_*.py"])
           run("dart-build", [sys.executable, "tooling/phone_task_benchmark/build.py",
               "--part", "dart", "--packages", "app/.dart_tool/package_config.json", "--out", str(build)])
-          run("coarse-matrix", [sys.executable, "tooling/phone_task_benchmark/delay_sensitivity.py",
+          refinement_points = [
+              (main_ms, fast_ms)
+              for main_ms, first_ms, last_ms, step_ms in (
+                  (2000, 500, 1500, 50), (5000, 1250, 3750, 125), (8000, 2000, 6000, 200))
+              for fast_ms in range(first_ms, last_ms + 1, step_ms)
+          ]
+          run("refinement-matrix", [sys.executable, "tooling/phone_task_benchmark/delay_sensitivity.py",
               "--build", str(build), "--native-classpath", str(metadata_path),
-              "--out", "app/build/reports/phone-task", "--suite", "coarse"])
+              "--out", "app/build/reports/phone-task", "--suite", "points",
+              *[item for main_ms, fast_ms in refinement_points
+                for item in ("--point", f"{main_ms}:{fast_ms}")]])
           PY
       - name: Simulated phone counters
         if: always()
