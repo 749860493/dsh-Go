@@ -249,8 +249,7 @@ class PhoneSkillPreparedRunTest {
         val target = PlanSelector.Literal(text = echo, viewId = "example:id/result", role = "button")
         val tap = prepare(PlanAction.Tap(target), target, PlanCondition.Exists(target))
         for (records in listOf(append(typed(value), tap), append(tap, typed(value)))) {
-            val script = ready(records)
-            val plan = script.bind(mapOf(script.parameters.single().name to "replacement"))
+            val plan = ready(records).let { it.bind(mapOf(it.parameters.single().name to "replacement")) }
             val step = plan.steps.single { it.action is PlanAction.Tap }
             val cleaned = target.copy(text = null)
             assertEquals(cleaned, (step.action as PlanAction.Tap).on)
