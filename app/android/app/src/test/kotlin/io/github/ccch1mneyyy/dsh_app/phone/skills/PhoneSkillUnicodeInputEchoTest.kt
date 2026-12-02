@@ -4,6 +4,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
+import java.net.URLEncoder
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -260,6 +261,35 @@ class PhoneSkillUnicodeInputEchoTest {
             assertEquals("first-new", (plan.steps[0].action as PlanAction.Type).text)
             assertEquals("second-new", (plan.steps[1].action as PlanAction.Type).text)
             assertEquals(unrelated, (plan.steps[2].action as PlanAction.Tap).on)
+        }
+    }
+
+    @Test fun longUnrelatedConditionsRemainCompilableWithClippedInputs() {
+        val value = "orchard path ".repeat(30).trim()
+        val unrelated = "z".repeat(1500)
+        val calls = listOf(typed(value), tap(status, equals(otherInput, unrelated)))
+        for (legacy in listOf(false, true)) {
+            val script = ready(calls, legacy)
+            val plan = script.bind(script.parameters.associate { it.name to "replacement" })
+            assertEquals(PlanCondition.TextEquals(otherInput, unrelated), plan.steps.last().expect)
+        }
+    }
+
+    @Test fun clippedAndEncodedEchoesAreFoundInsideLargerLabels() {
+        val value = "orchard path ".repeat(30).trim()
+        for (cap in listOf(ScreenFormat.LABEL_CAP, ScreenFormat.FULL_CAP)) {
+            val clipped = ScreenFormat.clip(value, cap)
+            val encoded = URLEncoder.encode(clipped, Charsets.UTF_8.name())
+            for (echo in listOf(clipped, encoded, encoded.replace("+", "%20").lowercase())) {
+                val target = status.copy(text = "Saved $echo yesterday")
+                val calls = listOf(typed(value), tap(target))
+                for (legacy in listOf(false, true)) {
+                    val script = ready(calls, legacy)
+                    val plan = script.bind(script.parameters.associate { it.name to "replacement" })
+                    assertEquals(status, (plan.steps.last().action as PlanAction.Tap).on)
+                    assertFalse(Json.write(script.toMap()).contains(echo))
+                }
+            }
         }
     }
 }
