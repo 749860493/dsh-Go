@@ -149,7 +149,10 @@ internal object PhoneSkillScriptCompiler {
                         }
                         is PlanAction.Key -> put("key", action.key.name.lowercase())
                         is PlanAction.Wait -> put("until", conditionMap(actual.satisfiedUntil ?: action.until))
-                        is PlanAction.Collect -> { put("on", on(action.on)!!); put("max_pages", action.maxPages) }
+                        is PlanAction.Collect -> {
+                            put("on", on(action.on)!!); put("max_pages", action.maxPages)
+                            action.until?.let { put("until", it) }
+                        }
                         PlanAction.Read -> Unit
                     }
                     val observed = facts.observedExpect ?: facts.foregroundPackage?.let(PlanCondition::App)
@@ -256,7 +259,7 @@ internal object PhoneSkillScriptCompiler {
             action = step.action.takeIf { it in ACTIONS } ?: "unknown", resolved = null,
             textParameter = if (plan.steps.getOrNull(step.step - 1)?.action is PlanAction.Type) "input_${step.step}" else null,
             output = null, packageAfter = PhoneTaskTrace.safePackage(step.packageAfter), satisfiedExpect = null, inputLabel = null,
-            satisfiedUntil = null,
+            satisfiedUntil = null, localActions = emptyList(),
         ) }))
 
     private fun literal(selector: PlanSelector): Map<String, Any?> {
@@ -354,7 +357,8 @@ internal object PhoneSkillScriptCompiler {
             val step = objectMap(raw)
             step.mapValues { (key, value) -> when (key) {
                 "on" -> selector(value, actionTarget = step["do"] == "tap" || step["do"] == "type")
-                "until", "expect" -> condition(value)
+                "until" -> if (step["do"] == "collect") text(value) else condition(value)
+                "expect" -> condition(value)
                 else -> value
             } }
         }
@@ -632,6 +636,11 @@ internal object PhoneSkillScriptCompiler {
                 is PlanAction.Collect -> {
                     step["on"] = selector(on(row, action.on)!!)
                     step["max_pages"] = action.maxPages
+                    action.until?.let { value ->
+                        val parameter = exact(value)
+                        if (parameter == null && containsPrivate(value)) reject(Reason.PRIVATE_LITERAL)
+                        step["until"] = parameter?.let(::reference) ?: value
+                    }
                 }
                 PlanAction.Read -> Unit
             }
