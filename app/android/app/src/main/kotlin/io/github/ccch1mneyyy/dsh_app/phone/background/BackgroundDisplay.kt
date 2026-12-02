@@ -788,7 +788,10 @@ class BackgroundDisplay internal constructor(
             // OCR and coordinate evidence must belong to the selected final frame, not the
             // peer's immediate post-action attachment. Private samples publish no ids/tokens.
             val selected = runtimePostRead(after?.takeIf { it.get(Proto.OK) == true } ?: response,
-                pixels = read.requested) ?: return null
+                pixels = read.requested) ?: run {
+                    clearSnapshot()
+                    return null
+                }
             val target = shownApp(selected) ?: return publishEmptySnapshot(selected)
             val local = readLocalText(selected, target, read.epoch, read.started)
             return ocrSnapshot(selected, target, true, false, local, read.epoch)
