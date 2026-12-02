@@ -161,9 +161,12 @@ Future<PhoneOperatorResult> runPhoneOperator({
           launch == null
               ? plan
               : launch.guard(plan, round, (result) {
+                  // OPEN reuses the launch baseline if it could not observe a new screen.
+                  final reusedBaseline = identical(result.screen, initialScreen) && !result.withholdCollected;
                   context.record(
                     'open ${launch.app.package} → ${result.outcome.name} ${result.detail}'.trimRight(),
-                    result.screen,
+                    reusedBaseline ? context.current : result.screen,
+                    withholdCollected: result.withholdCollected,
                   );
                   if (result.outcome == PhoneOperatorOutcome.stopped && result.detail.isNotEmpty) {
                     openStopNotice = result.detail;
