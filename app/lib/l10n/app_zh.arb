@@ -8846,6 +8846,33 @@
   "phoneSkillKeyBack": "返回键",
   "phoneSkillKeyHome": "主页键",
   "phoneSkillKeyEnter": "回车",
+  "phoneSkillConditionGroup": "（{text}）",
+  "@phoneSkillConditionGroup": {
+    "placeholders": {
+      "text": {
+        "type": "String"
+      }
+    }
+  },
+  "phoneSkillStepPageCap": "，最多翻 {pages} 页",
+  "@phoneSkillStepPageCap": {
+    "placeholders": {
+      "pages": {
+        "type": "int"
+      }
+    }
+  },
+  "phoneSkillStepScrollIn": "在{target}里向{dir}滑",
+  "@phoneSkillStepScrollIn": {
+    "placeholders": {
+      "target": {
+        "type": "String"
+      },
+      "dir": {
+        "type": "String"
+      }
+    }
+  },
   "phoneModeTitle": "选择确认方式",
   "phoneModeMessage": "随时可在设置里更改",
   "phoneModeAsk": "关键步骤先问我",

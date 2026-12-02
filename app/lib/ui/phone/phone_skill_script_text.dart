@@ -30,17 +30,24 @@ class ScriptStepText {
         final typed = on is Map ? l10n.phoneSkillStepType(target(on), text) : l10n.phoneSkillStepTypeFocused(text);
         return step['submit'] == true ? '$typed${l10n.phoneSkillStepSubmit}' : typed;
       case 'scroll':
-        return l10n.phoneSkillStepScroll(_direction(step['dir']));
+        final dir = _direction(step['dir']);
+        return on is Map ? l10n.phoneSkillStepScrollIn(target(on), dir) : l10n.phoneSkillStepScroll(dir);
       case 'key':
         return l10n.phoneSkillStepKey(_key(step['key']));
       case 'wait':
         final until = step['until'];
         return l10n.phoneSkillStepWait(until is Map ? condition(until) : l10n.phoneSkillConditionChanged);
       case 'collect':
-        final until = step['until'];
-        return until == null
+        // A blank stop text is no stop text; the page cap always applies.
+        final until = switch (step['until']) {
+          final String text when text.trim().isEmpty => null,
+          final value => value,
+        };
+        final collect = until == null
             ? l10n.phoneSkillStepCollect(target(on))
             : l10n.phoneSkillStepCollectUntil(target(on), _value(until));
+        final pages = step['max_pages'];
+        return pages is int ? '$collect${l10n.phoneSkillStepPageCap(pages)}' : collect;
       case 'read':
         return l10n.phoneSkillStepRead;
       default:
@@ -56,9 +63,16 @@ class ScriptStepText {
     if (raw['text_equals'] case final Map equals) {
       return l10n.phoneSkillConditionTextEquals(target(equals['on']), _value(equals['text']));
     }
-    if (raw['any'] case final List any) return any.whereType<Map>().map(condition).join(l10n.phoneSkillConditionOr);
-    if (raw['all'] case final List all) return all.whereType<Map>().map(condition).join(l10n.phoneSkillConditionAnd);
+    if (raw['any'] case final List any) return any.whereType<Map>().map(_part).join(l10n.phoneSkillConditionOr);
+    if (raw['all'] case final List all) return all.whereType<Map>().map(_part).join(l10n.phoneSkillConditionAnd);
     return '$raw';
+  }
+
+  /// A nested any/all inside another one, grouped so "A and (B or C)" keeps its meaning.
+  String _part(Map<Object?, Object?> raw) {
+    final text = condition(raw);
+    final group = raw['any'] ?? raw['all'];
+    return group is List && group.length > 1 ? l10n.phoneSkillConditionGroup(text) : text;
   }
 
   String target(Object? raw) {

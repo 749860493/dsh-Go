@@ -16119,6 +16119,27 @@ class L10nEn extends L10n {
   String get phoneSkillKeyEnter => 'Enter';
 
   @override
+  String phoneSkillConditionGroup(String text) {
+    return '($text)';
+  }
+
+  @override
+  String phoneSkillStepPageCap(int pages) {
+    String _temp0 = intl.Intl.pluralLogic(
+      pages,
+      locale: localeName,
+      other: ', up to $pages pages',
+      one: ', up to 1 page',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String phoneSkillStepScrollIn(String target, String dir) {
+    return 'Scroll $dir in $target';
+  }
+
+  @override
   String get phoneModeTitle => 'How DSH confirms';
 
   @override

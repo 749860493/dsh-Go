@@ -15261,6 +15261,21 @@ class L10nZh extends L10n {
   String get phoneSkillKeyEnter => '回车';
 
   @override
+  String phoneSkillConditionGroup(String text) {
+    return '（$text）';
+  }
+
+  @override
+  String phoneSkillStepPageCap(int pages) {
+    return '，最多翻 $pages 页';
+  }
+
+  @override
+  String phoneSkillStepScrollIn(String target, String dir) {
+    return '在$target里向$dir滑';
+  }
+
+  @override
   String get phoneModeTitle => '选择确认方式';
 
   @override

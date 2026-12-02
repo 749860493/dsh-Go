@@ -28176,6 +28176,24 @@ abstract class L10n {
   /// **'回车'**
   String get phoneSkillKeyEnter;
 
+  /// No description provided for @phoneSkillConditionGroup.
+  ///
+  /// In zh, this message translates to:
+  /// **'（{text}）'**
+  String phoneSkillConditionGroup(String text);
+
+  /// No description provided for @phoneSkillStepPageCap.
+  ///
+  /// In zh, this message translates to:
+  /// **'，最多翻 {pages} 页'**
+  String phoneSkillStepPageCap(int pages);
+
+  /// No description provided for @phoneSkillStepScrollIn.
+  ///
+  /// In zh, this message translates to:
+  /// **'在{target}里向{dir}滑'**
+  String phoneSkillStepScrollIn(String target, String dir);
+
   /// No description provided for @phoneModeTitle.
   ///
   /// In zh, this message translates to:

@@ -45,7 +45,8 @@ class PhoneSkillScriptPage extends ConsumerWidget {
               for (final parameter in script.parameters)
                 ListPageRow(
                   title: '〔${parameter.name}〕',
-                  subtitle: l10n.phoneSkillScriptParamFrom(parameter.label),
+                  // Without an observed field label the compiler stores the slot name; claim no field then.
+                  subtitle: parameter.label == parameter.name ? null : l10n.phoneSkillScriptParamFrom(parameter.label),
                   chevron: false,
                 ),
             ],

@@ -74,6 +74,41 @@ void main() {
       '采集列表里的内容，直到出现「结束」',
     );
     expect(
+      words.describe({
+        'do': 'collect',
+        'on': {'role': 'list'},
+        'max_pages': 3,
+        'until': '  ',
+      }).$1,
+      '采集列表里的内容，最多翻 3 页',
+    );
+    expect(
+      words.describe({
+        'do': 'scroll',
+        'dir': 'down',
+        'on': {'role': 'list'},
+      }).$1,
+      '在列表里向下滑',
+    );
+    expect(
+      words.condition({
+        'all': [
+          {
+            'exists': {'text': '订单'},
+          },
+          {
+            'any': [
+              {
+                'exists': {'text': '已支付'},
+              },
+              {'changed': true},
+            ],
+          },
+        ],
+      }),
+      '出现「订单」且（出现「已支付」或界面变化）',
+    );
+    expect(
       words.condition({
         'any': [
           {

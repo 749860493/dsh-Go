@@ -109,5 +109,8 @@
   "phoneSkillDirRight": "right",
   "phoneSkillKeyBack": "Back",
   "phoneSkillKeyHome": "Home",
-  "phoneSkillKeyEnter": "Enter"
+  "phoneSkillKeyEnter": "Enter",
+  "phoneSkillConditionGroup": "({text})",
+  "phoneSkillStepPageCap": "{pages, plural, =1{, up to 1 page} other{, up to {pages} pages}}",
+  "phoneSkillStepScrollIn": "Scroll {dir} in {target}"
 }
