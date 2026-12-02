@@ -255,13 +255,16 @@ Future<PhoneOperatorStepResult> _runOne(
     // Only the actual tap target classified by the native gate can exempt an acknowledged ordinary tap.
     if (risk && !(outcome == PhoneOperatorOutcome.notFound && matches && row['resolved'] == null)) {
       final condition = step.json['expect'];
-      // Only an acknowledged native plan may use a proven native index beside OCR.
-      // Passive legacy reads keep their existing absence boundary.
       var effectVerified = false;
       if (outcome == PhoneOperatorOutcome.done && condition is Map<String, Object?>) {
+        // The native index needs this direct gone to be false at the actual dispatch.
+        // A composite fact cannot establish when an individual branch became true.
+        final allowIndexedNativeGone =
+            actionConfirmed && reply.expectMetAtDispatch == false && condition.keys.single == 'gone';
         try {
-          effectVerified = _matches(condition, after, before, allowIndexedNativeGone: actionConfirmed) &&
-              _newExpectedState(condition, after, before, allowIndexedNativeGone: actionConfirmed);
+          effectVerified =
+              _matches(condition, after, before, allowIndexedNativeGone: allowIndexedNativeGone) &&
+              _newExpectedState(condition, after, before, allowIndexedNativeGone: allowIndexedNativeGone);
         } on _StepStop {
           // Native selectors may use attributes absent from the public frame.
           // That leaves the effect unverified without undoing the acknowledgement.

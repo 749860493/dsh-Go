@@ -421,8 +421,7 @@ bool _matches(Map<String, Object?> condition, _Frame frame, _Frame before, {bool
       _StepStop? undecided;
       for (final child in entry.value as List) {
         try {
-          if (_matches(child as Map<String, Object?>, frame, before, allowIndexedNativeGone: allowIndexedNativeGone) ==
-              any) {
+          if (_matches(child as Map<String, Object?>, frame, before) == any) {
             return any;
           }
         } on _StepStop catch (error) {
@@ -454,8 +453,7 @@ bool _newExpectedState(
   if (entry.key == 'all' || entry.key == 'any') {
     for (final child in (entry.value as List).cast<Map<String, Object?>>()) {
       try {
-        if (_matches(child, after, before, allowIndexedNativeGone: allowIndexedNativeGone) &&
-            _newExpectedState(child, after, before, allowIndexedNativeGone: allowIndexedNativeGone)) {
+        if (_matches(child, after, before) && _newExpectedState(child, after, before)) {
           return true;
         }
       } on _StepStop {
