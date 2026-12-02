@@ -602,13 +602,14 @@ class PhoneSkillCoreTest {
 
     @Test fun aNumberedRecoveryRegionMayAddObservedLocatorFields() {
         for (role in listOf(null, "list")) RepairFixture(regionRole = role, regionLabel = "Main actions").use { f ->
-            assertEquals(PlanOutcome.NOT_FOUND, f.invoke(mapOf("skill" to f.saved.document.name)).outcome)
-            val snapshot = f.device.observe(detail = false, image = false)
-            val screen = checkNotNull(f.device.runtimeFrame(snapshot.id)).formatted
+            val failed = f.invoke(mapOf("skill" to f.saved.document.name))
+            assertEquals(PlanOutcome.NOT_FOUND, failed.outcome)
+            val screenId = checkNotNull(Regex("^屏幕 ([sb][0-9]+)").find(checkNotNull(failed.screen))).groupValues[1]
+            val screen = checkNotNull(f.device.runtimeFrame(screenId)).formatted
             val region = screen.elements.single { it.viewId == f.id("main_actions") }
             val missed = f.script.bind(emptyMap()).steps.last()
             val wanted = (missed.action as PlanAction.Tap).on as PlanSelector.Literal
-            val numbered = wanted.copy(within = PlanSelector.Id(snapshot.id, region.id))
+            val numbered = wanted.copy(within = PlanSelector.Id(screenId, region.id))
             val steps = f.recovery.dropLast(1) + (f.recovery.last() + ("on" to numbered.toJson()))
             val recovered = f.invoke(mapOf("steps" to steps))
             assertEquals(PlanOutcome.DONE, recovered.outcome)

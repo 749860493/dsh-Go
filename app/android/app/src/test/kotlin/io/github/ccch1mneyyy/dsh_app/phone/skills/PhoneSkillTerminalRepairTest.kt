@@ -110,7 +110,8 @@ class PhoneSkillTerminalRepairTest {
 
     @Test fun aReplacementKeepsEveryDeclaredLocatorAndObservedPostcondition() {
         val declared = target.copy(desc = "Advance")
-        for (boundary in listOf("text", "desc", "view-id", "role", "region", "target-index", "region-index", "expect", "apps")) {
+        for (boundary in listOf("text", "desc", "view-id", "role", "region", "target-index", "region-index",
+                               "added-outer-index", "added-outer-anchor", "expect", "apps")) {
             val actual = when (boundary) {
                 "text" -> declared.copy(text = "Help")
                 "desc" -> declared.copy(desc = "Other action")
@@ -119,6 +120,9 @@ class PhoneSkillTerminalRepairTest {
                 "region" -> declared.copy(within = region.copy(viewId = "example:id/secondary"))
                 "target-index" -> declared.copy(index = 1)
                 "region-index" -> declared.copy(within = region.copy(index = 1))
+                "added-outer-index" -> declared.copy(within = region.copy(within =
+                    PlanSelector.Literal(text = "Group", viewId = "example:id/group", role = "item", index = 1)))
+                "added-outer-anchor" -> declared.copy(within = region.copy(within = PlanSelector.Literal(role = "item")))
                 else -> declared
             }
             val scope = Scope(originalTarget = declared, apps = if (boundary == "apps") listOf(pkg, "another.app") else listOf(pkg))
