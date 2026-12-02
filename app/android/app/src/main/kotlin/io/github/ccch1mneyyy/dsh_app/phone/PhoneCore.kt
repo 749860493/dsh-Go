@@ -121,6 +121,7 @@ class PhoneCore(
         val targetSensitive: Boolean? = null,
         val inputLabel: String? = null,
         val inputPackage: String? = null,
+        val acknowledgementSources: Set<String>? = null,
         val targetPackage: String? = null,
         val traceIndex: Int? = null,
         /** One collection batch and its attached screen were authorized together. */
@@ -364,8 +365,9 @@ class PhoneCore(
     }
 
     private fun dispatchRefusal(deadline: DispatchDeadline, summary: String): ActionResult {
-        val out = if (deadline.reached.get()) deadlineOut(summary) else stoppedOut(summary)
-        return ActionResult(false, out.text, deadlineReached = deadline.reached.get())
+        val timedOut = !deadline.wasCancelled() && deadline.reached.get()
+        val out = if (timedOut) deadlineOut(summary) else stoppedOut(summary)
+        return ActionResult(false, out.text, deadlineReached = timedOut)
     }
 
     private fun deadlineOut(summary: String) = Out(
@@ -764,24 +766,41 @@ class PhoneCore(
         val inputSources = mutableSetOf<String>()
         val dispatchReadSources = mutableSetOf<String>()
         val localSources = mutableSetOf<String>()
-        data class ReceiptPart(val text: String, val inputSources: Set<String>? = null)
+        data class ReceiptPart(val text: String, val sources: Set<String>? = null, val fallback: String = "")
         val receiptParts = mutableMapOf<String, List<ReceiptPart>>()
         fun joinReceipts(parts: List<String>): String {
             val message = parts.joinToString("\n")
             val sourced = parts.flatMap { receiptParts[it] ?: listOf(ReceiptPart(it)) }
-            if (sourced.any { it.inputSources != null }) receiptParts[message] = sourced
+            if (sourced.any { it.sources != null }) receiptParts[message] = sourced
             return message
         }
         fun filteredReceipt(message: String?, policy: PhonePolicies, screenReadable: Boolean): String? {
             val parts = message?.let { receiptParts[it] } ?: return message
             val filtered = parts.map { part ->
-                val sources = part.inputSources
+                val sources = part.sources
                 if (sources != null && (!screenReadable || sources.isEmpty() ||
-                        safety.checkReadSources(policy, sources) != null))
-                    "输入操作已获系统确认。" // l10n:keep agent acknowledgement without revoked source text
-                else part.text
+                        safety.checkReadSources(policy, sources) != null)) {
+                    part.fallback
+                } else part.text
             }
             return if (filtered == parts.map { it.text }) message else filtered.distinct().joinToString("\n")
+        }
+        fun rememberReceipt(out: Out, input: Boolean = false) {
+            val observedSources = out.acknowledgementSources ?: return
+            if (out.text.isEmpty()) return
+            val sources = receiptParts[out.text].orEmpty().flatMap { it.sources.orEmpty() }.toSet() + observedSources
+            val fallback = when {
+                input && !out.error -> "输入操作已获系统确认。" // l10n:keep
+                input -> "输入步骤已停止；可能已有部分效果，请先核对，不要自动重试。" // l10n:keep
+                !out.error -> "本步动作已获系统确认。" // l10n:keep
+                else -> "本步动作已停止；可能已有部分效果，请先核对，不要自动重试。" // l10n:keep
+            }
+            receiptParts[out.text] = listOf(ReceiptPart(out.text, sources, fallback))
+        }
+        fun keepReceipt(out: Out, stop: RuntimeStop?): Boolean = when (stop?.outcome) {
+            PlanOutcome.TIMEOUT -> !out.error || out.decision == "timeout"
+            PlanOutcome.STOPPED -> out.acknowledgementSources != null
+            else -> false
         }
         var returnedCollectionPolicy: PhonePolicies? = null
         var candidateReadSources: Set<String>? = null
@@ -923,7 +942,9 @@ class PhoneCore(
 
             // Collection bodies are published once from steps.output, separately from the action receipt.
             private fun preserveReceipt(initial: RuntimeDispatch, completed: RuntimeDispatch): RuntimeDispatch =
-                if (initial.outcome == PlanOutcome.DONE && completed.outcome != PlanOutcome.DONE && completed.localActions.isNotEmpty())
+                if (initial.outcome == PlanOutcome.DONE && completed.outcome != PlanOutcome.DONE &&
+                    (completed.localActions.isNotEmpty() || completed.outcome == PlanOutcome.TIMEOUT ||
+                        completed.outcome == PlanOutcome.STOPPED && initial.message?.let { receiptParts[it] } != null))
                     completed.copy(message = joinReceipts(listOfNotNull(initial.message.takeUnless {
                         call.name == PhoneToolCatalog.RUN && initial.output != null
                     }, completed.message).distinct()))
@@ -940,6 +961,7 @@ class PhoneCore(
 
             private fun localResult(observed: RuntimeDriverResult<Out>, refused: AtomicReference<RuntimeStop?>): RuntimeDispatch {
                 val out = observed.value
+                rememberReceipt(out)
                 val policy = env.policies()
                 val actual = finalFrame(out.screen, policy)
                 val readRefused = readRefusal(out.screen, policy) ?: safety.checkReadSources(policy, collectedSources)
@@ -949,7 +971,9 @@ class PhoneCore(
                     out.screen?.secure == true || actual?.hasSecretFields == true -> PlanOutcome.SENSITIVE
                     observed.candidates.isNotEmpty() -> PlanOutcome.AMBIGUOUS
                     else -> runtimeOutcome(out)
-                }, actual, stop?.message ?: readRefused?.message ?: out.text, observed.waitMs, observed.waitedFor,
+                }, actual, if (keepReceipt(out, stop))
+                    joinReceipts(listOfNotNull(out.text, stop?.message).filter { it.isNotEmpty() }.distinct())
+                    else stop?.message ?: readRefused?.message ?: out.text, observed.waitMs, observed.waitedFor,
                     candidates = if (readRefused == null) observed.candidates else emptyList(),
                     waitEventCount = observed.waitEventCount, treeNodeVisits = observed.treeNodeVisits,
                     yieldedForLocalAction = observed.yieldedForLocalAction,
@@ -1159,11 +1183,7 @@ class PhoneCore(
                 val out = observed.value.also { lastOut = it }
                 collectedSources += out.readSources
                 out.inputPackage?.let(inputSources::add)
-                if (action is PlanAction.Type && !out.error && out.text.isNotEmpty()) {
-                    val sources = receiptParts[out.text].orEmpty().flatMap { it.inputSources.orEmpty() }.toSet() +
-                        listOfNotNull(out.inputPackage)
-                    receiptParts[out.text] = listOf(ReceiptPart(out.text, sources))
-                }
+                rememberReceipt(out, input = action is PlanAction.Type)
                 returnedCollectionPolicy = out.readPolicy.takeIf { legacy && action is PlanAction.Collect }
                 val policy = returnedCollectionPolicy ?: env.policies()
                 val actual = finalFrame(out.screen, policy)
@@ -1199,7 +1219,8 @@ class PhoneCore(
                     observed.candidates.isNotEmpty() -> PlanOutcome.AMBIGUOUS
                     sensitiveResult -> PlanOutcome.SENSITIVE
                     else -> runtimeOutcome(out)
-                }, actual, stop?.message ?: readRefused?.message ?: out.text, observed.waitMs, observed.waitedFor,
+                }, actual, if (keepReceipt(out, stop) && action !is PlanAction.Collect) joinReceipts(listOfNotNull(out.text, stop?.message).filter { it.isNotEmpty() }.distinct())
+                    else stop?.message ?: readRefused?.message ?: out.text, observed.waitMs, observed.waitedFor,
                     if (action is PlanAction.Collect && readRefused == null && !sensitiveResult && !out.error) out.text else null,
                     candidates,
                     observed.waitEventCount, observed.treeNodeVisits,
@@ -1503,8 +1524,8 @@ class PhoneCore(
         if (!current(owner) || !tasks.setAppIfCurrent(owner, app.label)) return stoppedOut("open")
         if (!current(owner)) return stoppedOut("open")
         return Out(res.message, error = !res.ok, screen = res.screen?.let { returnedScreen(driver, it, owner) }, app = app.label,
-            summary = ui.get("phone_log_open_background", "后台屏打开 %1\$s", app.packageName), decision = if (res.ok) decision else if (res.deadlineReached || deadline?.reached?.get() == true) "timeout"
-                else if (deadline?.cancelled?.get() == true) "stopped" else "failed",
+            summary = ui.get("phone_log_open_background", "后台屏打开 %1\$s", app.packageName), decision = if (res.ok) decision else if (deadline?.wasCancelled() == true) "stopped"
+                else if (res.deadlineReached || deadline?.reached?.get() == true) "timeout" else "failed",
             openedPackage = res.screen?.packageName.takeIf { res.ok && res.backgroundOpenConfirmed }) // l10n:keep test default
     }
 
@@ -1882,7 +1903,7 @@ class PhoneCore(
             return readRefusal.get() == null
         }
         val r = driver.collect(sid!!, list, pages, a.str("until"), ::readAllowed, ::canRead, ::scrollSourcesAllowed)
-        if (!current(owner) || deadline?.cancelled?.get() == true) return stoppedOut(summary)
+        if (!current(owner) || deadline?.wasCancelled() == true) return stoppedOut(summary)
         val collectedScreen = r.screen
         val sources = buildSet<String?> {
             add(pkg)
@@ -2145,6 +2166,7 @@ class PhoneCore(
         // memory-only check; no policy/Tasks lock is held across platform IO. An already admitted
         // physical step cannot be recalled by a later policy publication.
         val policyFailure = AtomicReference<SafetyGate.Result.No?>(null)
+        val acknowledgementSources = AtomicReference(setOfNotNull(pkg))
         fun policyAllowed(): Boolean {
             if (policyFailure.get() != null) return false
             if (localDismiss && !env.policies().autoDismissEnabled) {
@@ -2175,6 +2197,7 @@ class PhoneCore(
             val refusal = safety.checkReadSources(env.policies(), packages)
             if (refusal != null) policyFailure.compareAndSet(null,
                 SafetyGate.Result.No(refusal.message, "refused:${refusal.rule}"))
+            if (policyFailure.get() == null) acknowledgementSources.updateAndGet { it + packages }
             return policyFailure.get() == null
         }
         val ticket = skillTrace.beginAction(owner, action, target, pkg)
@@ -2185,7 +2208,8 @@ class PhoneCore(
                 // A later gate (e.g. submit after text entry) can refuse after a prior side effect.
                 result.copy(ok = false, staleSnapshot = false,
                     message = "手机操作策略已变化，已停止继续操作；已开始的步骤可能已有部分效果，请先核对，不要自动重试。\n${it.message}") // l10n:keep agent safety result
-            } ?: if (!result.ok && (deadline?.reached?.get() == true || result.deadlineReached))
+            } ?: if (!result.ok && deadline?.wasCancelled() != true &&
+                (deadline?.reached?.get() == true || result.deadlineReached))
                 result.copy(message = if (result.deadlineReached) result.message else deadlineOut(summary).text + "\n" + result.message,
                     deadlineReached = true, staleSnapshot = false)
             else result
@@ -2198,13 +2222,14 @@ class PhoneCore(
             app = app,
             summary = summary,
             decision = if (res.ok) decision else policyFailure.get()?.decision ?:
-                if (res.deadlineReached) "timeout" else if (deadline?.cancelled?.get() == true) "stopped" else "failed",
+                if (deadline?.wasCancelled() == true) "stopped" else if (res.deadlineReached) "timeout" else "failed",
             targetSensitive = target?.takeIf { res.ok }?.let {
                 SafetyRules.isSecretTarget(it) || SafetyRules.sensitiveWord(it.label, it.viewId) != null
             },
             inputLabel = target?.takeIf { res.ok && kind == WriteKind.TYPE && it.isEditable }
                 ?.inputLabel?.takeIf { it.isNotBlank() },
-            inputPackage = pkg.takeIf { res.ok && kind == WriteKind.TYPE },
+            inputPackage = pkg.takeIf { (res.ok || res.deadlineReached) && kind == WriteKind.TYPE },
+            acknowledgementSources = acknowledgementSources.get().takeIf { res.ok || res.deadlineReached },
             targetPackage = target?.packageName.takeIf { res.ok && localDismiss },
             traceIndex = ticket?.index.takeIf { res.ok && localDismiss },
         )
@@ -2298,8 +2323,8 @@ class PhoneCore(
             else driver.perform(action) { current(owner) && deadline?.allowed() != false }
         }
         return Out(res.message, error = !res.ok, screen = res.screen?.let { returnedScreen(driver, it, owner) }, summary = summary,
-            decision = if (res.ok) "ok" else if (res.deadlineReached || deadline?.reached?.get() == true) "timeout"
-                else if (deadline?.cancelled?.get() == true) "stopped" else "failed")
+            decision = if (res.ok) "ok" else if (deadline?.wasCancelled() == true) "stopped"
+                else if (res.deadlineReached || deadline?.reached?.get() == true) "timeout" else "failed")
     }
 
     private inline fun traceResult(ticket: PhoneTaskTrace.Ticket?, action: () -> ActionResult): ActionResult {
