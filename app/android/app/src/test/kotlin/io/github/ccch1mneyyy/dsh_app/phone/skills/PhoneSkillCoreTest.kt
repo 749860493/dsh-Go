@@ -923,7 +923,17 @@ class PhoneSkillCoreTest {
         }
     }
 
-    @Test fun aDisplayNormalizedInputEchoLeavesOnlyTheDocumentDraft() {
+    @Test fun aDisplayNormalizedInputEchoLeavesOnlyTheDocumentDraft() =
+        normalizedInputEcho("elm  orbit", "elm orbit")
+
+    @Test fun anUnmaskedOrderEchoLeavesOnlyTheDocumentDraft() {
+        for (input in listOf("4111  1111  1111  1111", "4111\u200B  1111  1111  1111")) {
+            assertEquals("«银行卡 ****1111»", ScreenFormat.clean(input))
+            normalizedInputEcho(input, "订单 4111 1111 1111 1111", "订单 ")
+        }
+    }
+
+    private fun normalizedInputEcho(input: String, displayed: String, prefix: String = "") {
         val folder = TemporaryFolder()
         folder.create()
         try {
@@ -932,8 +942,6 @@ class PhoneSkillCoreTest {
             val native = folder.newFolder("native")
             fun store() = PhoneSkillStore(root, native, PhoneSkillValidation::clean, PhoneSkillValidation::redactLegacy)
             val source = store()
-            val input = "elm  orbit"
-            val displayed = "elm orbit"
             val queryId = "${DeviceFrame.PACKAGE}:id/query"
             val searchId = "${DeviceFrame.PACKAGE}:id/search"
             val resultId = "${DeviceFrame.PACKAGE}:id/result"
@@ -958,8 +966,8 @@ class PhoneSkillCoreTest {
                 return DeviceFrame(listOf(UiWindow(1, WindowKind.APP, DeviceFrame.PACKAGE, null,
                     DeviceFrame.DISPLAY, UiNode(bounds = DeviceFrame.DISPLAY, children = controls + labels))))
             }
-            val typedFrame = frame(input, 0)
-            assertEquals(input, typedFrame.windows.single().root!!.children.first().text)
+            val typedFrame = frame(prefix + input, 0)
+            assertEquals(prefix + input, typedFrame.windows.single().root!!.children.first().text)
             val formatted = ScreenFormat.format(ScreenInput("s0", DeviceFrame.LABEL, DeviceFrame.PACKAGE,
                 400, 800, false, typedFrame.windows))
             assertEquals(displayed, formatted.elements.single { it.viewId == queryId }.value)
