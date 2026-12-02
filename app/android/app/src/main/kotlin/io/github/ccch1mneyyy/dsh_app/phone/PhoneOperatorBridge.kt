@@ -239,7 +239,8 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             // Preserve its acknowledgement without asserting that the intended effect was observed.
             val plan = result.nativePlanResult ?: return
             val row = plan.steps.singleOrNull() ?: return
-            if (step.name == PhoneToolCatalog.RUN && !result.isError && plan.outcome == PlanOutcome.DONE &&
+            val planAction = step.name == PhoneToolCatalog.RUN || step.name == PhoneToolCatalog.TAP
+            if (planAction && !result.isError && plan.outcome == PlanOutcome.DONE &&
                 plan.stoppedAt == null && row.step == 1 && row.action == step.action && row.completed && !row.skipped) {
                 activeName = null
                 val after = plan.confirmedPostScreen()
