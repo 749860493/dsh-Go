@@ -268,6 +268,44 @@ class PhonePlanLifecycleTest {
         }
     }
 
+    @Test fun aDeadlineDetectedAtWorkerDispatchWithoutExpiryKeepsItsNativeTimeout() {
+        Fixture().use { f ->
+            val owner = (f.tasks.begin() as PhoneTasks.Begin.Go).owner
+            val call = (f.core.prepareCall(PhoneToolCatalog.RUN, mapOf("skill" to "phone-test"), owner) as Either.Right).value
+            val checks = AtomicInteger()
+            val output = f.core.call(call, f.worker,
+                remainingMs = { if (checks.getAndIncrement() == 0) 1_000L else 0L })
+            val native = checkNotNull(output.nativePlanResult)
+            assertEquals(PlanOutcome.TIMEOUT, native.outcome)
+            assertEquals(1, native.stoppedAt)
+            assertSame(native, f.recorded.single().result)
+            assertSame(native, f.finished.single())
+            assertEquals(2, checks.get())
+            assertEquals(0, f.reads.get())
+            assertEquals(0, f.actions.get())
+        }
+    }
+
+    @Test fun aStoppedWorkerAtTheDispatchGuardDoesNotBecomeATimeout() {
+        Fixture().use { f ->
+            val owner = (f.tasks.begin() as PhoneTasks.Begin.Go).owner
+            val call = (f.core.prepareCall(PhoneToolCatalog.RUN, mapOf("skill" to "phone-test"), owner) as Either.Right).value
+            val checks = AtomicInteger()
+            val output = f.core.call(call, f.worker, remainingMs = {
+                if (checks.getAndIncrement() == 0) 1_000L else {
+                    Thread.currentThread().interrupt()
+                    0L
+                }
+            })
+            val native = checkNotNull(output.nativePlanResult)
+            assertEquals(PlanOutcome.STOPPED, native.outcome)
+            assertSame(native, f.recorded.single().result)
+            assertSame(native, f.finished.single())
+            assertEquals(0, f.reads.get())
+            assertEquals(0, f.actions.get())
+        }
+    }
+
     @Test fun stoppingDuringARealScreenLeaseWaitClosesThePreparedPlanOnce() {
         Fixture().use { f ->
             assertFalse(f.sessions.run(f.admission("holder"), PhoneToolCatalog.SCREEN, emptyMap()).isError)
