@@ -149,9 +149,11 @@ class _Pending {
   }
 
   final headers = Completer<http.StreamedResponse>();
-  late final body = StreamController<List<int>>(onCancel: () {
-    bodyCancelled = true;
-  });
+  late final body = StreamController<List<int>>(
+    onCancel: () {
+      bodyCancelled = true;
+    },
+  );
   bool aborted = false;
   bool bodyCancelled = false;
 
