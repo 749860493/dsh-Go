@@ -1207,7 +1207,9 @@ class PhoneSkillCoreTest {
                     children = (if (secondary) emptyList() else listOf(button)) + navigation)
                 if (duplicateRegion) listOf(primary,
                     UiNode(ref = 200, className = "android.widget.ListView", viewId = id("main_actions"), desc = "Other actions",
-                        bounds = Box(0, 500, 400, 800), scrollable = true))
+                        bounds = Box(0, 500, 400, 800), scrollable = true,
+                        children = listOf(UiNode(ref = 201, className = "android.widget.Button", text = "Continue",
+                            viewId = id("Missing"), bounds = Box(0, 520, 300, 580), clickable = true))))
                 else if (!secondary) listOf(primary) else listOf(primary,
                     UiNode(ref = 200, className = "android.widget.ListView", viewId = id("secondary_actions"),
                         bounds = Box(0, 500, 400, 800), scrollable = true, children = listOf(button)))
@@ -1299,7 +1301,12 @@ class PhoneSkillCoreTest {
                 if (ambiguousRecoveryRegion && fixture.confirmations == route.size - 1) {
                     // This device event happens after the interpreter resolved its unique public
                     // region and before the driver's real final target capture.
-                    device.afterUser(frame(terminalLabel, regionLabel, duplicateRegion = true))
+                    val next = frame(terminalLabel, regionLabel, duplicateRegion = true)
+                    val formatted = ScreenFormat.format(ScreenInput("s0", DeviceFrame.LABEL, DeviceFrame.PACKAGE,
+                        400, 800, false, next.windows))
+                    check(formatted.elements.count { it.kind == ElementKind.LIST && it.viewId == id("main_actions") } == 2)
+                    check(PhoneSelector.resolve(region, formatted) is SelectorResolution.Ambiguous)
+                    device.afterUser(next)
                     regionAddedAfterResolution = true
                 }
             }
