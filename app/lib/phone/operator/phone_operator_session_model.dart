@@ -79,11 +79,13 @@ Future<List<ModelInfo>> listPhoneOperatorModels(Ref ref) async {
   final officialLookup = routes.contains('deepseek-official') && officialKey.trim().isNotEmpty
       ? _officialEndpoint(client, official)
       : Future.value(false);
-  final customLookup = Future.wait(keyed.map((p) async {
-    final lookup = await _localRoute(p, keys, custom);
-    lookups[p.route] = lookup;
-    return MapEntry(p.route, lookup);
-  }));
+  final customLookup = Future.wait(
+    keyed.map((p) async {
+      final lookup = await _localRoute(p, keys, custom);
+      lookups[p.route] = lookup;
+      return MapEntry(p.route, lookup);
+    }),
+  );
   List<ModelInfo> available() => [
     for (final model in models)
       if (model.provider == 'deepseek-official' ? verified : lookups[model.provider]?.call(model) != null) model,
