@@ -1,10 +1,16 @@
 import 'dart:async';
 
+import 'package:dsh_app/l10n/l10n.dart';
+import 'package:dsh_app/state/android_features.dart';
 import 'package:dsh_app/state/phone_state.dart';
+import 'package:dsh_app/ui/phone/phone_control_screen.dart';
+import 'package:dsh_app/ui/phone/phone_widgets.dart';
+import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'harness.dart';
 import 'support.dart';
 
 Future<void> settlePolicies() async {
@@ -179,5 +185,65 @@ void main() {
     expect(policies.denyPackages, contains('new.denied'));
     final olderArgs = native.callsOf('setPolicies').first.arguments as Map;
     expect(olderArgs.containsKey('autoDismissEnabled'), isFalse);
+  });
+
+  testWidgets('an accepted write with unreadable state keeps a labelled read-only retry', (tester) async {
+    final semantics = tester.ensureSemantics();
+    addTearDown(semantics.dispose);
+    final native = dismissNative();
+    await pumpPhone(
+      tester,
+      ProviderScope(
+        overrides: [operatingSystemProvider.overrideWithValue('android')],
+        child: const PhoneControlScreen(),
+      ),
+      native: native,
+    );
+    await openPhoneFold(tester, 'phone-more-options');
+    final toggle = find.byKey(const ValueKey('phone-auto-dismiss-switch'));
+    await tester.ensureVisible(toggle);
+    native.calls.clear();
+    native.onSetPolicies = (args) async {
+      expect(args, {'autoDismissEnabled': false});
+      return true;
+    };
+    native.onGetPolicies = () async => null;
+    await tester.tap(toggle);
+    await settlePhone(tester);
+    final retry = find.byKey(const ValueKey('phone-auto-dismiss-retry'));
+    expect(toggle, findsNothing);
+    expect(find.text(appL10n.phoneAutoDismissTitle), findsOneWidget);
+    expect(retry, findsOneWidget);
+    expect(native.methods, ['setPolicies', 'getPolicies']);
+    final merged = find.ancestor(of: retry, matching: find.byType(MergeSemantics)).first;
+    final label = tester.getSemantics(merged).label;
+    expect(label, contains(appL10n.phoneAutoDismissTitle));
+    expect(label, contains(appL10n.phoneCheckUnknown));
+    expect(label, contains(appL10n.commonRetry));
+
+    native.calls.clear();
+    final read = Completer<Map<String, Object?>?>();
+    native.onGetPolicies = () => read.future;
+    await tester.ensureVisible(retry);
+    await tester.tap(retry);
+    await settlePhone(tester);
+    expect(tester.widget<FixButton>(retry).onPressed, isNull);
+    await tester.tap(retry);
+    await settlePhone(tester);
+    expect(native.methods, ['getPolicies']);
+    read.complete(null);
+    await settlePhone(tester);
+    expect(toggle, findsNothing);
+    expect(tester.widget<FixButton>(retry).onPressed, isNotNull);
+
+    native.onGetPolicies = () async => {...defaultPolicies(), 'autoDismissEnabled': false};
+    await tester.tap(retry);
+    await settlePhone(tester);
+    expect(retry, findsNothing);
+    expect(tester.widget<Switch>(toggle).value, isFalse);
+    expect(tester.widget<Switch>(toggle).onChanged, isNotNull);
+    expect(native.methods, ['getPolicies', 'getPolicies']);
+    final restored = find.ancestor(of: toggle, matching: find.byType(MergeSemantics)).first;
+    expect(tester.getSemantics(restored).label, contains(appL10n.phoneAutoDismissTitle));
   });
 }

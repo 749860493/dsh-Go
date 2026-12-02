@@ -154,6 +154,16 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
     if (!ok) _toast(context.l10n.phoneActionFailedLater);
   }
 
+  Future<void> _retryAutoDismiss() async {
+    if (_dismissSaving) return;
+    setState(() => _dismissSaving = true);
+    try {
+      await _phone.refreshPolicies();
+    } finally {
+      if (mounted) setState(() => _dismissSaving = false);
+    }
+  }
+
   void _toast(String text) {
     if (!mounted) return;
     ScaffoldMessenger.of(context)
@@ -331,6 +341,7 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
     if (ref.watch(operatingSystemProvider) == 'ios') return _buildIOS();
     final l10n = context.l10n;
     final state = ref.watch(phoneProvider);
+    final dismiss = state.policies?.autoDismissEnabled;
     final blocker = ref.watch(phoneBlockerProvider);
     final runtime = ref.watch(localRuntimeProvider.select((s) => s.status));
     final status = state.status;
@@ -561,18 +572,24 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
                     title: l10n.phoneSelfCheckTitle,
                     onTap: () => _push(const PhoneSelfCheckPage()),
                   ),
-                  if (state.policies?.autoDismissEnabled case final dismiss?)
+                  if (dismiss != null || ref.watch(operatingSystemProvider) == 'android')
                     MergeSemantics(
                       child: ListPageRow(
                         icon: AppIcons.close,
                         title: l10n.phoneAutoDismissTitle,
-                        subtitle: l10n.phoneAutoDismissSummary,
+                        subtitle: dismiss == null ? l10n.phoneCheckUnknown : l10n.phoneAutoDismissSummary,
                         subtitleMaxLines: 3,
-                        trailing: Switch(
-                          key: const ValueKey('phone-auto-dismiss-switch'),
-                          value: dismiss,
-                          onChanged: feelToggle(_dismissSaving ? null : (value) => unawaited(_setAutoDismiss(value))),
-                        ),
+                        trailing: dismiss == null
+                            ? FixButton(
+                                key: const ValueKey('phone-auto-dismiss-retry'),
+                                label: l10n.commonRetry,
+                                onPressed: _dismissSaving ? null : () => unawaited(_retryAutoDismiss()),
+                              )
+                            : Switch(
+                                key: const ValueKey('phone-auto-dismiss-switch'),
+                                value: dismiss,
+                                onChanged: feelToggle(_dismissSaving ? null : (value) => unawaited(_setAutoDismiss(value))),
+                              ),
                         chevron: false,
                       ),
                     ),
