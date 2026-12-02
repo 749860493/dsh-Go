@@ -399,6 +399,90 @@ class PhonePlanLifecycleTest {
         }
     }
 
+    @Test fun expiryAfterTheWorkerObservedCallerInterruptionCannotReplaceStopped() {
+        Fixture(recordCalls = true).use { f ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val reasserted = CountDownLatch(1)
+            val classificationGate = Any()
+            val paused = AtomicInteger()
+            f.beforeObserve = { entered.countDown(); awaitUninterruptibly(release) }
+            val admission = f.admission("interrupted-before-expiry")
+            val task = checkNotNull(admission.task)
+            val returned = AtomicReference<ToolOutput?>()
+            val work = PhoneCallWork(
+                {
+                    val output = f.sessions.run(admission, PhoneToolCatalog.RUN, mapOf("skill" to "phone-test"))
+                    returned.set(output)
+                    Json.write(McpServer.toolResult(output))
+                },
+                { f.sessions.remainingMs(admission) },
+                { Json.write(McpServer.toolResult(f.sessions.expire(admission))) },
+            )
+            val response = java.util.concurrent.FutureTask<String?> { work.run() }
+            val runner = object : Thread(response, "interrupted-before-expiry") {
+                override fun interrupt() {
+                    super.interrupt()
+                    if (Thread.currentThread() === this && paused.compareAndSet(0, 1)) {
+                        // SerialWorker has caught the caller's interruption and restored its flag.
+                        reasserted.countDown()
+                        synchronized(classificationGate) { }
+                    }
+                }
+            }
+            runner.start()
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                synchronized(classificationGate) {
+                    assertTrue(f.sessions.remainingMs(admission) > 0)
+                    runner.interrupt()
+                    assertTrue(reasserted.await(5, TimeUnit.SECONDS))
+                    assertTrue(runner.isInterrupted)
+                    assertNull(admission.expiredAt)
+                    assertTrue(f.recorded.isEmpty())
+                    assertTrue(f.finished.isEmpty())
+                    // The outer deadline now wins its transport reply, after the worker observed STOP.
+                    f.time.set(f.sessions.deadlineMs(admission) + 1)
+                    val expired = checkNotNull(work.expire())
+                    assertTrue(expired, expired.contains("总期限已到"))
+                }
+                assertNull(response.get(5, TimeUnit.SECONDS))
+                val native = checkNotNull(returned.get()?.nativePlanResult)
+                assertEquals(PlanOutcome.STOPPED, native.outcome)
+                assertEquals(1, native.stoppedAt)
+                assertSame(native, f.recorded.single().result)
+                assertSame(native, f.finished.single())
+                assertEquals(1, f.reads.get())
+                assertEquals(0, f.actions.get())
+                assertEquals(1L, release.count)
+                assertTrue(f.sessions.isBusy(task))
+                assertTrue(task.running)
+                assertFalse(task.resourcesReleased)
+
+                f.sessions.settleEnd(checkNotNull(f.sessions.admitEnd("interrupted-before-expiry", "run")))
+                assertTrue(f.sessions.isBusy(task))
+                assertFalse(task.resourcesReleased)
+                assertEquals(1L, f.callStored.count)
+                release.countDown()
+                f.drained(task.tasks)
+                assertTrue(f.callStored.await(5, TimeUnit.SECONDS))
+                assertFalse(f.sessions.isBusy(task))
+                assertTrue(task.resourcesReleased)
+                assertSame(native, f.recorded.single().result)
+                assertSame(native, f.finished.single())
+                val calls = f.callStore.all().single()["calls"] as List<*>
+                assertEquals("stopped", (calls.single() as Map<*, *>)["outcome"])
+                assertNull(work.expire())
+            } finally {
+                release.countDown()
+                runner.interrupt()
+                runner.join(5_000)
+                f.drained(task.tasks)
+                assertFalse(runner.isAlive)
+            }
+        }
+    }
+
     private enum class Interruption { DEADLINE, EARLY_EXPIRY, EARLY_EXPIRY_DELAYED, EARLY_EXPIRY_REPEATED, CALLER, CALLER_DELAYED }
 
     private fun interruptedAdmissionKeepsItsTerminalUntilDrain(interruption: Interruption) {
