@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:ui' show SemanticsAction;
 
 import 'package:dsh_app/l10n/l10n.dart';
 import 'package:dsh_app/state/android_features.dart';
@@ -216,10 +217,11 @@ void main() {
     expect(retry, findsOneWidget);
     expect(native.methods, ['setPolicies', 'getPolicies']);
     final merged = find.ancestor(of: retry, matching: find.byType(MergeSemantics)).first;
-    final label = tester.getSemantics(merged).label;
-    expect(label, contains(appL10n.phoneAutoDismissTitle));
-    expect(label, contains(appL10n.phoneCheckUnknown));
-    expect(label, contains(appL10n.commonRetry));
+    final retrySemantics = tester.getSemantics(merged).getSemanticsData();
+    expect(retrySemantics.label, contains(appL10n.phoneAutoDismissTitle));
+    expect(retrySemantics.label, contains(appL10n.phoneCheckUnknown));
+    expect(retrySemantics.label, contains(appL10n.commonRetry));
+    expect(retrySemantics.hasAction(SemanticsAction.tap), isTrue);
 
     native.calls.clear();
     final read = Completer<Map<String, Object?>?>();
@@ -228,6 +230,7 @@ void main() {
     await tester.tap(retry);
     await settlePhone(tester);
     expect(tester.widget<FixButton>(retry).onPressed, isNull);
+    expect(tester.getSemantics(merged).getSemanticsData().hasAction(SemanticsAction.tap), isFalse);
     await tester.tap(retry);
     await settlePhone(tester);
     expect(native.methods, ['getPolicies']);
@@ -235,6 +238,7 @@ void main() {
     await settlePhone(tester);
     expect(toggle, findsNothing);
     expect(tester.widget<FixButton>(retry).onPressed, isNotNull);
+    expect(tester.getSemantics(merged).getSemanticsData().hasAction(SemanticsAction.tap), isTrue);
 
     native.onGetPolicies = () async => {...defaultPolicies(), 'autoDismissEnabled': false};
     await tester.tap(retry);
@@ -244,6 +248,6 @@ void main() {
     expect(tester.widget<Switch>(toggle).onChanged, isNotNull);
     expect(native.methods, ['getPolicies', 'getPolicies']);
     final restored = find.ancestor(of: toggle, matching: find.byType(MergeSemantics)).first;
-    expect(tester.getSemantics(restored).label, contains(appL10n.phoneAutoDismissTitle));
+    expect(tester.getSemantics(restored).getSemanticsData().label, contains(appL10n.phoneAutoDismissTitle));
   });
 }
