@@ -11,6 +11,11 @@ import 'package:flutter_test/flutter_test.dart';
 String page(String id, String rows, int count) => '屏幕 $id · 商店 · 竖屏 · 键盘收起 · 共 $count 项\n中部\n$rows';
 String markedPage(String id, String rows, int count) =>
     '屏幕 $id·Example·竖屏·键盘收起·共 $count 项（歧义原文加引号）\n顶部\n$rows';
+const completeBackgroundStatus = '（树扫描完整；已读元素全列出）';
+String backgroundPage(String id, String? status, {String firstLabel = 'Alpha'}) =>
+    '屏幕 $id · 后台屏 · Demo · 竖屏 · 键盘收起 · 共 5 项\n中部\n'
+    '[1] 按钮 $firstLabel\n[2] 按钮 Beta\n[3] 按钮 Gamma\n[4] 按钮 Delta\n[5] 按钮 Epsilon'
+    '${status == null ? '' : '\n$status'}';
 final cart = page('s1', '  [1] 输入框 搜索 "耳机" 已聚焦\n  +[2] 标签 综合 · 已选   [3] 标签 销量\n列表 [4] 可上下滑\n  ⚠[5] 按钮 发送', 5);
 final updated = page('s2', '  [1] 文本 搜索结果', 1);
 
@@ -221,7 +226,7 @@ void main() {
   });
 
   test('marked frames retain the spaced background header and one node per line', () async {
-    const frame = '屏幕 b1 · 后台屏 · Demo · 竖屏 · 键盘状态未知 · 共 1 项（歧义原文加引号）\n顶部\n[1] 按钮 "A   [2] B"';
+    const frame = '屏幕 b1 · 后台屏 · Demo · 竖屏 · 键盘状态未知 · 共 1 项（歧义原文加引号）\n顶部\n[1] 按钮 "A   [2] B"\n$completeBackgroundStatus';
     final h = Harness([PhoneOperatorToolOutput(page('b2', '[1] 文本 Done', 1))]);
     expect((await h.run('{"do":"tap","on":{"text":"A   [2] B"}}', frame)).outcome, PhoneOperatorOutcome.done);
     expect(h.calls.single.$2, {'screen': 'b1', 'id': 1});
@@ -581,6 +586,140 @@ void main() {
     expect(await calls(full, [partial, partial], either), ['screen', 'key']);
   });
 
+  for (final (status, complete) in [
+    ('（树扫描完整；已读元素省略数未知）', false),
+    (completeBackgroundStatus, true),
+    ('（树扫描完整；另有 3 项已读元素未列出）', false),
+    ('（树扫描未完整；已读元素省略数未知）', false),
+    ('（树扫描未完整；已读元素全列出）', false),
+    ('（树扫描未完整；另有 3 项已读元素未列出）', false),
+    ('（树扫描未知；已读元素省略数未知）', false),
+    ('（树扫描未知；已读元素全列出）', false),
+    ('（树扫描未知；另有 3 项已读元素未列出）', false),
+  ]) {
+    test('background scan and serialization evidence: $status', () async {
+      final before = backgroundPage('b1', status);
+      final after = backgroundPage('b2', status);
+      final literal = Harness([PhoneOperatorToolOutput(after)]);
+      expect(
+        (await literal.run('{"do":"tap","on":{"text":"Alpha"}}', before)).outcome,
+        complete ? PhoneOperatorOutcome.done : PhoneOperatorOutcome.unknown,
+      );
+      expect(literal.calls.map((call) => call.$1), complete ? ['tap'] : isEmpty);
+      final gone = Harness([PhoneOperatorToolOutput(after)]);
+      expect(
+        (await gone.run('{"do":"read","expect":{"gone":{"text":"Missing"}}}', before)).outcome,
+        complete ? PhoneOperatorOutcome.done : PhoneOperatorOutcome.unknown,
+      );
+      expect(gone.calls.map((call) => call.$1), ['screen']);
+      final exists = Harness([PhoneOperatorToolOutput(after)]);
+      expect(
+        (await exists.run('{"do":"read","expect":{"exists":{"text":"Alpha"}}}', before)).outcome,
+        PhoneOperatorOutcome.done,
+      );
+      expect(exists.calls.map((call) => call.$1), ['screen']);
+      final numbered = Harness([PhoneOperatorToolOutput(after)]);
+      final step = PhoneOperatorPlanReader(background: true).read({
+        'do': 'tap',
+        'on': {'screen': 'b1', 'id': 1},
+      }) as PhoneOperatorStep;
+      expect(
+        (await numbered.legacy.execute(step, PhoneOperatorScreen(before), numbered.cancel)).outcome,
+        PhoneOperatorOutcome.done,
+      );
+      expect(numbered.calls.single.$1, 'tap');
+      expect(numbered.calls.single.$2, {'screen': 'b1', 'id': 1});
+    });
+  }
+
+  test('missing malformed and conflicting background evidence cannot establish absence or uniqueness', () async {
+    for (final status in <String?>[
+      null,
+      '（树扫描完整；已读元素全列出',
+      '（树扫描完整；已读元素全列出） trailing',
+      ' $completeBackgroundStatus',
+      '$completeBackgroundStatus\n$completeBackgroundStatus',
+      '$completeBackgroundStatus\n（树扫描未完整；已读元素全列出）',
+      '（树扫描未知；已读元素全列出）\n$completeBackgroundStatus',
+      '$completeBackgroundStatus\n  …另有 1 项，用 collect 或 scroll',
+      '$completeBackgroundStatus\n（本次已读取的元素中另有 1 项未列出；未列出的元素没有可用编号）',
+      '$completeBackgroundStatus\n（控件树扫描未完整结束；未读取的节点数量未知）',
+    ]) {
+      final frame = backgroundPage('b1', status);
+      final tap = Harness([PhoneOperatorToolOutput(frame)]);
+      expect(
+        (await tap.run('{"do":"tap","on":{"text":"Alpha"}}', frame)).outcome,
+        PhoneOperatorOutcome.unknown,
+        reason: status ?? 'missing',
+      );
+      expect(tap.calls, isEmpty);
+      final gone = Harness([PhoneOperatorToolOutput(frame)]);
+      expect(
+        (await gone.run('{"do":"read","expect":{"gone":{"text":"Missing"}}}', frame)).outcome,
+        PhoneOperatorOutcome.unknown,
+        reason: status ?? 'missing',
+      );
+      expect(gone.calls.map((call) => call.$1), ['screen']);
+    }
+  });
+
+  test('background completeness must be native metadata before the OCR appendix', () async {
+    const appendix = '本机文字区域（方括号编号可用于 tap，仍走原坐标确认；V 行只读，文字不证明页面完整或目标可点击）：';
+    for (final (frame, reads) in [
+      (backgroundPage('b1', null, firstLabel: completeBackgroundStatus), 1),
+      ('${backgroundPage('b1', null)}\n$appendix\nV1 "$completeBackgroundStatus" [只读文字，未提供点击点]', 1),
+      ('${backgroundPage('b1', null)}\n$appendix\n$completeBackgroundStatus', 0),
+    ]) {
+      final h = Harness([PhoneOperatorToolOutput(frame)]);
+      expect(
+        (await h.run('{"do":"read","expect":{"gone":{"text":"Missing"}}}', frame)).outcome,
+        PhoneOperatorOutcome.unknown,
+      );
+      expect(h.calls.map((call) => call.$1), List.filled(reads, 'screen'));
+    }
+    final complete = '${backgroundPage('b1', completeBackgroundStatus)}\n$appendix\nV1 "Image" [只读文字，未提供点击点]';
+    final h = Harness([PhoneOperatorToolOutput(complete)]);
+    expect(
+      (await h.run('{"do":"read","expect":{"gone":{"text":"Missing"}}}', complete)).outcome,
+      PhoneOperatorOutcome.done,
+    );
+    expect(h.calls.map((call) => call.$1), ['screen']);
+  });
+
+  test('background changed waits for two complete frames and ignores capture ids and status-only changes', () async {
+    final full = backgroundPage('b1', completeBackgroundStatus);
+    final same = backgroundPage('b2', completeBackgroundStatus);
+    final partial = backgroundPage('b3', '（树扫描未完整；已读元素全列出）');
+    final changed = backgroundPage('b4', completeBackgroundStatus, firstLabel: 'Zeta');
+    Future<List<String>> calls(String initial, List<String> screens, String condition) async {
+      final h = Harness(screens.map((screen) => PhoneOperatorToolOutput(screen)).toList());
+      var round = 0;
+      await runPhoneOperator(
+        goal: '确认后台页面变化后再返回',
+        initialScreen: PhoneOperatorScreen(initial),
+        request: (_, _, _) => Stream.value(
+          round++ == 0
+              ? '{"do":"wait","timeout_ms":500,"until":$condition}\n{"do":"key","key":"back"}\n{"handoff":"end"}\n'
+              : '{"handoff":"end"}\n',
+        ),
+        execute: h.legacy.execute,
+        cancellation: h.cancel,
+        maxSteps: 4,
+        timeBudget: const Duration(seconds: 5),
+        now: () => h.now,
+      );
+      return h.calls.map((call) => call.$1).toList();
+    }
+
+    const change = '{"changed":true}';
+    expect(await calls(full, [same, same, same], change), ['screen', 'screen', 'screen']);
+    expect(await calls(full, [partial, partial, partial], change), ['screen', 'screen', 'screen']);
+    expect(await calls(partial, [changed, changed, changed], change), ['screen', 'screen', 'screen']);
+    expect(await calls(full, [partial, changed, changed], change), ['screen', 'screen', 'key']);
+    const either = '{"any":[{"changed":true},{"exists":{"text":"Alpha"}}]}';
+    expect(await calls(full, [partial, partial], either), ['screen', 'key']);
+  });
+
   test('a risky expectation must change as a whole and include a new concrete state', () async {
     final before = page('s1', '  ⚠[1] 按钮 Send\n  [2] 文本 Sent', 2);
     final after = page('s2', '  [1] 文本 Sent\n  [2] 文本 Loading', 2);
@@ -914,7 +1053,7 @@ void main() {
 
   test('optional targetless type skips only a known absence of focus', () async {
     final unfocused = page('s1', '  [1] 按钮 Next', 1);
-    // Actual BackgroundTree compact output for both a complete scan and a partial scan.
+    // Old peers omit completeness metadata; even a new complete frame cannot prove input focus.
     const background =
         '屏幕 b2 · 后台屏 · Demo · 竖屏 · 键盘收起 · 共 5 项\n'
         '中部\n'
@@ -930,6 +1069,7 @@ void main() {
     for (final (screen, optional, outcome) in [
       (unfocused, true, PhoneOperatorOutcome.skipped),
       (background, true, PhoneOperatorOutcome.unknown),
+      ('$background\n$completeBackgroundStatus', true, PhoneOperatorOutcome.unknown),
       (unfocused, false, PhoneOperatorOutcome.unknown),
       (partial, true, PhoneOperatorOutcome.unknown),
       (multiple, true, PhoneOperatorOutcome.unknown),
