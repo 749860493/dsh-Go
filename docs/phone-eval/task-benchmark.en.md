@@ -16,6 +16,12 @@ hits an earlier SENSITIVE refusal and is not equivalent to its original refusal
 wording and subsequent human flow. All executed totals and the same strictly
 verified 24-scenario subset are therefore reported separately.
 
+Membership in the verified subset requires the original checkpoints in order,
+with the original actions, consent policy, and human flow. Slow navigation adds
+counted successful read-only observations between those checkpoints. This preserves
+checkpoint semantics; it does not require each original timed request to receive
+the same response at the same instant. Extra requests, text, and time all count.
+
 ## Actual totals
 
 | Set / route | Cases | Main requests | Fast requests | Main text UTF-16 | Fast observations UTF-16 | Logical ms |
