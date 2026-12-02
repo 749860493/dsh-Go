@@ -16,8 +16,8 @@ import org.junit.Test
 /** Actual Core, policy and observation ownership; only device services use fixtures. */
 class PhoneRuntimeCoreTest {
     private val bounds = Box(0, 0, 400, 800)
-    private fun button(text: String, y: Int = 10) = UiNode(ref = y, className = "android.widget.Button",
-        text = text, clickable = true, bounds = Box(0, y, 300, y + 40))
+    private fun button(text: String, y: Int = 10, viewId: String? = null) = UiNode(ref = y, className = "android.widget.Button",
+        text = text, clickable = true, viewId = viewId, bounds = Box(0, y, 300, y + 40))
     private fun input(text: String = "old", secret: Boolean = false, focused: Boolean = true) = UiNode(
         ref = 90, className = "android.widget.EditText", text = text, hint = if (secret) "密码" else "搜索",
         editable = true, focused = focused, password = secret, viewId = "sample.app:id/query", bounds = Box(0, 100, 300, 140))
@@ -1172,7 +1172,7 @@ class PhoneRuntimeCoreTest {
             val visibleResult = button("Observed result", 80)
             f.afterAction = {
                 f.main.nodes = if (f.actions.size == 1)
-                    listOf(button("Skip").copy(viewId = "sample.app:id/skip"), visibleResult)
+                    listOf(button("Skip", viewId = "sample.app:id/skip"), visibleResult)
                 else listOf(visibleResult)
             }
             val step = tap("继续")
