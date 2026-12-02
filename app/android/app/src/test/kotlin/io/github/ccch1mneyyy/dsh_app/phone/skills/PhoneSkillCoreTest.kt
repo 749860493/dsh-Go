@@ -642,7 +642,7 @@ class PhoneSkillCoreTest {
             assertNull(PhoneSkillScriptCompiler.compileRepair(drained.trace, repair.original, repair.plans, emptyList()))
 
             val original = f.reopen().get(f.saved.document.name)
-            assertEquals(f.script.toMap(), original.script)
+            assertEquals(Json.write(f.script.toMap()), Json.write(original.script))
             assertEquals(1, PhoneSkillScript.parse(checkNotNull(original.script)).revision)
             assertTrue(original.history.isEmpty())
             assertEquals(1L, original.status.uses)
