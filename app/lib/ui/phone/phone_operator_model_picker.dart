@@ -12,6 +12,7 @@ import '../common/list_page_row.dart';
 import '../onboarding/api_key_page.dart';
 import '../providers/providers_page.dart';
 import '../theme/app_icons.dart';
+import '../theme/theme.dart';
 
 final _localModels = FutureProvider.autoDispose<List<ModelInfo>>(listPhoneOperatorModels);
 
@@ -25,7 +26,7 @@ class PhoneOperatorModelPicker extends ConsumerWidget {
     final selected = preference.value;
     return ListPageRow(
       icon: AppIcons.model,
-      title: l10n.viewModelSelect,
+      title: l10n.phoneOperatorModelTitle,
       subtitle: [selected?.model ?? l10n.engineFieldFollowChat, l10n.botsEffortOff].join(l10n.viewListSeparator),
       onTap: preference.isLoading ? null : () => _pick(context, ref, selected),
     );
@@ -54,7 +55,15 @@ class PhoneOperatorModelPicker extends ConsumerWidget {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                SheetHeader(l10n.viewModelSelect),
+                SheetHeader(l10n.phoneOperatorModelTitle),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+                  child: Text(
+                    l10n.phoneOperatorModelHint,
+                    style: Theme.of(context).textTheme.bodySmall
+                        ?.copyWith(color: DshColors.of(context).textTertiary, height: 1.5),
+                  ),
+                ),
                 Flexible(
                   child: ListView(
                     shrinkWrap: true,
