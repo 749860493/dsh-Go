@@ -237,7 +237,7 @@ internal class PhoneInterpreter(
                 // every required check. Failed, skipped and unacknowledged steps keep none.
                 results[results.lastIndex] = results.last().copy(
                     packageAfter = frame.takeIf { frameCurrent }?.snapshot?.packageName,
-                    satisfiedExpect = step.expect, expectMetAtDispatch = expectMetAtDispatch)
+                    satisfiedExpect = step.expect, satisfiedUntil = (action as? PlanAction.Wait)?.until, expectMetAtDispatch = expectMetAtDispatch)
                 checkpoint()
             } catch (error: InterruptedException) {
                 if (legacy) throw error

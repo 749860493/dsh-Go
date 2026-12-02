@@ -36,6 +36,8 @@ data class PlanStepResult(
     internal val targetSensitive: Boolean? = null,
     /** Name supplied by the actual input target; never the requested or entered text. */
     internal val inputLabel: String? = null,
+    /** Bound wait condition, published only after every check for that step succeeds. */
+    internal val satisfiedUntil: PlanCondition? = null,
     /** Direct Exists on the acknowledged action's own pre-dispatch capture; null means unknown. */
     internal val expectMetAtDispatch: Boolean? = null,
 ) {
