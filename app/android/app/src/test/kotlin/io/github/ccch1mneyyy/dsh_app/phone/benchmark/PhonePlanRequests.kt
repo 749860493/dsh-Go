@@ -52,6 +52,9 @@ internal object PhonePlanRequests {
 
     // The original strategy is retained as a separate, reproducible comparison.
     fun supports(step: ModelStep, strategy: BenchmarkPlanStrategy = BenchmarkPlanStrategy.ACTIONS_ONLY): Boolean {
+        // A plan waits for its action's native completion. A script that must first
+        // observe an intermediate response keeps that original single-tool boundary.
+        if (step.intermediateResponse) return false
         if (strategy == BenchmarkPlanStrategy.READS_AND_ACTIONS) when (step.tool) {
             PhoneToolCatalog.SCREEN -> return step.label == null && step.occurrence == null && step.args.isEmpty()
             // This script label denotes ScreenFormat's list role, not a future page's contents.

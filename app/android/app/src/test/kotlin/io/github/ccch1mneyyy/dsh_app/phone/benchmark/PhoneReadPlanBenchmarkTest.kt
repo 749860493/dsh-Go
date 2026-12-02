@@ -78,13 +78,47 @@ class PhoneReadPlanBenchmarkTest {
         assertEquals(1, row.modelCalls)
     }
 
+    @Test fun nativePlanRetainsTheRealTimeoutForAnUnfinishedAction() {
+        val scenario = PhoneDeviceBenchmarks.scenarios().single { it.id == "slow-navigation" }
+        val fixture = PhoneBenchmarkFixture(scenario, BenchmarkWaitPolicy.RUNTIME)
+        try {
+            fixture.clock.advance(200)
+            val output = fixture.core.call("run", mapOf("steps" to listOf(
+                mapOf("do" to "read"),
+                mapOf("do" to "tap", "on" to mapOf("text" to "Next page")),
+            )))
+            val result = checkNotNull(output.nativePlanResult)
+            assertTrue(output.isError)
+            assertEquals(PlanOutcome.TIMEOUT, result.outcome)
+            assertEquals(2, result.stoppedAt)
+            assertTrue(output.text, "Loading" in output.text)
+            assertFalse(output.text, "Search results" in output.text)
+            assertEquals(1, fixture.driver.actions)
+        } finally { fixture.close() }
+    }
+
+    @Test fun intermediateResponseStaysVisibleBeforeTheFinalReadRegardlessOfScenarioName() {
+        val scenario = PhoneDeviceBenchmarks.scenarios().single { it.id == "slow-navigation" }
+            .copy(id = "intermediate-response-regression")
+        val returned = mutableListOf<Pair<String, String>>()
+        val row = PhoneDeviceBenchmarks.run(scenario, BenchmarkWaitPolicy.RUNTIME, requests(scenario)) { tool, _, output ->
+            returned += tool to output.text
+        }
+        assertEquals(listOf("screen", "tap", "screen"), returned.map { it.first })
+        assertTrue(returned[1].second, "Loading" in returned[1].second)
+        assertFalse(returned[1].second, "Search results" in returned[1].second)
+        assertTrue(returned[2].second, "Search results" in returned[2].second)
+        assertEquals(3, row.modelCalls)
+        assertEquals(1, row.dispatches)
+    }
+
     @Test fun intermediateChecksRefusalsAndDifferentThinkTimeStillSplitRequests() {
         val scenarios = PhoneDeviceBenchmarks.scenarios().associateBy { it.id }
         val keyboard = requests(scenarios.getValue("keyboard-obscures"))
         assertEquals(listOf(listOf("screen", "type"), listOf("key"), listOf("tap")),
             keyboard.map { it.steps.map { step -> step.tool } })
         val slow = requests(scenarios.getValue("slow-navigation"))
-        assertEquals(listOf(listOf("screen", "tap"), listOf("screen")),
+        assertEquals(listOf(listOf("screen"), listOf("tap"), listOf("screen")),
             slow.map { it.steps.map { step -> step.tool } })
         assertEquals(500L, slow.last().steps.single().thinkMs)
         val paged = requests(scenarios.getValue("paged-list"))
