@@ -206,7 +206,9 @@ class PhoneOperatorLegacy {
         withholdCollected: true,
       );
     }
-    final frame = fromRead && output.isError ? null : _Frame.parse(output.screenBody, fromRead: fromRead);
+    final parsed = fromRead && output.isError ? null : _Frame.parse(output.screenBody, fromRead: fromRead);
+    final wrongRoute = parsed != null && parsed.id.startsWith('b') != background;
+    final frame = wrongRoute ? null : parsed;
     final notice = output.screenNotice;
     if (task.isCancelled || notice != null) {
       return PhoneOperatorStepResult(PhoneOperatorOutcome.stopped, frame ?? last, detail: notice ?? '');
@@ -250,7 +252,7 @@ class PhoneOperatorLegacy {
       ); // l10n:keep
     }
     if (frame != null) return PhoneOperatorStepResult(PhoneOperatorOutcome.done, frame);
-    if (fromRead) {
+    if (fromRead || wrongRoute || _ambiguousHeaders(const LineSplitter().convert(output.text))) {
       return PhoneOperatorStepResult(PhoneOperatorOutcome.unknown, last, detail: '未取得完整的当前屏幕'); // l10n:keep
     }
     return _read(task, last, background: background);
@@ -272,7 +274,7 @@ class PhoneOperatorLegacy {
         detail: '读屏失败；所附为上次读屏，已完成的动作勿重试',
       ); // l10n:keep
     }
-    return _observe(output, task, last, fromRead: true);
+    return _observe(output, task, last, fromRead: true, background: background);
   }
 
   Future<PhoneOperatorStepResult> execute(
