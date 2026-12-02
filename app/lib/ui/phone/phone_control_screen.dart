@@ -96,6 +96,7 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
   bool _a11yAttemptFailed = false;
   bool _testing = false;
   bool _ocrSaving = false;
+  bool _dismissSaving = false;
   bool _interruptionBusy = false;
   bool _backgroundGuideShown = false;
   int _resumeRead = 0;
@@ -141,6 +142,15 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
     if (!mounted) return;
     setState(() => _ocrSaving = false);
     _toast(ok ? context.l10n.commonSaved : context.l10n.phoneActionFailedLater);
+  }
+
+  Future<void> _setAutoDismiss(bool enabled) async {
+    if (_dismissSaving) return;
+    setState(() => _dismissSaving = true);
+    final ok = await ref.read(phoneProvider.notifier).setAutoDismissEnabled(enabled);
+    if (!mounted) return;
+    setState(() => _dismissSaving = false);
+    if (!ok) _toast(context.l10n.phoneActionFailedLater);
   }
 
   void _toast(String text) {
@@ -549,6 +559,19 @@ class _PhoneControlScreenState extends ConsumerState<PhoneControlScreen> {
                     title: l10n.phoneSelfCheckTitle,
                     onTap: () => _push(const PhoneSelfCheckPage()),
                   ),
+                  if (state.policies?.autoDismissEnabled case final dismiss?)
+                    ListPageRow(
+                      icon: AppIcons.close,
+                      title: l10n.phoneAutoDismissTitle,
+                      subtitle: l10n.phoneAutoDismissSummary,
+                      subtitleMaxLines: 3,
+                      trailing: Switch(
+                        key: const ValueKey('phone-auto-dismiss-switch'),
+                        value: dismiss,
+                        onChanged: feelToggle(_dismissSaving ? null : (value) => unawaited(_setAutoDismiss(value))),
+                      ),
+                      chevron: false,
+                    ),
                 ],
               ),
               gap,
