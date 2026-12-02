@@ -508,7 +508,7 @@ class PhoneSkillCoreTest {
         private val route = if (prefix) listOf("Start", "First", "Second", "Complete")
             else listOf("First", "Second", "Third", "Complete")
         private val transitions = route.zipWithNext().map { (from, to) ->
-            DeviceTransition(PhoneToolCatalog.TAP, id(from), frame(to))
+            DeviceTransition(PhoneToolCatalog.TAP, id(from), frame(to), readyMs = 0, eventsMs = listOf(0))
         }
         val device = ScriptedPhoneDriver(clock, initial, transitions + transitions, BenchmarkWaitPolicy.RUNTIME)
         val fixture = Fixture(SerialWorker("skill-terminal-repair", { clock.now }, { it.await(); true }), { clock.now })
