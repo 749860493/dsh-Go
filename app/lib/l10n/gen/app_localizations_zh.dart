@@ -14424,6 +14424,12 @@ class L10nZh extends L10n {
   String get phoneSelfCheckTitle => '检查手机操控';
 
   @override
+  String get phoneOperatorModelTitle => '操控用的模型';
+
+  @override
+  String get phoneOperatorModelHint => '手机上的每一步由它来定，思考开到最低。选一个快的模型，操作会更快。';
+
+  @override
   String get phoneSelfCheckTechnicalDetails => '技术详情';
 
   @override
@@ -28297,6 +28303,50 @@ class L10nZh extends L10n {
 
   @override
   String get viewUiDialectNote => '在网页版查看';
+
+  @override
+  String get viewShowSource => '看源码';
+
+  @override
+  String get viewShowRendered => '看效果';
+
+  @override
+  String get viewPageClosed => '网页已关闭';
+
+  @override
+  String get viewPreviewBackdrop => '换背景';
+
+  @override
+  String get viewAudioUnsupported => '这台设备没法在 App 里播放这段音频';
+
+  @override
+  String viewZipSummary(int count, String size) {
+    return '$count 个文件 · 解压后 $size';
+  }
+
+  @override
+  String get viewZipFilter => '筛选文件';
+
+  @override
+  String get viewZipNoMatch => '没有匹配的文件';
+
+  @override
+  String get viewZipEmpty => '压缩包是空的';
+
+  @override
+  String get viewZipUnreadable => '读不出压缩包里的目录';
+
+  @override
+  String get viewZipEncrypted => '已加密';
+
+  @override
+  String get viewAudioBack => '后退 15 秒';
+
+  @override
+  String get viewAudioForward => '前进 15 秒';
+
+  @override
+  String get viewPlaybackSpeed => '播放速度';
 
   @override
   String get voiceSettingsTitle => '语音';

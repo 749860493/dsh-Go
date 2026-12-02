@@ -13,6 +13,8 @@ internal data class ModelStep(
     val thinkMs: Long = 200,
     val expectError: Boolean = false,
     val expectInOrder: List<String> = emptyList(),
+    /** This response must expose a transient state before a later request observes completion. */
+    val intermediateResponse: Boolean = false,
 )
 
 /** Only receives the text returned to the model. It cannot inspect the device's next frame. */
@@ -226,7 +228,8 @@ internal object PhoneDeviceBenchmarks {
                 change("tap", "skip", search), change("tap", "browse", results)),
                 listOf(ModelStep("open", args = mapOf("app" to DeviceFrame.PACKAGE), expect = "Launch advertisement"), ModelStep("tap", "Skip"), ModelStep("tap", "Browse", expect = "Search results"))),
             BenchmarkScenario("slow-navigation", next, listOf(change("tap", "next", results).copy(readyMs = 2300, during = loading)),
-                listOf(read, ModelStep("tap", "Next page", expect = "Loading"), ModelStep("screen", expect = "Search results", thinkMs = 500))),
+                listOf(read, ModelStep("tap", "Next page", expect = "Loading", intermediateResponse = true),
+                    ModelStep("screen", expect = "Search results", thinkMs = 500))),
             BenchmarkScenario("continuous-feed", listPage(1), listOf(change("scroll", "list", listPage(2)).copy(eventsMs = (1..40).map { it * 100L })),
                 listOf(read, ModelStep("scroll", "可下滑", args = mapOf("direction" to "down"), expect = "Page 2 item 5"))),
             BenchmarkScenario("duplicate-buttons", duplicate, listOf(change("tap", "details_b", page(Item("selected", "South details")))),

@@ -8276,6 +8276,8 @@
   "phoneCleanupRetry": "重试清理",
   "phoneCleanupRetryFailed": "仍未能确认上一后台屏已清理，屏幕占用继续保留。",
   "phoneSelfCheckTitle": "检查手机操控",
+  "phoneOperatorModelTitle": "操控用的模型",
+  "phoneOperatorModelHint": "手机上的每一步由它来定，思考开到最低。选一个快的模型，操作会更快。",
   "phoneSelfCheckTechnicalDetails": "技术详情",
   "phoneLocalOcrSummary": "本机识别；结果可发给模型，SDK 会收集使用统计。",
   "phoneLocalOcrPrivacyDetails": "隐私详情",
@@ -17576,6 +17578,30 @@
   "viewUiDialectKindOther": "这部分",
   "viewUiDialectInvalid": "这块内容在网页版查看",
   "viewUiDialectNote": "在网页版查看",
+  "viewShowSource": "看源码",
+  "viewShowRendered": "看效果",
+  "viewPageClosed": "网页已关闭",
+  "viewPreviewBackdrop": "换背景",
+  "viewAudioUnsupported": "这台设备没法在 App 里播放这段音频",
+  "viewZipSummary": "{count} 个文件 · 解压后 {size}",
+  "@viewZipSummary": {
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "size": {
+        "type": "String"
+      }
+    }
+  },
+  "viewZipFilter": "筛选文件",
+  "viewZipNoMatch": "没有匹配的文件",
+  "viewZipEmpty": "压缩包是空的",
+  "viewZipUnreadable": "读不出压缩包里的目录",
+  "viewZipEncrypted": "已加密",
+  "viewAudioBack": "后退 15 秒",
+  "viewAudioForward": "前进 15 秒",
+  "viewPlaybackSpeed": "播放速度",
   "voiceSettingsTitle": "语音",
   "voiceModeAuto": "自动",
   "voiceModeSystem": "系统",
