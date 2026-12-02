@@ -135,6 +135,15 @@ class PhoneSkillTerminalRepairTest {
         }
     }
 
+    @Test fun aSuccessfulRecoveryWithoutDispatchRegionEvidenceDoesNotRepair() {
+        val scope = Scope()
+        scope.recovery(List(3) { PlanAction.Tap(target) }, regionEvidence = false)
+        val drained = scope.drain()
+        assertTrue(drained.trace.canLearn)
+        assertTrue(drained.planCoverageComplete)
+        assertNull(drained.repair)
+    }
+
     private inner class Scope(confirm: Boolean = true, originalTarget: PlanSelector.Literal = target,
                               apps: List<String> = listOf(pkg)) {
         private val trace = PhoneTaskTrace()
@@ -153,7 +162,8 @@ class PhoneSkillTerminalRepairTest {
             runs.confirmScriptAccounting(use, confirm)
         }
         fun recovery(actions: List<PlanAction>, screen: PhoneScreen = PhoneScreen.MAIN, app: String = pkg,
-                     outcome: PlanOutcome = PlanOutcome.DONE, expect: PlanCondition = PlanCondition.App(app)) {
+                     outcome: PlanOutcome = PlanOutcome.DONE, expect: PlanCondition = PlanCondition.App(app),
+                     regionEvidence: Boolean = true) {
             val start = trace.snapshot(owner)!!.steps.size
             val plan = PhonePlan(actions.map { PlanStep(it, expect) }, screen)
             val results = actions.mapIndexed { index, action ->
@@ -169,7 +179,9 @@ class PhoneSkillTerminalRepairTest {
                     is PlanAction.Tap -> action.on
                     else -> error("Unsupported fixture action")
                 } as PlanSelector.Literal
-                PlanStepResult(index + 1, action.name, resolved, packageAfter = app, satisfiedExpect = expect)
+                PlanStepResult(index + 1, action.name, resolved, packageAfter = app, satisfiedExpect = expect,
+                    repairRegionAtDispatch = (resolved.within as? PlanSelector.Literal).takeIf {
+                        regionEvidence && action is PlanAction.Tap })
             }
             runs.recordPlan(owner, plan, PhonePlanResult(outcome,
                 if (outcome == PlanOutcome.DONE) null else actions.size, steps = results), start, start + actions.size)

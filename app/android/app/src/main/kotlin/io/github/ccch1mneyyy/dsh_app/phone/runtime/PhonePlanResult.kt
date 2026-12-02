@@ -52,6 +52,8 @@ data class PlanStepResult(
     internal val satisfiedUntil: PlanCondition? = null,
     /** Direct Exists on the acknowledged action's own pre-dispatch capture; null means unknown. */
     internal val expectMetAtDispatch: Boolean? = null,
+    /** Original repair region proved unique and equal on the acknowledged dispatch capture only. */
+    internal val repairRegionAtDispatch: PlanSelector.Literal? = null,
     /** Auxiliary actions do not add user-plan steps or change their indices. */
     internal val localActions: List<LocalActionResult> = emptyList(),
 ) {

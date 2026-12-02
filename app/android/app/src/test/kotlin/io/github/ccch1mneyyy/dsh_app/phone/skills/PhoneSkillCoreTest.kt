@@ -29,6 +29,7 @@ class PhoneSkillCoreTest {
         var mainDriver: PhoneDriver? = null
         var resolveSkill: ((String, Map<String, Any?>, PhoneTasks.Owner, (PhonePlan) -> Unit) -> Either<String, PhonePlan>)? = null
         var recordPlan: (PhoneTasks.Owner, PhonePlan, PhonePlanResult, Int?, Int?) -> Unit = { _, _, _, _, _ -> }
+        var repairTarget: (PhoneTasks.Owner) -> PlanAction.Tap? = { null }
         val driver = object : PhoneDriver {
             override val screen = PhoneScreen.BACKGROUND
             override fun availability() = Availability(true)
@@ -86,6 +87,7 @@ class PhoneSkillCoreTest {
                     ?: super<PhoneEnv>.resolvePlanSkill(name, params, owner, onPrepared)
             override fun recordPlanRun(owner: PhoneTasks.Owner, plan: PhonePlan, result: PhonePlanResult,
                                        traceStart: Int?, traceEnd: Int?) = recordPlan(owner, plan, result, traceStart, traceEnd)
+            override fun skillRepairTarget(owner: PhoneTasks.Owner) = repairTarget(owner)
         }, tasks, ActionLog(), worker)
         fun tap() = core.call(PhoneToolCatalog.TAP, mapOf("screen" to "b1", "id" to 1))
         fun snapshot() = core.skillTrace.snapshot(tasks.activeOwner()!!)!!
@@ -1292,6 +1294,7 @@ class PhoneSkillCoreTest {
             private set
         init {
             fixture.mainDriver = if (coordinateNavigation) coordinateDevice else device
+            fixture.repairTarget = runs::repairTarget
             fixture.onConfirm = {
                 if (ambiguousRecoveryRegion && fixture.confirmations == route.size - 1) {
                     // This device event happens after the interpreter resolved its unique public

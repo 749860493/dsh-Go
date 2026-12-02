@@ -353,7 +353,7 @@ internal object PhoneSkillScriptCompiler {
             action = step.action.takeIf { it in ACTIONS } ?: "unknown", resolved = null,
             textParameter = if (plan.steps.getOrNull(step.step - 1)?.action is PlanAction.Type) "input_${step.step}" else null,
             output = null, packageAfter = PhoneTaskTrace.safePackage(step.packageAfter), satisfiedExpect = null, inputLabel = null,
-            satisfiedUntil = null, localActions = emptyList(),
+            satisfiedUntil = null, localActions = emptyList(), repairRegionAtDispatch = null,
         ) }))
 
     private fun literal(selector: PlanSelector): Map<String, Any?> {

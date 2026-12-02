@@ -51,6 +51,8 @@ interface PhoneEnv {
     fun resolvePlanSkill(name: String, params: Map<String, Any?>, owner: PhoneTasks.Owner,
                          onPrepared: (PhonePlan) -> Unit): Either<String, PhonePlan> =
         resolvePlanSkill(name, params, owner).also { if (it is Either.Right) onPrepared(it.value) }
+    /** Current run memory only; observing a repair candidate never changes action admission. */
+    fun skillRepairTarget(owner: PhoneTasks.Owner): PlanAction.Tap? = null
     /** Synchronous projection only: the original plan is transient and must not be retained. */
     fun recordPlanRun(owner: PhoneTasks.Owner, plan: PhonePlan, result: PhonePlanResult,
                       traceStart: Int?, traceEnd: Int?) {}
@@ -1118,7 +1120,26 @@ class PhoneCore(
                 val candidateSources = AtomicReference<Set<String>?>(null)
                 // Numbered actions bind an owned screen. A key has no such reference requirement.
                 val attempted = mutableSetOf<List<String?>>()
-                val detected = localWait(wait, attempted)
+                val repair = if (!legacy && action is PlanAction.Tap) env.skillRepairTarget(owner)
+                    ?.takeIf { it.long == action.long } else null
+                val originalRegion = (repair?.on as? PlanSelector.Literal)?.within as? PlanSelector.Literal
+                val boundRegion = ((action as? PlanAction.Tap)?.on as? PlanSelector.Literal)?.within as? PlanSelector.Literal
+                var repairRegionAtDispatch: PlanSelector.Literal? = null
+                val observedWait = if (originalRegion == null || boundRegion == null) wait else wait.copy(
+                    onDispatchObservation = { fresh ->
+                        wait.onDispatchObservation?.invoke(fresh)
+                        repairRegionAtDispatch = fresh?.takeIf { it.complete && it.formatted.hidden == 0 }?.let {
+                            val declared = PhoneSelector.resolve(originalRegion, it.formatted) as? SelectorResolution.Found
+                            val bound = PhoneSelector.resolve(boundRegion, it.formatted) as? SelectorResolution.Found
+                            val actual = PhoneSelector.resolve((action as PlanAction.Tap).on,
+                                it.formatted) as? SelectorResolution.Found
+                            originalRegion.takeIf { declared != null && bound != null && actual != null && target != null &&
+                                declared.element.coordinate == null && bound.element.coordinate == null &&
+                                actual.element.coordinate == null && target.coordinate == null &&
+                                declared.element.id == bound.element.id && actual.element.fingerprint == target.fingerprint }
+                        }
+                    })
+                val detected = localWait(observedWait, attempted)
                 val request = if (legacy) detected.copy(fullResultScreen = call.name == PhoneToolCatalog.KEY)
                     else guarded(detected, refused, candidateSources)
                 // Preserve the existing recovery lookup, then use that exact driver for the whole dispatch.
@@ -1249,7 +1270,9 @@ class PhoneCore(
                         error = completed.outcome != PlanOutcome.DONE, screen = latestShown,
                         decision = if (completed.outcome == PlanOutcome.DONE) out.decision else completed.localDecision ?: completed.outcome.wire)
                 }
-                return completed
+                return completed.copy(repairRegionAtDispatch = repairRegionAtDispatch.takeIf {
+                    completed.outcome == PlanOutcome.DONE && !out.error && readRefused == null && !sensitiveResult
+                })
             }
         }
         val result = PhoneInterpreter(host, ::updateProgress).run(plan, ::remaining, legacy).let { raw ->
@@ -1271,17 +1294,18 @@ class PhoneCore(
                 candidates = if (candidatesReadable) traced.candidates else emptyList(),
                 steps = if (inputReadable && dispatchReadable) traced.steps else traced.steps.map {
                     it.copy(inputLabel = it.inputLabel.takeIf { inputReadable },
-                        expectMetAtDispatch = it.expectMetAtDispatch.takeIf { dispatchReadable })
+                        expectMetAtDispatch = it.expectMetAtDispatch.takeIf { dispatchReadable },
+                        repairRegionAtDispatch = it.repairRegionAtDispatch.takeIf { dispatchReadable })
                 })
             val it = if (finalSourceRefusal == null) readable else readable.copy(
                 outcome = if (raw.outcome == PlanOutcome.DONE) PlanOutcome.DENIED else raw.outcome,
                 message = finalSourceRefusal!!.message,
                 sourceReadDenied = true,
-                steps = readable.steps.map { step -> step.copy(output = null, inputLabel = null, expectMetAtDispatch = null) })
+                steps = readable.steps.map { step -> step.copy(output = null, inputLabel = null, expectMetAtDispatch = null, repairRegionAtDispatch = null) })
             when {
                 !legacy && !current(owner) -> it.copy(outcome = if (it.outcome == PlanOutcome.TIMEOUT) PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
                     stoppedAt = it.stoppedAt ?: latestProgress?.currentStep, screen = null, candidates = emptyList(),
-                    steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null, expectMetAtDispatch = null) }, message = PhoneTasks.STOPPED_MESSAGE)
+                    steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null, expectMetAtDispatch = null, repairRegionAtDispatch = null) }, message = PhoneTasks.STOPPED_MESSAGE)
                 latestShown != null -> it.copy(screen = latestShown!!.text)
                 else -> it
             }

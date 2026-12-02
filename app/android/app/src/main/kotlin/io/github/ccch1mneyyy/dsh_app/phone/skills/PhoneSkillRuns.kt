@@ -124,6 +124,14 @@ internal class PhoneSkillRuns(private val trace: PhoneTaskTrace) {
         return true
     }
 
+    /** Only the live owner's pending repair supplies a bounded selector to dispatch observation. */
+    @Synchronized fun repairTarget(owner: PhoneTasks.Owner): PlanAction.Tap? {
+        val identity = PhoneTaskTrace.key(owner)
+        val run = runs.values.firstOrNull { it.owner?.let(PhoneTaskTrace::key) == identity } ?: return null
+        if (run.drained.isDone || run.scriptStarts != 1 || run.planCalls < 1) return null
+        return run.repair?.original?.bind(emptyMap())?.steps?.last()?.action as? PlanAction.Tap
+    }
+
     /** May run after drain: the same bounded use is shared with Service on the original worker. */
     @Synchronized fun confirmScriptAccounting(use: ScriptUse?, confirmed: Boolean) {
         if (use != null) use.accountingConfirmed = confirmed && use.epoch == generation
@@ -164,14 +172,23 @@ internal class PhoneSkillRuns(private val trace: PhoneTaskTrace) {
                     run.repair = null
                 } else {
                     if (!first) {
-                        candidate.plans = PhoneSkillScriptCompiler.appendPrepared(candidate.plans, prepared)
                         val missedStep = candidate.original.bind(emptyMap()).steps.last()
                         val missed = missedStep.action as PlanAction.Tap
-                        val tapped = candidate.apps.size == 1 && result.steps.any { actual ->
-                            (plan.steps[actual.step - 1].action as? PlanAction.Tap)?.long == missed.long &&
+                        val originalTarget = missed.on as PlanSelector.Literal
+                        val replacements = result.steps.filter { actual ->
+                            candidate.apps.size == 1 &&
+                                (plan.steps[actual.step - 1].action as? PlanAction.Tap)?.long == missed.long &&
                                 actual.completed && !actual.skipped && actual.satisfiedExpect == missedStep.expect &&
-                                actual.resolved?.let { matchesRepairTarget(missed.on as PlanSelector.Literal, it) } == true
-                        }
+                                actual.repairRegionAtDispatch != null && actual.repairRegionAtDispatch == originalTarget.within &&
+                                actual.resolved?.let { matchesRepairTarget(originalTarget, it) } == true
+                        }.map { it.step }.toSet()
+                        // Only this repair's compilation view drops observed extra region fields.
+                        // The execution receipt and ordinary run keep their actual bound selector.
+                        val repaired = if (replacements.isEmpty()) prepared else PhoneSkillScriptCompiler.prepareRun(plan,
+                            result.copy(steps = result.steps.map { actual -> if (actual.step !in replacements) actual else
+                                actual.copy(resolved = checkNotNull(actual.resolved).copy(within = originalTarget.within)) }))
+                        candidate.plans = PhoneSkillScriptCompiler.appendPrepared(candidate.plans, repaired)
+                        val tapped = replacements.isNotEmpty()
                         if (tapped && !candidate.hasReplacementTap) {
                             val from = maxOf(checkNotNull(start), checkNotNull(candidate.use.end))
                             val endCursor = checkNotNull(end)
