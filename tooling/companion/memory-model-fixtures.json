@@ -20,7 +20,7 @@
     },
     {
       "path": "app/test/companion/companion_invite_test.dart",
-      "sha256": "53d395e076664e5213f785a32f843c195fa6c5e2afd083ea0e1ce79eb7a512fc"
+      "sha256": "ca85df287486a0d7e1b932ecb9cbecc1f099e6baf32811c5debeb39431c9521c"
     },
     {
       "path": "app/test/companion/companion_light_test.dart",
@@ -52,11 +52,11 @@
     },
     {
       "path": "app/test/companion/companion_memory_worker_test.dart",
-      "sha256": "e8054901e15cb403f420d28d15473190554ae23447e9e7f46bae7ea75a00e0bd"
+      "sha256": "508a7869776e75c8f4b433b2dbbc0785921cd02a1ea4b6b36edace951f71dc08"
     },
     {
       "path": "app/test/companion/companion_page_test.dart",
-      "sha256": "50ba33e060061a45f1410b3b36c74c00e6382ffb4325e39cc331d38fce2d6633"
+      "sha256": "45ae92690137d9d86cce4afb8deaca3b6aad72a8eaa72fb1bcfad33638e7ed96"
     },
     {
       "path": "app/test/companion/companion_recall_room_test.dart",
@@ -72,7 +72,7 @@
     },
     {
       "path": "app/test/companion/companion_stream_state_test.dart",
-      "sha256": "c528059d7022a797c6509467a601dd1bf6318f5eea341eeecfdc5d10daf67383"
+      "sha256": "9260b6d79b645f49ac339c1f830291a347a0158c4c70075e96d8fa6c864e3032"
     },
     {
       "path": "app/test/companion/companion_test_settle.dart",
@@ -172,7 +172,7 @@
     },
     {
       "path": "packages/dsh_client/test/companion_prompt_context_test.dart",
-      "sha256": "cf49c4d29ea2f81c469a357a6a995edf916df3eaeeba794e07c9b225616ba769"
+      "sha256": "ae14067dddcc595b857419c7ae7bc7914206455707bc093ae15c9c0c88fa1278"
     },
     {
       "path": "packages/dsh_client/test/support/fake_dsh.dart",
@@ -188,7 +188,7 @@
     },
     {
       "path": "runtime/tests/companion-chat-usage-integration.test.mjs",
-      "sha256": "05f20ae7ad6fa3e974deb19ec72c5b2c0c2874daf826a845c15ef4064579b764"
+      "sha256": "f25d00e38119e11ccd702cbd712025361c2b62335e09686f801ea441c2aa8e9b"
     },
     {
       "path": "runtime/tests/companion-phone-memory-integration.test.mjs",
@@ -196,7 +196,7 @@
     },
     {
       "path": "runtime/tests/companion-phone-memory-replay.test.mjs",
-      "sha256": "67a5b8785f3fc18a15fcbe02308e80b536da94a51e5f17a0ec88c9ae28b85c81"
+      "sha256": "af8fd7dfdaba99568fceae85f06c26f9afffd1bd8912e9e1e1a5d2419cf83ce4"
     },
     {
       "path": "runtime/tests/fixtures/companion-phone-replay.mjs",
@@ -204,11 +204,11 @@
     },
     {
       "path": "runtime/tests/fixtures/companion-phone-restart.mjs",
-      "sha256": "cb7076d70c72936fac7cdff4d2bd647492403893df10da417484fef0dd373d08"
+      "sha256": "9b34d3241627a883cc5d4b0d24ec1946605fe2b16a2031953d3c172bcf2760b1"
     },
     {
       "path": "runtime/tests/fixtures/companion-recall-engine.mjs",
-      "sha256": "53fcfa6da31001c7cb3a59cc1eb83a9ab35281ebe7121fc28c5636037a0fcc92"
+      "sha256": "79ec83021f9bbdbb162aa315525527a4b6e1ecbf1a5cc98a3e80ff3066aa84b6"
     },
     {
       "path": "tooling/companion/fixtures/phone-context.json",
