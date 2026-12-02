@@ -17,6 +17,7 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Collections
+import java.util.Locale
 
 /** The request plan is transient input context, never a source of observed postconditions. */
 internal object PhoneSkillScriptCompiler {
@@ -400,6 +401,7 @@ internal object PhoneSkillScriptCompiler {
         }).distinct()
     }
     private fun fingerprint(value: String) = ValueFingerprint(value.length, hash(MessageDigest.getInstance("SHA-256"), value, 0, value.length))
+    // Keep simple-case pairs together before full string casing expands characters.
     private fun fold(value: String) = buildString(value.length) {
         var index = 0
         while (index < value.length) {
@@ -407,7 +409,7 @@ internal object PhoneSkillScriptCompiler {
             appendCodePoint(Character.toLowerCase(Character.toUpperCase(point)))
             index += Character.charCount(point)
         }
-    }
+    }.uppercase(Locale.ROOT)
     // Comparison only: exact input identities and retained literals keep their original strings.
     private fun comparisonForms(value: String) = listOf(value, Normalizer.normalize(value, Normalizer.Form.NFKC)).distinct()
     private fun hash(digest: MessageDigest, value: String, start: Int, length: Int): String {

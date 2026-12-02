@@ -13,7 +13,10 @@ class PhoneSkillUnicodeInputEchoTest {
     private val done = mapOf("app" to "example.app")
     private val supplementary = listOf("𐐨-937" to "𐐀-937", "𐐀-937" to "𐐨-937")
     private val compatibility = listOf("ADA" to "ＡＤＡ", "ＡＤＡ" to "ADA")
-    private val cases = supplementary + compatibility
+    private val expanding = listOf("straße-937" to "STRASSE-937", "STRASSE-937" to "straße-937",
+        "straße-937" to "STRAẞE-937", "STRAẞE-937" to "straße-937",
+        "STRAẞE-937" to "STRASSE-937", "STRASSE-937" to "STRAẞE-937")
+    private val cases = supplementary + compatibility + expanding
 
     private data class Call(val plan: PhonePlan, val result: PhonePlanResult)
 
@@ -94,6 +97,8 @@ class PhoneSkillUnicodeInputEchoTest {
     @Test fun supplementaryCaseEchoesAreRemovedInBothTaskOrders() = selectorEchoes(supplementary)
 
     @Test fun compatibilityEchoesAreRemovedInBothTaskOrders() = selectorEchoes(compatibility)
+
+    @Test fun expandingCaseEchoesAreRemovedInBothTaskOrders() = selectorEchoes(expanding)
 
     @Test fun actualInputLabelsAreCleanedBeforeAndAfterTheirSourceInput() {
         for ((value, echo) in cases) {
