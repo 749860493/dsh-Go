@@ -204,6 +204,7 @@
 | `targetSensitive: Boolean?` | 实际派发取得成功回执后，使用确认与派发路径中同一个 `TargetInfo` 的既有秘密字段或敏感词分类；不从请求选择器推断。没有目标、未派发、拒绝或回执失败/不明时为 `null` |
 | `inputLabel: String?` | 成功输入步骤实际目标的字段名称，不是输入内容，也不以普通元素 `label` 或请求选择器作后备。驱动没有可靠名称时为 `null` |
 | `expectMetAtDispatch: Boolean?` | 本步直接 `exists` 预期在实际动作已经捕获的派发前观察中成立为 `true`；只有同一帧依既有完整性和 OCR 来源规则能证明不存在时为 `false`。未取得此帧、证据不足、失败或未获完整回执时为 `null` |
+| `projectionConflicts: List<Int>` | 仅对含剪裁标记的 tap/type 目标，在现有派发观察中记录每层 text/desc/viewId 保留组合去掉 index 后的已观察歧义。最多 8 层，每层 8 位；不含屏幕正文，不进入 JSON。只有成功步骤保留，归属/读取来源失效时清除。编译实际缩减字段或祖先时若命中此事实则不保存该脚本；没有观测不视为唯一性证明，也不新增读屏、动作策略或确认 |
 | `localActions: List<LocalActionResult>` | 本步骤等待期间实际发生的辅助关窗尝试，按发生顺序记录，不新增计划步骤。`label` 为精确白名单文字；`outcome` 缺失表示没有完整回执，`closed=null` 表示无法确认关闭 |
 
 本机关闭仅匹配「跳过」「以后再说」「我知道了」「暂不升级」「Skip」「Not now」「Got it」「Remind me later」。可见列表中必须唯一、可点击且已启用；输入框、勾选项、敏感词与受保护页面均沿原规则处理。设置 `autoDismissEnabled` 默认开启；每次实际辅助点击仍走既有策略和确认路径，确认期间关闭设置会阻止该点击。普通读屏、无条件 `read`、独立 `intent` 与 `collect` 页内不自动关窗；动作后等待、显式条件等待、`open` 与 `collect` 末页可处理。

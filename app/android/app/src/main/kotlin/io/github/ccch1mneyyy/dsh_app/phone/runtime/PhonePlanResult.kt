@@ -52,6 +52,8 @@ data class PlanStepResult(
     internal val satisfiedUntil: PlanCondition? = null,
     /** Direct Exists on the acknowledged action's own pre-dispatch capture; null means unknown. */
     internal val expectMetAtDispatch: Boolean? = null,
+    /** Per selector level, bit m records an observed ambiguous text/desc/view-id projection m. */
+    internal val projectionConflicts: List<Int> = emptyList(),
     /** Auxiliary actions do not add user-plan steps or change their indices. */
     internal val localActions: List<LocalActionResult> = emptyList(),
 ) {

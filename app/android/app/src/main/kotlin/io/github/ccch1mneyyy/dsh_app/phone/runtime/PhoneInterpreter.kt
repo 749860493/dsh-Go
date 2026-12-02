@@ -2,6 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ElementKind
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillSelectorProjection
 
 /** Sequential execution only; physical actions and their authorization stay in the host. */
 internal class PhoneInterpreter(
@@ -171,23 +172,29 @@ internal class PhoneInterpreter(
                     action is PlanAction.Tap || action is PlanAction.Scroll || action is PlanAction.Type && !action.submit
                 }
                 var expectMetAtDispatch: Boolean? = null
+                val projectedTarget = resolved?.takeIf {
+                    (action is PlanAction.Tap || action is PlanAction.Type) && PhoneSkillSelectorProjection.mayBeClipped(it)
+                }
+                var projectionConflicts = emptyList<Int>()
                 val wait = RuntimeWait(remainingMs, step.timeoutMs,
                     condition?.let { expected -> { current: RuntimeFrame ->
                         rememberOcr(current)
                         RuntimeConditions.check(expected, current, before, selectorFrames, knownOcrSelectors)
                     } },
                     onBeforeDispatch = if (needsDispatchBaseline) { fresh -> before = fresh; rememberOcr(fresh) } else null,
-                    onDispatchObservation = dispatchExpectation?.let { expected -> { fresh: RuntimeFrame? ->
+                    onDispatchObservation = if (dispatchExpectation == null && projectedTarget == null) null else { fresh ->
                         rememberOcr(fresh)
-                        expectMetAtDispatch = fresh?.let { current ->
+                        if (projectedTarget != null && target != null)
+                            projectionConflicts = PhoneSkillSelectorProjection.observe(projectedTarget, target, fresh)
+                        expectMetAtDispatch = dispatchExpectation?.let { expected -> fresh?.let { current ->
                             when {
                                 RuntimeConditions.check(expected, current, before, selectorFrames, knownOcrSelectors) == ConditionCheck.Met -> true
                                 RuntimeConditions.check(PlanCondition.Gone(expected.selector), current, before,
                                     selectorFrames, knownOcrSelectors) == ConditionCheck.Met -> false
                                 else -> null
                             }
-                        }
-                    } })
+                        } }
+                    })
                 val resolveMs = item.bindMs + host.nowMs() - started
                 check()?.let {
                     record(resolveMs)
@@ -239,7 +246,8 @@ internal class PhoneInterpreter(
                 // every required check. Failed, skipped and unacknowledged steps keep none.
                 results[results.lastIndex] = results.last().copy(
                     packageAfter = frame.takeIf { frameCurrent }?.snapshot?.packageName,
-                    satisfiedExpect = step.expect, satisfiedUntil = (action as? PlanAction.Wait)?.until, expectMetAtDispatch = expectMetAtDispatch)
+                    satisfiedExpect = step.expect, satisfiedUntil = (action as? PlanAction.Wait)?.until,
+                    expectMetAtDispatch = expectMetAtDispatch, projectionConflicts = projectionConflicts)
                 checkpoint()
             } catch (error: InterruptedException) {
                 if (legacy) throw error

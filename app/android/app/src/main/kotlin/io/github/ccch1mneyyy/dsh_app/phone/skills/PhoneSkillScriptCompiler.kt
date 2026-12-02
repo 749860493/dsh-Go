@@ -173,7 +173,7 @@ internal object PhoneSkillScriptCompiler {
             val document = scriptDocument(plan.screen, steps, inputs.map { it.name },
                 labels.mapNotNull { (name, values) -> values.singleOrNull()?.let { name to it } }.toMap())
             val scan = PrivacyScan(inputs)
-            val script = sanitize(document, inputs, scan)
+            val script = sanitize(document, inputs, scan, conflicts = results.mapValues { it.value.projectionConflicts })
             val receipts = safeResult.copy(steps = immutable(safeResult.steps.map { step ->
                 step.copy(textParameter = references[step.step to "text"])
             }))
@@ -241,7 +241,8 @@ internal object PhoneSkillScriptCompiler {
             val labels = prepared.flatMap { checkNotNull(it.record.script).parameters }.groupBy { it.name }
                 .mapValues { (name, values) -> values.firstOrNull { it.label != name }?.label ?: name }
             val cleaned = prepared.map { value ->
-                val script = sanitize(checkNotNull(value.record.script).toMap(), inputs, scan, labels)
+                val script = sanitize(checkNotNull(value.record.script).toMap(), inputs, scan, labels,
+                    value.record.result.steps.associate { it.step to it.projectionConflicts })
                 PreparedRun(RunRecord(value.record.screen, value.record.result, script, null, true), value.inputs)
             }
             if (retainedBytes(cleaned) > PhoneTaskTrace.MAX_BYTES) reject(Reason.LIMIT)
@@ -354,7 +355,7 @@ internal object PhoneSkillScriptCompiler {
             action = step.action.takeIf { it in ACTIONS } ?: "unknown", resolved = null,
             textParameter = if (plan.steps.getOrNull(step.step - 1)?.action is PlanAction.Type) "input_${step.step}" else null,
             output = null, packageAfter = PhoneTaskTrace.safePackage(step.packageAfter), satisfiedExpect = null, inputLabel = null,
-            satisfiedUntil = null, localActions = emptyList(),
+            satisfiedUntil = null, localActions = emptyList(), projectionConflicts = immutable(step.projectionConflicts),
         ) }))
 
     private fun literal(selector: PlanSelector): Map<String, Any?> {
@@ -385,7 +386,7 @@ internal object PhoneSkillScriptCompiler {
     private fun sanitize(document: Map<String, Any?>, inputs: List<InputFingerprint>, scan: PrivacyScan,
                          labels: Map<String, String> = (document["parameters"] as List<*>).associate {
                              objectMap(it).let { parameter -> parameter["name"] as String to parameter["label"] as String }
-                         }): PhoneSkillScript {
+                         }, conflicts: Map<Int, List<Int>> = emptyMap()): PhoneSkillScript {
         val byName = inputs.associateBy { it.name }
         fun select(matches: List<InputFingerprint>): String {
             // The current input slot does not establish the source of another literal.
@@ -408,8 +409,8 @@ internal object PhoneSkillScriptCompiler {
             return literal
         }
         fun selector(raw: Any?, allowReduction: Boolean = true, allowScopeReduction: Boolean = true,
-            actionTarget: Boolean = false): Map<String, Any?> {
-            fun project(raw: Any?): Pair<Map<String, Any?>, Boolean> {
+            actionTarget: Boolean = false, projection: List<Int> = emptyList()): Map<String, Any?> {
+            fun project(raw: Any?, depth: Int): Pair<Map<String, Any?>, Boolean> {
                 val fields = linkedMapOf<String, Any?>()
                 var reduced = false
                 for ((key, value) in objectMap(raw)) when (key) {
@@ -419,7 +420,7 @@ internal object PhoneSkillScriptCompiler {
                     }
                     "role" -> fields[key] = value
                     "in" -> {
-                        val (parent, parentReduced) = project(value)
+                        val (parent, parentReduced) = project(value, depth + 1)
                         if (parentReduced && !allowScopeReduction) reject(Reason.PRIVATE_LITERAL)
                         fields[key] = parent
                         reduced = reduced || parentReduced
@@ -430,9 +431,10 @@ internal object PhoneSkillScriptCompiler {
                 if (listOf("text", "desc", "view_id", "role").none(fields::containsKey)) reject(Reason.EMPTY_SELECTOR)
                 // An ordinal belongs to the full predicate and its enclosing scopes.
                 if (reduced) fields.remove("index")
+                if (reduced && PhoneSkillSelectorProjection.conflicts(projection, depth, fields)) reject(Reason.MISSING_RESOLUTION)
                 return fields to reduced
             }
-            val (fields, reduced) = project(raw)
+            val (fields, reduced) = project(raw, 0)
             if (reduced && !allowReduction) reject(Reason.PRIVATE_LITERAL)
             if (actionTarget && reduced && !hasLocatorAttribute(fields)) reject(Reason.EMPTY_SELECTOR)
             return fields
@@ -448,10 +450,11 @@ internal object PhoneSkillScriptCompiler {
             "app", "changed" -> value
             else -> reject(Reason.INVALID_INPUT)
         } }
-        val steps = (document["steps"] as List<*>).map { raw ->
+        val steps = (document["steps"] as List<*>).mapIndexed { index, raw ->
             val step = objectMap(raw)
             step.mapValues { (key, value) -> when (key) {
-                "on" -> selector(value, actionTarget = step["do"] == "tap" || step["do"] == "type")
+                "on" -> selector(value, actionTarget = step["do"] == "tap" || step["do"] == "type",
+                    projection = conflicts[index + 1].orEmpty())
                 "until" -> if (step["do"] == "collect") text(value) else condition(value)
                 "expect" -> condition(value)
                 else -> value
@@ -574,7 +577,8 @@ internal object PhoneSkillScriptCompiler {
     }
     private fun retainedBytes(runs: List<PreparedRun>): Long = runs.sumOf { run ->
         256L + Json.write(run.record.result.toJson()).toByteArray(Charsets.UTF_8).size +
-            run.record.result.steps.sumOf { 128L + (it.packageAfter?.length ?: 0) } +
+            run.record.result.steps.sumOf { 128L + (it.packageAfter?.length ?: 0) +
+                if (it.projectionConflicts.isEmpty()) 0 else 32L + 16L * it.projectionConflicts.size } +
             (run.record.script?.let { Json.write(it.toMap()).toByteArray(Charsets.UTF_8).size } ?: 0) +
             run.inputs.sumOf { 256L + it.privateValues.sumOf { value -> 160L + (value.suffix?.length ?: 0) * 2L } } +
             run.record.closedControls.sumOf(::closedControlBytes)
@@ -681,8 +685,8 @@ internal object PhoneSkillScriptCompiler {
             }
         }
         fun selector(value: PlanSelector, allowReduction: Boolean = true, allowScopeReduction: Boolean = true,
-            actionTarget: Boolean = false): Map<String, Any?> {
-            fun project(value: PlanSelector): Pair<Map<String, Any?>, Boolean> {
+            actionTarget: Boolean = false, projection: List<Int> = emptyList()): Map<String, Any?> {
+            fun project(value: PlanSelector, depth: Int): Pair<Map<String, Any?>, Boolean> {
                 val literal = value as? PlanSelector.Literal ?: reject(Reason.MISSING_RESOLUTION)
                 val fields = linkedMapOf<String, Any?>()
                 var reduced = false
@@ -697,16 +701,17 @@ internal object PhoneSkillScriptCompiler {
                 literal.role?.let { fields["role"] = it }
                 if (fields.isEmpty()) reject(Reason.EMPTY_SELECTOR)
                 literal.within?.let {
-                    val (parent, parentReduced) = project(it)
+                    val (parent, parentReduced) = project(it, depth + 1)
                     if (parentReduced && !allowScopeReduction) reject(Reason.PRIVATE_LITERAL)
                     fields["in"] = parent
                     reduced = reduced || parentReduced
                 }
                 // An ordinal belongs to the full predicate and its enclosing scopes.
                 if (!reduced) literal.index?.let { fields["index"] = it }
+                if (reduced && PhoneSkillSelectorProjection.conflicts(projection, depth, fields)) reject(Reason.MISSING_RESOLUTION)
                 return fields to reduced
             }
-            val (fields, reduced) = project(value)
+            val (fields, reduced) = project(value, 0)
             if (reduced && !allowReduction) reject(Reason.PRIVATE_LITERAL)
             if (actionTarget && reduced && !hasLocatorAttribute(fields)) reject(Reason.EMPTY_SELECTOR)
             return fields
@@ -738,12 +743,12 @@ internal object PhoneSkillScriptCompiler {
                     is OpenTarget.Url -> step["url"] = input(index, "url")
                 }
                 is PlanAction.Tap -> {
-                    step["on"] = selector(on(row, action.on)!!, actionTarget = true)
+                    step["on"] = selector(on(row, action.on)!!, actionTarget = true, projection = row.result.projectionConflicts)
                     if (action.long) step["long"] = true
                 }
                 is PlanAction.Type -> {
                     step["text"] = input(index, "text")
-                    on(row, action.on)?.let { step["on"] = selector(it, actionTarget = true) }
+                    on(row, action.on)?.let { step["on"] = selector(it, actionTarget = true, projection = row.result.projectionConflicts) }
                     if (action.submit) step["submit"] = true
                 }
                 is PlanAction.Scroll -> {
