@@ -1402,7 +1402,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 nextImage = null
             }
             val current = snap.ocrScreen ?: snap.screen
-            val text = if (snap.focus != null) current.text else ScreenDigest.text(previous?.id,
+            val text = if (snap.focus != null || runtimeWaits.current()?.request?.fullResultScreen == true) current.text else ScreenDigest.text(previous?.id,
                 previous?.ocrScreen ?: previous?.screen, snap.id, current,
                 canReuse = canReuse, observationChanged = changed)
             val visualNote = if (previousImage == null) "" else {
