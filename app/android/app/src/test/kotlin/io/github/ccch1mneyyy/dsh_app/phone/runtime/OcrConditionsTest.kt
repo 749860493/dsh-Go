@@ -150,7 +150,7 @@ class OcrConditionsTest {
             first.formatted.elements + second, 2, false, first.formatted.keys, 0))
         val host = NativeWaitHost(ambiguous)
         val result = PhoneInterpreter(host).run(PhonePlan(listOf(PlanStep(PlanAction.Wait(
-            PlanCondition.Exists(PlanSelector.Literal(text = "Continue"))), timeoutMs = 10))), { 1000 })
+            PlanCondition.TextEquals(PlanSelector.Literal(text = "Continue"), "Continue")), timeoutMs = 10))), { 1000 })
         assertEquals(PlanOutcome.AMBIGUOUS, result.outcome)
         assertEquals(2, result.candidates.size)
         assertEquals(1, host.reads)

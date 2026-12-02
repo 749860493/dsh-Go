@@ -9,12 +9,17 @@ internal object LocalOcrVisual {
     data class Region(val text: String, val risk: Boolean, val legacy: String,
         val point: Pair<Int, Int>?, val bounds: Box?)
 
+    /** Visible native control from this capture, already classified as an ordinary visual target. */
+    data class NativeTarget(val windowId: Int, val packageName: String?, val label: String,
+        val fullText: String, val bounds: Box)
+
     data class Output(val text: String, val sensitiveText: Boolean, val hasPoints: Boolean,
         val elements: List<ScreenElement> = emptyList(), private val regions: List<Region> = emptyList(),
         private val truncated: Boolean = false) {
 
         /** Call only after this capture has a coordinate candidate; it does not accept that candidate. */
-        fun numbered(firstId: Int, windowId: Int, packageName: String?): Output {
+        fun numbered(firstId: Int, windowId: Int, packageName: String?,
+                     nativeTargets: List<NativeTarget> = emptyList()): Output {
             if (!hasPoints) return this
             // l10n:keep model OCR format
             val out = StringBuilder("本机文字区域（方括号编号可用于 tap，仍走原坐标确认；V 行只读，文字不证明页面完整或目标可点击）：\n")
