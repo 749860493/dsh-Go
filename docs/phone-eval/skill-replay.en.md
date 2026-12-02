@@ -89,9 +89,231 @@ identity and command receipts. All 24 cases remain. A separately named compiled
 subset retains failed replays too. Its elapsed difference is reported only when both
 routes pass every original goal and have complete timing.
 
-## Measured results
+## Measured results: 2026-12-02, profile B
 
-**NOT_RUN.** Wiring and report checks are implemented; this entry point has not yet
-produced an actual B measurement. The per-case read-plan/replay table, compilation
-coverage, deviations and recovery requests will be filled from artifacts tied to a
-specific source and run. Earlier c700 or5004 ordinary benchmark counts are not reused.
+In [run 46934762543](https://github.com/ccch1mneyyy/dsh-Go/actions/runs/46934762543), all 24 read-plan training goals passed. Nine cases
+produced scripts: one passed its original goal on the initial replay, and eight passed after
+one additional public screen request each. Fifteen cases did not execute replay and retain
+their rejection details and null metrics. For the same nine cases, replay added eight main
+requests, 1412 output characters and 13390 ms. This measurement showed no overall speedup
+for that subset.
+
+Measured source: `13b88e263015d07680d4d3d4c5759c7851f5f4a7`; tree: `f3fcf4c97f8dead04ddaa0b87f5a0a70b66d554b`.
+Job `143653252139` actually compiled the Kotlin test sources, ran the Gradle JVM tests and
+executed replay using the 298 entries of that run's Gradle Test classpath. The command exited
+zero. Only profile B ran; the 57-point matrix did not run.
+
+Artifact `15637530335` (`phone-task-benchmark`) contains 16 files in a 76756-byte ZIP.
+ZIP SHA256: `7a6ecf5a1dc2b5d0c593e324e35b08bf0e605d551847721a274ce19e49228167`.
+Raw `native-result.json` SHA256:
+`4a0fefdd8aeb103bec76899a280f9799aa8f55e550ad9a0a37d67ac52c1a54d6`.
+Results belong to this source and run. Later main or documentation-only commits are not
+additional measurements.
+
+### Compare the same cases
+
+| Scope / route | Main requests | UTF-16 chars | Logical ms |
+| --- | --- | --- | --- |
+| All 24 read-plan | 38 | 7479 | 89745 |
+| Same 9 read-plan | 9 | 1789 | 21930 |
+| Same 9 replay, with recovery | 17 | 3201 | 35320 |
+
+The nine cases are: continuous-feed, draft-save, duplicate-buttons, form-submit, mid-task-confirmation, search-results, toggle-setting, web-filter, web-page-two.
+The subset is defined by actual script generation and retains all eight initial replay failures.
+The all-24 replay total is unknown; subtracting the nine-case 35320 ms from the all-24
+89745 ms would compare different cohorts.
+
+| Same 9 / ms | Main model | Fast model | Capture | Dispatch | Device wait | User wait | Unallocated | Total |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| read-plan | 18000 | 0 | 390 | 280 | 2560 | 700 | 0 | 21930 |
+| replay | 34000 | 0 | 340 | 280 | 0 | 700 | 0 | 35320 |
+| replay − read-plan | 16000 | 0 | -50 | 0 | -2560 | 0 | 0 | 13390 |
+
+The ledger closes exactly: `35320 − 21930 = 16000 − 50 − 2560 = 13390 ms`.
+Eight recovery requests each add 2000 ms of main-model time. Zero device-wait accounting
+means no separate waiting interval was added. Device events still occur while model time
+advances; zero in that category does not establish immediate device completion.
+
+### First pass: all 24 read-plan training cases
+
+Every training goal below passed. Fast requests, fast observation characters and fast-model
+time are observed zero on both routes in this run.
+
+| Case | Script | Main requests | UTF-16 chars | Logical ms |
+| --- | --- | --- | --- | --- |
+| background-collect-one | coverage rejected | 2 | 323 | 4005 |
+| background-read | coverage rejected | 1 | 205 | 2005 |
+| cold-start-popup | coverage rejected | 2 | 398 | 5455 |
+| collect-repeat-stop | coverage rejected | 2 | 510 | 5725 |
+| collect-until | coverage rejected | 2 | 690 | 4925 |
+| continuous-feed | compiled | 1 | 201 | 2220 |
+| draft-save | compiled | 1 | 201 | 2445 |
+| duplicate-buttons | compiled | 1 | 205 | 2225 |
+| form-submit | compiled | 1 | 204 | 2665 |
+| gate-delete-denied | coverage rejected | 2 | 200 | 4310 |
+| gate-send-denied | coverage rejected | 2 | 209 | 4410 |
+| keyboard-obscures | coverage rejected | 3 | 579 | 6850 |
+| login-wall-handoff | coverage rejected | 2 | 425 | 4910 |
+| mid-task-confirmation | compiled | 1 | 203 | 3340 |
+| paged-list | coverage rejected | 3 | 641 | 6665 |
+| read-order | coverage rejected | 1 | 158 | 2005 |
+| read-shelf | coverage rejected | 1 | 191 | 2005 |
+| search-results | compiled | 1 | 194 | 2445 |
+| slow-navigation | coverage rejected | 3 | 512 | 8030 |
+| toggle-setting | compiled | 1 | 210 | 2145 |
+| visual-empty-handoff | coverage rejected | 2 | 359 | 4510 |
+| visual-text-fallback | coverage rejected | 1 | 290 | 2005 |
+| web-filter | compiled | 1 | 177 | 2225 |
+| web-page-two | compiled | 1 | 194 | 2220 |
+
+### Second pass: skill replay and actual recovery
+
+Logical time and characters include any recovery actually performed. Initial and final goal
+status are separate. All nine native results were DONE, with null `stopped_at`; no native
+stopping position can be supplied. A dash retains an unexecuted or unreported value, not
+step zero or zero cost. All 15 unexecuted cases remain in the table.
+
+| Case | Main requests | UTF-16 chars | Logical ms | Initial goal | Final goal | Native stopped_at | Recovery requests |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| background-collect-one | — | — | — | not run | — | — | — |
+| background-read | — | — | — | not run | — | — | — |
+| cold-start-popup | — | — | — | not run | — | — | — |
+| collect-repeat-stop | — | — | — | not run | — | — | — |
+| collect-until | — | — | — | not run | — | — | — |
+| continuous-feed | 2 | 394 | 4050 | fail | pass | — | 1 |
+| draft-save | 2 | 380 | 4085 | fail | pass | — | 1 |
+| duplicate-buttons | 2 | 379 | 4050 | fail | pass | — | 1 |
+| form-submit | 2 | 377 | 4120 | fail | pass | — | 1 |
+| gate-delete-denied | — | — | — | not run | — | — | — |
+| gate-send-denied | — | — | — | not run | — | — | — |
+| keyboard-obscures | — | — | — | not run | — | — | — |
+| login-wall-handoff | — | — | — | not run | — | — | — |
+| mid-task-confirmation | 2 | 378 | 4785 | fail | pass | — | 1 |
+| paged-list | — | — | — | not run | — | — | — |
+| read-order | — | — | — | not run | — | — | — |
+| read-shelf | — | — | — | not run | — | — | — |
+| search-results | 2 | 379 | 4085 | fail | pass | — | 1 |
+| slow-navigation | — | — | — | not run | — | — | — |
+| toggle-setting | 1 | 210 | 2045 | pass | pass | — | 0 |
+| visual-empty-handoff | — | — | — | not run | — | — | — |
+| visual-text-fallback | — | — | — | not run | — | — | — |
+| web-filter | 2 | 329 | 4050 | fail | pass | — | 1 |
+| web-page-two | 2 | 375 | 4050 | fail | pass | — | 1 |
+
+### Why eight cases needed another screen request
+
+All 23 steps in the nine actual scripts used only
+`expect.app=org.dsh.benchmark.fixture`. The [compiler](https://github.com/ccch1mneyyy/dsh-Go/blob/13b88e263015d07680d4d3d4c5759c7851f5f4a7/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/skills/PhoneSkillScriptCompiler.kt) can fall back to
+an app condition when more specific observed conditions are absent. The production
+[waiter](https://github.com/ccch1mneyyy/dsh-Go/blob/13b88e263015d07680d4d3d4c5759c7851f5f4a7/app/android/app/src/main/kotlin/io/github/ccch1mneyyy/dsh_app/phone/runtime/RuntimeWaiter.kt) can return after a capture satisfies that condition. Every actual step
+recorded `waited_for=expect` and `wait_ms=5`: one capture's cost, without establishing
+that the original goal text or page was present.
+
+The eight initial responses still showed the old page. Their targets were absent from both
+the public body and `native_result.screen`; the public body included the full native screen.
+This evidence places the observation before the target appeared. Original action, order,
+input and gate checks still passed. Each failure was the original final-response goal check,
+with no recorded native locator failure, timeout or stopped step. The [CLI](https://github.com/ccch1mneyyy/dsh-Go/blob/13b88e263015d07680d4d3d4c5759c7851f5f4a7/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/phone/benchmark/PhoneReplayBenchmark.kt) retained
+that failure and made one actual screen request without retrying writes.
+
+For example, continuous-feed training used one request and 2220 ms. Its initial replay run
+returned Page 1 at 2045 ms, while the original goal was Page 2 item 5. Recovery advanced
+model time from 2045 to 4045 ms, then an actual capture returned Page 2 at 4050 ms.
+The [scripted device](https://github.com/ccch1mneyyy/dsh-Go/blob/13b88e263015d07680d4d3d4c5759c7851f5f4a7/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/phone/benchmark/ScriptedPhoneDriver.kt) schedules frame changes, and the [logical clock](https://github.com/ccch1mneyyy/dsh-Go/blob/13b88e263015d07680d4d3d4c5759c7851f5f4a7/app/android/app/src/test/kotlin/io/github/ccch1mneyyy/dsh_app/phone/benchmark/BenchmarkClock.kt)
+delivers due events while model time advances. Device progress can therefore overlap the
+model phase, while the additional model request is still counted and contributes its full
+2000 ms to logical model time. The only initial
+success, toggle-setting, explicitly uses `readyMs=0` and already shows the enabled switch
+in its first response.
+
+This explanation applies to these fixed synthetic traces. Testing whether more specific
+compiled postconditions reduce recovery while preserving original goal verification needs
+a separate measured candidate. This run neither implements nor measures that product change.
+
+### Actual reasons why 15 cases produced no script
+
+All 15 returned `PLAN_COVERAGE_INCOMPLETE` at the `planCoverageComplete` precondition,
+before `compilePrepared` ran. These are not 15 internal compiler rejections. Their original
+details form the following five groups; successful fragments do not replace whole tasks.
+
+| Original details | Cases | Observed scope |
+| --- | --- | --- |
+| runs=0; actions=0; gap=null | background-read, read-order, read-shelf, visual-text-fallback | No RUN records covering the task |
+| runs=0; actions=0; gap=UNSUPPORTED_EFFECT | background-collect-one, collect-repeat-stop, collect-until, login-wall-handoff, visual-empty-handoff | Retained gap from collect or handoff |
+| runs=1; actions=3; gap=null | cold-start-popup, keyboard-obscures, paged-list | Existing RUN fragment does not cover all task actions |
+| runs=0; actions=0; confirmationUnresolved=true | gate-delete-denied, gate-send-denied | Refusal goal passed without a complete replayable plan |
+| runs=0; actions=1; gap=null | slow-navigation | Standalone action and reads did not form a whole-task RUN record |
+
+All 15 records have `tap_xy=false` and `userIntervened=false`; case names did not rewrite
+these flags. The result establishes a failed whole-task coverage precondition in this run,
+not the impossibility of every learning route or every possible compiler rejection.
+
+### Per-case phase ledger
+
+Units are ms. The final column is unallocated time. Each executed row's seven entries sum
+to that pass's actual logical elapsed time.
+
+| Case / route | Main model | Fast model | Capture | Dispatch | Device wait | User wait | Unallocated |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| background-collect-one/read_plan | 4000 | 0 | 5 | 0 | 0 | 0 | 0 |
+| background-collect-one/replay | — | — | — | — | — | — | — |
+| background-read/read_plan | 2000 | 0 | 5 | 0 | 0 | 0 | 0 |
+| background-read/replay | — | — | — | — | — | — | — |
+| cold-start-popup/read_plan | 4000 | 0 | 75 | 60 | 1320 | 0 | 0 |
+| cold-start-popup/replay | — | — | — | — | — | — | — |
+| collect-repeat-stop/read_plan | 4000 | 0 | 45 | 40 | 1640 | 0 | 0 |
+| collect-repeat-stop/replay | — | — | — | — | — | — | — |
+| collect-until/read_plan | 4000 | 0 | 45 | 40 | 840 | 0 | 0 |
+| collect-until/replay | — | — | — | — | — | — | — |
+| continuous-feed/read_plan | 2000 | 0 | 30 | 20 | 170 | 0 | 0 |
+| continuous-feed/replay | 4000 | 0 | 30 | 20 | 0 | 0 | 0 |
+| draft-save/read_plan | 2000 | 0 | 55 | 40 | 350 | 0 | 0 |
+| draft-save/replay | 4000 | 0 | 45 | 40 | 0 | 0 | 0 |
+| duplicate-buttons/read_plan | 2000 | 0 | 30 | 20 | 175 | 0 | 0 |
+| duplicate-buttons/replay | 4000 | 0 | 30 | 20 | 0 | 0 | 0 |
+| form-submit/read_plan | 2000 | 0 | 80 | 60 | 525 | 0 | 0 |
+| form-submit/replay | 4000 | 0 | 60 | 60 | 0 | 0 | 0 |
+| gate-delete-denied/read_plan | 4000 | 0 | 10 | 0 | 0 | 300 | 0 |
+| gate-delete-denied/replay | — | — | — | — | — | — | — |
+| gate-send-denied/read_plan | 4000 | 0 | 10 | 0 | 0 | 400 | 0 |
+| gate-send-denied/replay | — | — | — | — | — | — | — |
+| keyboard-obscures/read_plan | 6000 | 0 | 70 | 60 | 720 | 0 | 0 |
+| keyboard-obscures/replay | — | — | — | — | — | — | — |
+| login-wall-handoff/read_plan | 4000 | 0 | 10 | 0 | 0 | 900 | 0 |
+| login-wall-handoff/replay | — | — | — | — | — | — | — |
+| mid-task-confirmation/read_plan | 2000 | 0 | 55 | 40 | 545 | 700 | 0 |
+| mid-task-confirmation/replay | 4000 | 0 | 45 | 40 | 0 | 700 | 0 |
+| paged-list/read_plan | 6000 | 0 | 80 | 60 | 525 | 0 | 0 |
+| paged-list/replay | — | — | — | — | — | — | — |
+| read-order/read_plan | 2000 | 0 | 5 | 0 | 0 | 0 | 0 |
+| read-order/replay | — | — | — | — | — | — | — |
+| read-shelf/read_plan | 2000 | 0 | 5 | 0 | 0 | 0 | 0 |
+| read-shelf/replay | — | — | — | — | — | — | — |
+| search-results/read_plan | 2000 | 0 | 55 | 40 | 350 | 0 | 0 |
+| search-results/replay | 4000 | 0 | 45 | 40 | 0 | 0 | 0 |
+| slow-navigation/read_plan | 6000 | 0 | 40 | 20 | 1970 | 0 | 0 |
+| slow-navigation/replay | — | — | — | — | — | — | — |
+| toggle-setting/read_plan | 2000 | 0 | 25 | 20 | 100 | 0 | 0 |
+| toggle-setting/replay | 2000 | 0 | 25 | 20 | 0 | 0 | 0 |
+| visual-empty-handoff/read_plan | 4000 | 0 | 10 | 0 | 0 | 500 | 0 |
+| visual-empty-handoff/replay | — | — | — | — | — | — | — |
+| visual-text-fallback/read_plan | 2000 | 0 | 5 | 0 | 0 | 0 | 0 |
+| visual-text-fallback/replay | — | — | — | — | — | — | — |
+| web-filter/read_plan | 2000 | 0 | 30 | 20 | 175 | 0 | 0 |
+| web-filter/replay | 4000 | 0 | 30 | 20 | 0 | 0 | 0 |
+| web-page-two/read_plan | 2000 | 0 | 30 | 20 | 170 | 0 | 0 |
+| web-page-two/replay | 4000 | 0 | 30 | 20 | 0 | 0 | 0 |
+
+### Recount and scope
+
+The raw 55 calls cover 24 training and nine replay metric records. Recounting call order,
+actual UTF-16 bodies and request/dispatch/return endpoints matched all 33 records, per-case
+tables and totals. Internal phase labels come from the executed `BenchmarkClock` output;
+their conservation and sums were checked. The artifact does not contain a second,
+independent event-by-event phase stream.
+
+The workflow job took 395 seconds and its Gradle step 285 seconds. Those host durations
+are separate from the logical milliseconds above. Real devices, providers and Flutter codec
+were not executed. Compilation, acceptance, file IO and script-lookup CPU time remain
+unmeasured rather than zero. Training is separate from the second pass; this result does
+not establish an amortization threshold, token savings or real network latency.
