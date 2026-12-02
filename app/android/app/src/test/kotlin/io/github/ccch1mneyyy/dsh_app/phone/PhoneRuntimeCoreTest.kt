@@ -58,6 +58,7 @@ class PhoneRuntimeCoreTest {
             var afterCollect: () -> Unit = {}
             var resolvedTarget: (TargetInfo) -> TargetInfo = { it }
             var actionOk = true
+            var actionReceipt: ActionResult? = null
             val waiting = RuntimeDriverWait()
             override fun availability() = Availability(available, "driver unavailable")
             override fun foregroundPackage() = packageName
@@ -128,6 +129,7 @@ class PhoneRuntimeCoreTest {
                 actions += action
                 time.addAndGet(5)
                 afterAction(action)
+                actionReceipt?.let { return it }
                 val snapshot = publish()
                 waiting.current()?.let(::settle)
                 return ActionResult(actionOk, "${action.javaClass.simpleName} done", snapshot)
@@ -623,6 +625,47 @@ class PhoneRuntimeCoreTest {
             assertTrue(out.text.startsWith("Tap done"))
             assertFalse(out.nativePlanResult!!.screen!!.contains("private-after-action"))
             assertFalse(out.text.contains("private-after-action"))
+        }
+    }
+
+    private fun literalActionWithoutReadback(accepted: Boolean) {
+        Fixture().use { f ->
+            f.main.nodes = listOf(button("继续"), button("old form", 60))
+            val receipt = "Action submitted; the new screen could not be read. Do not retry."
+            f.main.actionReceipt = ActionResult(accepted, receipt)
+            f.afterAction = { f.main.nodes = listOf(button("unread new page")) }
+            val out = f.core.call(PhoneToolCatalog.TAP, mapOf("text" to "继续"))
+            assertEquals(1, f.actions.size)
+            assertEquals(1, f.main.reads)
+            assertEquals(1, f.prompts.size)
+            assertEquals(!accepted, out.isError)
+            val result = checkNotNull(out.nativePlanResult)
+            assertEquals(if (accepted) PlanOutcome.DONE else PlanOutcome.STOPPED, result.outcome)
+            assertEquals(receipt, result.message)
+            assertNull(result.steps.single().packageAfter)
+            assertEquals(receipt, out.text)
+            assertNull(out.image)
+            assertNull(out.focusObservation)
+        }
+    }
+
+    @Test fun acceptedLiteralActionWithoutReadbackKeepsOnlyItsReceipt() = literalActionWithoutReadback(true)
+
+    @Test fun unconfirmedLiteralActionWithoutReadbackKeepsOnlyItsReceipt() = literalActionWithoutReadback(false)
+
+    @Test fun deniedLiteralActionDoesNotAppendItsTargetResolutionScreen() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(button("继续"), button("old form", 60))
+            f.answer = { Decision.DENY }
+            val out = f.core.call(PhoneToolCatalog.TAP, mapOf("text" to "继续"))
+            assertTrue(f.actions.isEmpty())
+            assertEquals(1, f.main.reads)
+            assertEquals(1, f.prompts.size)
+            assertTrue(out.isError)
+            assertEquals(PlanOutcome.DENIED, out.nativePlanResult!!.outcome)
+            assertEquals(PhoneTasks.CANCELLED_MESSAGE + "。", out.text)
+            assertNull(out.image)
+            assertNull(out.focusObservation)
         }
     }
 
