@@ -292,7 +292,7 @@ internal object PhoneSkillScriptCompiler {
             return (matches.distinctBy { it.name }.singleOrNull()
                 ?: reject(Reason.AMBIGUOUS_PARAMETER)).name
         }
-        fun text(value: Any?): Any? {
+        fun text(value: Any?, dropPrivate: Boolean = false): Any? {
             if (value is Map<*, *>) {
                 val old = byName[value["parameter"]] ?: reject(Reason.INVALID_INPUT)
                 return parameter(select(inputs.filter { it.exact == old.exact }))
@@ -301,19 +301,47 @@ internal object PhoneSkillScriptCompiler {
             val exact = scan.exact(literal)
             val matches = inputs.filter { it.exact == exact }
             if (matches.isNotEmpty()) return parameter(select(matches))
-            if (scan.containsPrivate(literal)) reject(Reason.PRIVATE_LITERAL)
+            if (scan.containsPrivate(literal)) {
+                if (dropPrivate) return null
+                reject(Reason.PRIVATE_LITERAL)
+            }
             return literal
         }
-        fun selector(raw: Any?): Map<String, Any?> = objectMap(raw).mapValues { (key, value) -> when (key) {
-            "text", "desc", "view_id" -> text(value)
-            "role" -> if (value in ROLES) value else text(value)
-            "in" -> selector(value)
-            "index" -> value
-            else -> reject(Reason.INVALID_INPUT)
-        } }
+        fun selector(raw: Any?, allowReduction: Boolean = true, allowScopeReduction: Boolean = true): Map<String, Any?> {
+            fun project(raw: Any?): Pair<Map<String, Any?>, Boolean> {
+                val fields = linkedMapOf<String, Any?>()
+                var reduced = false
+                for ((key, value) in objectMap(raw)) when (key) {
+                    "text", "desc", "view_id" -> {
+                        val cleaned = text(value, dropPrivate = true)
+                        if (cleaned == null) reduced = true else fields[key] = cleaned
+                    }
+                    "role" -> fields[key] = value
+                    "in" -> {
+                        val (parent, parentReduced) = project(value)
+                        if (parentReduced && !allowScopeReduction) reject(Reason.PRIVATE_LITERAL)
+                        fields[key] = parent
+                        reduced = reduced || parentReduced
+                    }
+                    "index" -> fields[key] = value
+                    else -> reject(Reason.INVALID_INPUT)
+                }
+                if (listOf("text", "desc", "view_id", "role").none(fields::containsKey)) reject(Reason.EMPTY_SELECTOR)
+                // An ordinal belongs to the full predicate and its enclosing scopes.
+                if (reduced) fields.remove("index")
+                return fields to reduced
+            }
+            val (fields, reduced) = project(raw)
+            if (reduced && !allowReduction) reject(Reason.PRIVATE_LITERAL)
+            return fields
+        }
+        // Only positive existence remains implied after widening a local predicate.
         fun condition(raw: Any?): Map<String, Any?> = objectMap(raw).mapValues { (key, value) -> when (key) {
-            "exists", "gone" -> selector(value)
-            "text_equals" -> objectMap(value).let { mapOf("on" to selector(it["on"]), "text" to text(it["text"])) }
+            "exists" -> selector(value, allowScopeReduction = false)
+            "gone" -> selector(value, allowReduction = false)
+            "text_equals" -> objectMap(value).let {
+                mapOf("on" to selector(it["on"], allowReduction = false), "text" to text(it["text"]))
+            }
             "any", "all" -> (value as? List<*> ?: reject(Reason.INVALID_INPUT)).map(::condition)
             "app", "changed" -> value
             else -> reject(Reason.INVALID_INPUT)
@@ -323,9 +351,6 @@ internal object PhoneSkillScriptCompiler {
             step.mapValues { (key, value) -> when (key) {
                 "on" -> selector(value)
                 "until", "expect" -> condition(value)
-                "app" -> value.also {
-                    if (it !is String || PhoneTaskTrace.safePackage(it) == null && scan.containsPrivate(it)) reject(Reason.PRIVATE_LITERAL)
-                }
                 else -> value
             } }
         }
@@ -418,8 +443,6 @@ internal object PhoneSkillScriptCompiler {
     }
     private fun <T> immutable(values: List<T>): List<T> = Collections.unmodifiableList(ArrayList(values))
     private val ACTIONS = setOf("open", "tap", "type", "scroll", "key", "wait", "collect", "read")
-    private val ROLES = setOf("input", "list", "button", "tab", "text", "image", "heading", "switch", "checkbox", "radio",
-        "slider", "combobox", "link", "item", "输入框", "列表", "按钮", "标签", "文本", "图片", "标题", "开关", "勾选框", "单选", "滑块", "下拉框", "链接")
 
     fun compile(trace: PhoneTaskTrace.Snapshot, runs: List<Run>, apps: List<PhoneSkillScript.App> = emptyList()): Result {
         if (!trace.canDraft || trace.confirmationUnresolved) return Result.Rejected(Reason.INELIGIBLE_TRACE)
@@ -511,7 +534,7 @@ internal object PhoneSkillScriptCompiler {
                 else -> reject(Reason.AMBIGUOUS_PARAMETER)
             }
         }
-        fun selector(value: PlanSelector): Map<String, Any?> {
+        fun selector(value: PlanSelector, allowReduction: Boolean = true, allowScopeReduction: Boolean = true): Map<String, Any?> {
             fun project(value: PlanSelector): Pair<Map<String, Any?>, Boolean> {
                 val literal = value as? PlanSelector.Literal ?: reject(Reason.MISSING_RESOLUTION)
                 val fields = linkedMapOf<String, Any?>()
@@ -528,6 +551,7 @@ internal object PhoneSkillScriptCompiler {
                 if (fields.isEmpty()) reject(Reason.EMPTY_SELECTOR)
                 literal.within?.let {
                     val (parent, parentReduced) = project(it)
+                    if (parentReduced && !allowScopeReduction) reject(Reason.PRIVATE_LITERAL)
                     fields["in"] = parent
                     reduced = reduced || parentReduced
                 }
@@ -535,17 +559,19 @@ internal object PhoneSkillScriptCompiler {
                 if (!reduced) literal.index?.let { fields["index"] = it }
                 return fields to reduced
             }
-            return project(value).first
+            val (fields, reduced) = project(value)
+            if (reduced && !allowReduction) reject(Reason.PRIVATE_LITERAL)
+            return fields
         }
         fun condition(value: PlanCondition): Map<String, Any?> = when (value) {
-            is PlanCondition.Exists -> mapOf("exists" to selector(value.selector))
-            is PlanCondition.Gone -> mapOf("gone" to selector(value.selector))
+            is PlanCondition.Exists -> mapOf("exists" to selector(value.selector, allowScopeReduction = false))
+            is PlanCondition.Gone -> mapOf("gone" to selector(value.selector, allowReduction = false))
             is PlanCondition.App -> mapOf("app" to value.packageName)
             PlanCondition.Changed -> mapOf("changed" to true)
             is PlanCondition.TextEquals -> {
                 val parameter = exact(value.text)
                 if (parameter == null && containsPrivate(value.text)) reject(Reason.PRIVATE_LITERAL)
-                mapOf("text_equals" to mapOf("on" to selector(value.selector),
+                mapOf("text_equals" to mapOf("on" to selector(value.selector, allowReduction = false),
                     "text" to (parameter?.let(::reference) ?: value.text)))
             }
             is PlanCondition.AnyOf -> mapOf("any" to value.conditions.map { condition(it) })
