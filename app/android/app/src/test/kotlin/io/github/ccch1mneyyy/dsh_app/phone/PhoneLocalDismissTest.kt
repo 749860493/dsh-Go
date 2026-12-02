@@ -485,6 +485,95 @@ class PhoneLocalDismissTest {
         }
     }
 
+    @Test fun anInterruptedDismissalKeepsTheAcknowledgedParentAction() {
+        for (typing in listOf(false, true)) Fixture().use { f ->
+            if (typing) f.driver.nodes = listOf(UiNode(ref = 7, className = "android.widget.EditText", hint = "Query",
+                editable = true, bounds = Box(0, 10, 300, 50)))
+            f.afterTap = { label ->
+                if (label == "Skip") throw InterruptedException()
+                f.driver.nodes = popup()
+            }
+            val action = if (typing) mapOf("do" to "type", "on" to mapOf("role" to "input"),
+                "text" to "private search", "expect" to exists("Ready")) else tap()
+            val result = f.run(action)
+            val step = result.steps.single()
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertTrue("the parent receipt preceded the interrupted auxiliary action", step.completed)
+            assertEquals(false, step.targetSensitive)
+            assertNull(step.inputLabel) // Existing stopped-owner privacy filtering still applies.
+            assertNull(step.satisfiedExpect)
+            assertEquals(listOf(LocalActionResult("Skip")), step.localActions)
+            assertEquals(2, f.actions.size)
+            assertEquals(1, f.tapped.count { it == "Skip" })
+            assertFalse(result.toJson().toString().contains("private search"))
+        }
+    }
+
+    @Test fun anAuxiliaryFailureKeepsOnlyStillReadableParentInputMetadata() {
+        for (revoke in listOf(false, true)) Fixture().use { f ->
+            f.driver.nodes = listOf(UiNode(ref = 7, className = "android.widget.EditText", hint = "Query",
+                editable = true, bounds = Box(0, 10, 300, 50)))
+            f.afterTap = { label ->
+                if (label == "Skip") {
+                    if (revoke) f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+                    throw IllegalStateException("auxiliary receipt lost")
+                }
+                f.driver.nodes = popup()
+            }
+            val result = f.run(mapOf("do" to "type", "on" to mapOf("role" to "input"),
+                "text" to "private search", "expect" to exists("Ready")))
+            val step = result.steps.single()
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertTrue(step.completed)
+            assertEquals(false, step.targetSensitive)
+            assertEquals(if (revoke) null else "Query", step.inputLabel)
+            assertNull(step.satisfiedExpect)
+            assertEquals(listOf(LocalActionResult("Skip")), step.localActions)
+            assertEquals(2, f.actions.size)
+        }
+    }
+
+    @Test fun workerRetirementDuringDismissalKeepsTheParentReceiptInItsCheckpoint() {
+        Fixture().use { f ->
+            f.driver.nodes = listOf(UiNode(ref = 7, className = "android.widget.EditText", hint = "Query",
+                editable = true, bounds = Box(0, 10, 300, 50)))
+            f.afterTap = { label ->
+                if (label == "Skip") {
+                    f.worker.retire()
+                    throw InterruptedException()
+                }
+                f.driver.nodes = popup()
+            }
+            val result = f.run(mapOf("do" to "type", "on" to mapOf("role" to "input"),
+                "text" to "private search", "expect" to exists("Ready")))
+            val step = result.steps.single()
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertTrue(step.completed)
+            assertEquals(false, step.targetSensitive)
+            assertNull(step.inputLabel)
+            assertNull(step.resolved)
+            assertNull(step.output)
+            assertNull(step.satisfiedExpect)
+            assertEquals(listOf(LocalActionResult("Skip")), step.localActions)
+            assertEquals(2, f.actions.size)
+            assertEquals(result, f.recorded.single())
+        }
+    }
+
+    @Test fun anUnacknowledgedParentNeverBorrowsAnAuxiliaryReceipt() {
+        Fixture().use { f ->
+            f.afterTap = { throw InterruptedException() }
+            val result = f.run(tap())
+            val step = result.steps.single()
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertFalse(step.completed)
+            assertNull(step.targetSensitive)
+            assertNull(step.inputLabel)
+            assertTrue(step.localActions.isEmpty())
+            assertEquals(listOf("Continue"), f.tapped)
+        }
+    }
+
     @Test fun revokingTheDismissedOverlayOnlyClearsItsRawLocator() {
         Fixture().use { f ->
             f.dismissalPackage = "overlay.app"
@@ -887,7 +976,7 @@ class PhoneLocalDismissTest {
             val result = checkNotNull(out.nativePlanResult) { "$kind must retain its attempted auxiliary click" }
             assertEquals(PlanOutcome.STOPPED, result.outcome)
             val step = result.steps.single()
-            assertFalse(step.completed)
+            assertTrue(step.completed)
             assertEquals(listOf(LocalActionResult("Skip")), step.localActions)
             assertTrue(out.text.contains("Skip"))
             assertFalse(out.text.contains("本机关了"))
