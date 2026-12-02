@@ -417,9 +417,11 @@ class PhoneCore(
 
     // l10n:keep agent tool result
     private fun modelPlanText(result: PhonePlanResult, interjections: List<String>): String {
+        val collected = result.steps.mapNotNull { it.output }
         val message = buildString {
             for (line in interjections) append("用户插话：「").append(line).append("」\n")
-            if (result.outcome != PlanOutcome.DONE) append(result.message.orEmpty())
+            for (body in collected) append(body).append("\n\n")
+            if (result.outcome != PlanOutcome.DONE && result.message !in collected) append(result.message.orEmpty())
         }.trimEnd()
         if (result.outcome == PlanOutcome.DONE) return buildString {
             append("完成 ${result.steps.size} 步")

@@ -686,6 +686,56 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun earlierCollectionSurvivesAnUnresolvedOrFailedSecondCollection() {
+        for (secondHasTarget in listOf(false, true)) Fixture().use { f ->
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            f.main.collectItems = listOf("first collection")
+            f.main.afterCollect = { f.main.collectItems = listOf("second collection") }
+            val second = if (secondHasTarget) mapOf("do" to "collect", "on" to mapOf("role" to "list"),
+                "expect" to mapOf("exists" to mapOf("text" to "Missing")))
+            else mapOf("do" to "collect", "on" to mapOf("text" to "Missing"))
+            val result = f.run(mapOf("do" to "collect", "on" to mapOf("role" to "list")),
+                second, mapOf("do" to "key", "key" to "back"))
+            assertEquals(if (secondHasTarget) "expect_failed" else "not_found", result["outcome"])
+            assertEquals(2, result["stopped_at"])
+            val output = checkNotNull(f.lastOutput)
+            val bodies = checkNotNull(output.nativePlanResult).steps.mapNotNull { it.output }
+            assertEquals(if (secondHasTarget) 2 else 1, bodies.size)
+            val model = Json.parseStrict(mcpText(output)) as Map<*, *>
+            assertEquals(bodies.joinToString("\n\n"), model["message"])
+            assertEquals(if (secondHasTarget) 2 else 1, f.main.collectRequests.size)
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
+    @Test fun aSecondCollectionCannotRepublishARevokedFirstCollectionSource() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            f.main.collectItems = listOf("first collection")
+            f.main.collectPackage = "final.app"
+            f.main.collectSources = setOf("sample.app")
+            f.main.afterCollect = {
+                if (f.main.collectRequests.size == 1) {
+                    f.main.collectItems = listOf("second collection")
+                    f.main.collectSources = setOf("final.app")
+                } else {
+                    f.afterRuntimeFrame = { f.policies = f.policies.copy(denyPackages = listOf("sample.app")) }
+                }
+            }
+            val result = f.run(mapOf("do" to "collect", "on" to mapOf("role" to "list")),
+                mapOf("do" to "collect", "on" to mapOf("role" to "list")), mapOf("do" to "key", "key" to "back"))
+            assertEquals("denied", result["outcome"])
+            assertTrue(steps(result).all { it["output"] == null })
+            val text = mcpText(checkNotNull(f.lastOutput))
+            assertFalse(text.contains("first collection"))
+            assertFalse(text.contains("second collection"))
+            assertEquals(2, f.main.collectRequests.size)
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
     @Test fun collectUntilSurvivesNumberedSelectorRebinding() {
         Fixture().use { f ->
             f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
