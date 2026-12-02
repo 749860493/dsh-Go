@@ -59,6 +59,13 @@ internal class PlanCallCompletion(
     private var closed = false
     private var terminal: PhonePlanResult? = null
 
+    /** A confirmed refusal survives retirement that discards the worker's return value. */
+    @Volatile
+    var sourceReadDenied: Boolean = false
+        private set
+
+    fun markSourceReadDenied() { sourceReadDenied = true }
+
     fun bind(owner: PhoneTasks.Owner, plan: PhonePlan) {
         val delivery = synchronized(this) {
             check(!attached)

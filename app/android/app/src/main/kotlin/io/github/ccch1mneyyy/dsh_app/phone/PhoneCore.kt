@@ -374,7 +374,7 @@ class PhoneCore(
         val interrupted = if (outcome is SerialWorker.Outcome.Done) null else progress?.get()?.let {
             val result = PhonePlanResult(if (out.decision == "timeout") PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
                 it.currentStep, steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null) },
-                message = out.text)
+                message = out.text, sourceReadDenied = completion?.sourceReadDenied == true)
             Out("", error = true, summary = name, decision = out.decision, planResult = result)
         }
         val terminal = interrupted ?: out
@@ -809,6 +809,7 @@ class PhoneCore(
                 safety.checkReadSources(policy, inputSources) == null
             finalFrame(null, policy)
             finalSourceRefusal = safety.checkReadSources(policy, collectedSources)
+            if (finalSourceRefusal != null) call.planCompletion?.markSourceReadDenied()
             val readable = if (inputReadable) raw else raw.copy(steps = raw.steps.map { it.copy(inputLabel = null) })
             val it = if (finalSourceRefusal == null) readable else readable.copy(
                 outcome = if (raw.outcome == PlanOutcome.DONE) PlanOutcome.DENIED else raw.outcome,

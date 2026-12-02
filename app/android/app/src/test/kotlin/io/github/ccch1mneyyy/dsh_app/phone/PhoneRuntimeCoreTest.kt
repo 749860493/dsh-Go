@@ -680,14 +680,14 @@ class PhoneRuntimeCoreTest {
     }
 
     @Test fun retirementAfterTheFinalSourceCheckKeepsItsPrivateRefusal() {
-        Fixture().use { f ->
+        for (revoke in listOf(false, true)) Fixture().use { f ->
             var drained = false
             f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
                 scrollable = true, bounds = bounds, children = listOf(button("条目"))))
             f.main.collectPackage = "final.app"
             f.main.collectSources = setOf("sample.app", "final.app")
             f.main.afterCollect = {
-                f.afterRuntimeFrame = { if (f.policyReadCountdown == null) f.policyReadCountdown = 3 }
+                if (revoke) f.afterRuntimeFrame = { if (f.policyReadCountdown == null) f.policyReadCountdown = 3 }
                 // Retire after the body returns, before SerialWorker publishes its value.
                 f.worker.afterDrained(f.tasks) { drained = true; f.worker.retire() }
             }
@@ -695,9 +695,9 @@ class PhoneRuntimeCoreTest {
                 "expect" to mapOf("exists" to mapOf("text" to "Missing"))))
             val result = checkNotNull(f.lastOutput!!.nativePlanResult)
             assertTrue(drained)
-            assertEquals(listOf("sample.app"), f.policies.denyPackages)
+            assertEquals(if (revoke) listOf("sample.app") else emptyList<String>(), f.policies.denyPackages)
             assertEquals(PlanOutcome.STOPPED, result.outcome)
-            assertTrue(result.sourceReadDenied)
+            assertEquals(revoke, result.sourceReadDenied)
             assertTrue(result.steps.all { it.output == null && it.resolved == null })
             assertFalse(f.lastOutput!!.text.contains("row one"))
             assertTrue(f.actions.isEmpty())
