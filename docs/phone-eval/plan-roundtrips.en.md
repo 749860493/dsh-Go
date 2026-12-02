@@ -8,12 +8,12 @@ The old strategy remains reproducible. The additional `READS_AND_ACTIONS` strate
 
 ## Three executed routes on one runtime
 
-This version starts from main `540d71abda0a6e7816aa7666bdcfc5c6e21961de` and merges the original benchmark `4b9c4ddd6aeef79d8b27dae48bb01ffdf495dadf`. All 41 compiled production inputs match the previous a76cbcdc main replay. The same newly compiled jar executed all three routes, each completing 25 scenarios; both old tables remain byte-identical. These differences do not mix runtime versions.
+This pass merges main `c22bf75cecb3222990691ce1dc0424c4b5fe5562` into the existing benchmark branch without adding another runtime branch. All 41 freshly compiled production inputs match that main commit byte-for-byte. The same new jar executes all three routes, each completing 25 scenarios. Individual and conservative-run reports match the already updated main resources; the read-plan resource is refreshed from this execution. All three columns below use one runtime version.
 
 | Metric | Original individual | Conservative run | Run including read |
 |---|---:|---:|---:|
 | Fake-model requests | 58 | 52 | 40 |
-| Returned-body UTF-16 code units | 10,917 | 9,661 | 7,358 |
+| Returned-body UTF-16 code units | 10,485 | 9,277 | 7,070 |
 | Virtual elapsed, ms | 26,355 | 25,180 | 22,760 |
 | Captures | 164 | 169 | 165 |
 | Pure wait, ms | 9,575 | 9,575 | 9,575 |
@@ -23,6 +23,8 @@ This version starts from main `540d71abda0a6e7816aa7666bdcfc5c6e21961de` and mer
 | Confirmations | 16 | 16 | 16 |
 | Handoffs | 3 | 3 | 3 |
 | Pure OCR boundary calls | 2 | 2 | 2 |
+
+The historical 540d/a76 character totals were `10917 / 9661 / 7358`, preserved in the [fixed 36f29cb0 resources](https://github.com/ccch1mneyyy/dsh-Go/tree/36f29cb01f205705782def92090e0e53e57e4e60/app/android/app/src/test/resources/phone). Main [#2461](https://github.com/ccch1mneyyy/dsh-Go/pull/2461) removes eight spaces around the separators in each screen header. This pass therefore removes `432 / 384 / 288` UTF-16 code units across the respective routes. Per-scenario comparisons change only the character column; all other 13 metrics are identical. This formatting difference across versions is not a script-grouping benefit.
 
 The new strategy actually places 31 original steps in 13 run requests, leaving 27 separate requests: 40 in total. Twelve scenarios each save one additional request relative to the conservative strategy, for 18 fewer requests than the original individual route. All 28 dispatches, 16 confirmations, three handoffs and 3500 ms of user time match. Confirmation text/options and handoff reasons/timeouts are compared individually, excluding only each independent task owner's identity from confirmation comparisons.
 
@@ -72,7 +74,7 @@ slow-navigation still checks Loading after tap and waits its final 500 ms think 
 
 A separate fault control changes form-submit's final device frame back to the initial form while allowing every action to dispatch. The run must fail for missing Completed instead of returning a BenchmarkRow. That faulty device is not in the 25-scenario report. Additional real-interpreter checks verify read/type/type/tap, read/tap(index=1) and read/scroll(list), including the final original assertions.
 
-A Kotlin 2.2.20 / JDK 21.0.13.1 pure-JVM compilation uses 41 real production sources, ten test/fixture sources and two existing Android-free support sources: 53 inputs. Support consists of the original Reasons object and an unused skill-draft boundary. Android/Flutter, the OCR recognizer, skill persistence and real providers were not run. Seven existing plan regressions, four new behavior regressions and 16 existing baseline/runtime/event fixture regressions passed. The remaining RuntimeWaiter unit suite was not rerun for this change.
+A Kotlin 2.2.20 / JDK 21.0.13.1 pure-JVM compilation uses 41 real production sources, ten test/fixture sources and two existing Android-free support sources: 53 inputs. Support consists of the original Reasons object and an unused skill-draft boundary. Android/Flutter, the OCR recognizer, skill persistence and real providers were not run. Running these 27 tests with the old read-plan resource first produced exactly one failure: its character comparison; the other 26 passed. After refreshing only that resource from the same new jar's actual output, all seven plan regressions, four read-plan behavior regressions and 16 baseline/runtime/event fixture regressions passed. No assertions or production code changed. The remaining RuntimeWaiter unit suite was not rerun; the original comparison's 47-test result belongs to its historical version.
 
 ## Replaying and files
 
@@ -83,9 +85,10 @@ cd app/android
 gradle :app:testArm64DebugUnitTest \
   --tests 'io.github.ccch1mneyyy.dsh_app.phone.benchmark.*' \
   -x :app:compileFlutterBuildArm64Debug
+cd ../..
 ```
 
-Tests write `app/build/reports/phone-benchmark/read-plan-runtime.tsv` and compare it byte-for-byte with the new [read-plan resource](../../app/android/app/src/test/resources/phone/benchmark-read-plan-runtime.tsv). The existing JVM CI job discovers the class, and its TSV artifact wildcard includes the new report. The old [individual](../../app/android/app/src/test/resources/phone/benchmark-core-runtime.tsv) and [conservative-plan](../../app/android/app/src/test/resources/phone/benchmark-plan-runtime.tsv) resources remain unchanged.
+Tests write `app/build/reports/phone-benchmark/read-plan-runtime.tsv` and compare it byte-for-byte with the new [read-plan resource](../../app/android/app/src/test/resources/phone/benchmark-read-plan-runtime.tsv). The existing JVM CI job discovers the class, and its TSV artifact wildcard includes the new report. The [individual](../../app/android/app/src/test/resources/phone/benchmark-core-runtime.tsv) and [conservative-plan](../../app/android/app/src/test/resources/phone/benchmark-plan-runtime.tsv) resources are inherited from main without further changes here; direct execution in this pass verifies their new character values byte-for-byte.
 
 The compiled `PhoneDeviceBenchmarksKt` main accepts `--runtime`, `--runtime --plans` and `--runtime --read-plans` for the three routes. The two plan strategies are mutually exclusive. These commands emit actual reports without overwriting resources.
 

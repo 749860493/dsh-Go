@@ -8,12 +8,12 @@
 
 ## 同一运行时的三份实际结果
 
-从主线 `540d71abda0a6e7816aa7666bdcfc5c6e21961de` 建立本次版本，并合入原基准 `4b9c4ddd6aeef79d8b27dae48bb01ffdf495dadf`。41 个生产编译输入与此前 a76cbcdc 主线重放完全一致。本次用同一份新编译 jar 分别执行三路线，各完成 25 个场景；旧两表仍逐字一致。下面不是把历史不同版本直接相减。
+本轮在原基准分支真实合入主线 `c22bf75cecb3222990691ce1dc0424c4b5fe5562`，没有额外合入其他运行时分支。重新编译的 41 个生产输入逐字来自该主线；同一份新 jar 分别执行三路线，各完成 25 个场景。单步与保守 run 报告逐字等于主线已更新的资源，read 计划资源按本轮实际输出更新。下面三列使用同一运行时版本。
 
 | 指标 | 原单步 | 原保守 run | 加入 read 的 run |
 |---|---:|---:|---:|
 | 假模型请求 | 58 | 52 | 40 |
-| 返回正文 UTF-16 代码单元 | 10,917 | 9,661 | 7,358 |
+| 返回正文 UTF-16 代码单元 | 10,485 | 9,277 | 7,070 |
 | 虚拟总时长 ms | 26,355 | 25,180 | 22,760 |
 | 捕获次数 | 164 | 169 | 165 |
 | 纯等待 ms | 9,575 | 9,575 | 9,575 |
@@ -23,6 +23,8 @@
 | 确认次数 | 16 | 16 | 16 |
 | 交还次数 | 3 | 3 | 3 |
 | OCR 纯边界调用 | 2 | 2 | 2 |
+
+历史 540d/a76 版本的字符总数为 `10917 / 9661 / 7358`，保留在 [36f29cb0 固定资源](https://github.com/ccch1mneyyy/dsh-Go/tree/36f29cb01f205705782def92090e0e53e57e4e60/app/android/app/src/test/resources/phone)。主线 [#2461](https://github.com/ccch1mneyyy/dsh-Go/pull/2461) 删除每个屏幕标题分隔符两侧共 8 个空格；本轮三路线分别减少 `432 / 384 / 288` 个 UTF-16 代码单元。逐场景对照旧表，变化仅在字符列，其他 13 项计数全部相同。这项跨版本格式差异不能记作脚本合批收益。
 
 新策略实际是 31 个原步骤组成 13 个 run，另 27 个步骤单独请求，总计 40。相对旧保守策略，12 个场景各再少一次请求；相对原单步，共少 18 次。全部 28 次派发、16 次确认、3 次交还、3500 ms 人等保持相同。确认文案/选项与交还原因/时限逐项比对，只有任务 owner 身份从确认比对中去掉。
 
@@ -72,7 +74,7 @@ slow-navigation 保留 tap 后 Loading 核对，并保留最后一次 500 ms 思
 
 额外负对照只在测试里把 form-submit 的最后设备帧改回初始表单，动作队列仍可以完整耗尽；运行必须因缺少 Completed 失败，不能产生 BenchmarkRow。该错误设备不属于 25 场景报告。另有真实解释器测试核对 read/type/type/tap、read/tap(index=1) 与 read/scroll(list) 的计划步骤及最终断言。
 
-本次以 Kotlin 2.2.20 / JDK 21.0.13.1 做纯 JVM 子集编译：41 个真实生产源、10 个测试/夹具源、2 个已有 Android-free 支撑源，共 53 个输入。支撑源是原 Reasons 对象和不调用的 skill-draft 边界；没有执行 Android/Flutter、OCR 识别器、技能持久化或真 provider。原 7 个计划回归、新 4 个行为回归、既有 16 个 baseline/runtime/events 夹具回归均通过。未为此重跑其余 RuntimeWaiter 单元套件。
+本次以 Kotlin 2.2.20 / JDK 21.0.13.1 做纯 JVM 子集编译：41 个真实生产源、10 个测试/夹具源、2 个已有 Android-free 支撑源，共 53 个输入。支撑源是原 Reasons 对象和不调用的 skill-draft 边界；没有执行 Android/Flutter、OCR 识别器、技能持久化或真 provider。本轮先用旧 read 计划资源运行这 27 项：恰有该资源的字符比较失败，其他 26 项通过。只用同一新 jar 的实际输出刷新该资源后，原 7 个计划回归、4 个 read 计划行为回归、既有 16 个 baseline/runtime/events 夹具回归共 27 项全部通过。没有改测试断言或生产代码，也没有重跑其余 RuntimeWaiter 单元套件；原始对照说明中的 47 项属于旧版本记录。
 
 ## 重放与文件
 
@@ -83,9 +85,10 @@ cd app/android
 gradle :app:testArm64DebugUnitTest \
   --tests 'io.github.ccch1mneyyy.dsh_app.phone.benchmark.*' \
   -x :app:compileFlutterBuildArm64Debug
+cd ../..
 ```
 
-测试产出 `app/build/reports/phone-benchmark/read-plan-runtime.tsv`，并与新增的 [read 计划资源](../../app/android/app/src/test/resources/phone/benchmark-read-plan-runtime.tsv) 逐字比较。已有 CI 的 JVM 测试自动发现本类，原 TSV 上传通配符包含新报告。旧 [单步](../../app/android/app/src/test/resources/phone/benchmark-core-runtime.tsv) 与 [保守计划](../../app/android/app/src/test/resources/phone/benchmark-plan-runtime.tsv) 资源不变。
+测试产出 `app/build/reports/phone-benchmark/read-plan-runtime.tsv`，并与新增的 [read 计划资源](../../app/android/app/src/test/resources/phone/benchmark-read-plan-runtime.tsv) 逐字比较。已有 CI 的 JVM 测试自动发现本类，原 TSV 上传通配符包含新报告。[单步](../../app/android/app/src/test/resources/phone/benchmark-core-runtime.tsv) 与 [保守计划](../../app/android/app/src/test/resources/phone/benchmark-plan-runtime.tsv) 使用主线已有资源，本片不再改写；其新字符值已由本轮直接执行逐字核对。
 
 已编译的 `PhoneDeviceBenchmarksKt` main 接受 `--runtime`、`--runtime --plans`、`--runtime --read-plans`，分别输出这三路线。两个计划策略不能同时选择；所有命令只输出实际报告，不覆盖资源。
 
