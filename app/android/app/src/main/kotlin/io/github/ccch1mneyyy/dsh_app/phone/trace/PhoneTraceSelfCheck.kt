@@ -13,7 +13,7 @@ internal class PhoneTraceSelfCheck(
     private val readSaved: () -> List<Map<String, Any?>>,
     private val changed: () -> Unit = {},
 ) {
-    private class Run(val client: Any, val live: () -> Boolean, val lease: PhoneTaskSessions.SelfCheckLease,
+    private class Run(val client: Any, val lease: PhoneTaskSessions.SelfCheckLease,
         val startedAt: Long) {
         val handle = UUID.randomUUID().toString()
         val traceIds = mutableListOf<String>()
@@ -36,10 +36,10 @@ internal class PhoneTraceSelfCheck(
         val lease = sessions.tryReserveSelfCheck() ?: return refused("busy")
         val run = synchronized(lock) {
             if (latest?.active == true) null
-            else Run(client, live, lease, startedAt).also { latest = it }
+            else Run(client, lease, startedAt).also { latest = it }
         }
         if (run == null) { sessions.releaseSelfCheck(lease); return refused("busy") }
-        try { execute { run(run, driver, current) } }
+        try { execute { run(run, live, driver, current) } }
         catch (_: RuntimeException) {
             sessions.releaseSelfCheck(lease)
             synchronized(lock) { run.reply = "failed"; run.endedAt = clock() }
@@ -66,7 +66,7 @@ internal class PhoneTraceSelfCheck(
         if (active) { sessions.sealSelfCheck(run.lease); worker.interruptCurrent(run.lease) }
     }
 
-    private fun run(run: Run, driver: PhoneDriver, current: () -> Boolean) {
+    private fun run(run: Run, live: () -> Boolean, driver: PhoneDriver, current: () -> Boolean) {
         val trace = PhoneTrace(clock, { record ->
             val id = record["trace_id"] as String
             synchronized(lock) { run.traceIds += id; run.pendingWrites++ }
@@ -78,7 +78,7 @@ internal class PhoneTraceSelfCheck(
         })
         fun check(guard: () -> Unit) {
             guard()
-            if (!run.live() || !current() || synchronized(lock) { run.cancelled }) throw InterruptedException()
+            if (!live() || !current() || synchronized(lock) { run.cancelled }) throw InterruptedException()
         }
         val outcome = sessions.readReservedForSelfCheck(run.lease, worker, 8_000, 15_000,
             onDrained = { at -> synchronized(lock) { run.endedAt = at }; changed() }) { guard ->
@@ -87,7 +87,12 @@ internal class PhoneTraceSelfCheck(
                 trace.call(null, null, "screen", clock()) {
                     check(guard)
                     if (!driver.availability().ok) throw Unavailable()
+                    check(guard)
                     val screen = driver.observe(detail = false, image = false)
+                    val frame = driver.runtimeFrame(screen.id) ?: throw Unavailable()
+                    // A failed/partial empty capture is not a successful read. Complete canvases
+                    // (including OCR-only content) and readable partial trees remain valid.
+                    if ((!frame.complete || screen.secure) && frame.formatted.elements.isEmpty()) throw Unavailable()
                     synchronized(lock) { run.readCount++ }
                     check(guard)
                     ToolOutput(screen.text)

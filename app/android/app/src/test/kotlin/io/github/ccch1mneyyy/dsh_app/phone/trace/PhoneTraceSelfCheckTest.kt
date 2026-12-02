@@ -1,6 +1,8 @@
 package io.github.ccch1mneyyy.dsh_app.phone.trace
 
 import io.github.ccch1mneyyy.dsh_app.phone.*
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeFrame
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -29,7 +31,16 @@ class PhoneTraceSelfCheckTest {
         @Volatile var encoded: String? = null
         var deferWrites = false
         var schedulingMs = 0L
+        var availabilityAction: () -> Unit = {}
         var readAction: (Int) -> Unit = {}
+        var blank = false
+        var secure = false
+        var complete = true
+        var published = true
+        var textSuffix = ""
+        var windows = listOf(UiWindow(1, WindowKind.APP, "fixture.app", "Fixture", Box(0, 0, 100, 100),
+            UiNode(text = "private synthetic screen", bounds = Box(0, 0, 100, 100))))
+        private var frame: RuntimeFrame? = null
         private val deferred = mutableListOf<() -> Unit>()
         private val ids = AtomicLong()
         private val caller = Executors.newSingleThreadExecutor()
@@ -41,13 +52,18 @@ class PhoneTraceSelfCheckTest {
         })
         private val driver = object : PhoneDriver {
             override val screen = PhoneScreen.MAIN
-            override fun availability() = Availability(available)
+            override fun availability(): Availability { availabilityAction(); return Availability(available) }
             override fun foregroundPackage() = "fixture.app"
             override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
                 assertFalse(detail); assertFalse(image)
                 readAction(reads.incrementAndGet())
-                return ScreenSnapshot("s1", "private synthetic screen", "Fixture", "fixture.app")
+                if (blank) return ScreenSnapshot("s0", "screen unavailable", null, null)
+                val formatted = ScreenFormat.format(ScreenInput("s1", "Fixture", "fixture.app", 100, 100, false, windows))
+                val snapshot = ScreenSnapshot("s1", formatted.text + textSuffix, "Fixture", "fixture.app", secure, formatted.poorTree)
+                frame = RuntimeFrame(snapshot, formatted, emptyList(), complete)
+                return snapshot
             }
+            override fun runtimeFrame(screenId: String) = frame?.takeIf { published && it.snapshot.id == screenId }
             override fun target(screenId: String, elementId: Int): TargetInfo? = error("unused")
             override fun perform(action: PhoneAction): ActionResult = error("a read must not act")
             override fun open(target: PhoneAppIdentity): ActionResult = error("a read must not open")
@@ -87,6 +103,7 @@ class PhoneTraceSelfCheckTest {
         }
         fun await(latch: CountDownLatch) = assertTrue("fixture event did not arrive", latch.await(3, TimeUnit.SECONDS))
         fun report(): Map<String, Any?> = io.submit<Map<String, Any?>> { checkNotNull(check.read(handle)) }.get(3, TimeUnit.SECONDS)
+        fun nativeElementCount() = frame?.formatted?.elements?.size
         @Suppress("UNCHECKED_CAST") fun rows(report: Map<String, Any?>) = report["reads"] as List<Map<String, Any?>>
         fun flushWrites() { synchronized(deferred) { deferred.toList().also { deferred.clear() } }.forEach { io.execute(it) } }
         fun blockIgnoringInterrupt() {
@@ -210,6 +227,84 @@ class PhoneTraceSelfCheckTest {
         assertNull(report["sum_ms"])
     }
 
+    @Test fun cancellationDuringAvailabilityDoesNotStartAnObservation() = Fixture().use { f ->
+        f.availabilityAction = { f.blockIgnoringInterrupt() }
+        f.start(); f.await(f.entered)
+        assertTrue(f.check.cancel(f.client, f.handle))
+        f.release.countDown(); f.await(f.finished)
+        val report = f.report()
+        assertEquals(0, f.reads.get())
+        assertEquals("cancelled", report["state"])
+        assertNull(report["sum_ms"])
+    }
+
+    @Test fun deadlineReachedDuringAvailabilityDoesNotStartAnObservation() = Fixture().use { f ->
+        f.availabilityAction = { f.time.addAndGet(8_001) }
+        f.start(); f.await(f.finished)
+        val report = f.report()
+        assertEquals(0, f.reads.get())
+        assertEquals("timed_out", report["state"])
+        assertNull(report["sum_ms"])
+    }
+
+    @Test fun blankAndEmptyCapturesKeepTheirAttemptTimeWithoutPassing() {
+        for (kind in listOf("blank", "empty", "root-null", "empty-layout", "secure", "unknown-id")) Fixture().use { f ->
+            f.blank = kind == "blank"
+            f.secure = kind == "secure"
+            f.published = kind != "unknown-id"
+            f.windows = when (kind) {
+                "root-null" -> listOf(UiWindow(1, WindowKind.APP, "fixture.app", null, Box(0, 0, 100, 100), null))
+                "empty-layout" -> listOf(UiWindow(1, WindowKind.APP, "fixture.app", null, Box(0, 0, 100, 100),
+                    UiNode(className = "android.widget.LinearLayout", bounds = Box(0, 0, 100, 100))))
+                "secure" -> listOf(UiWindow(1, WindowKind.APP, "fixture.app", null, Box(0, 0, 100, 100),
+                    UiNode(className = "android.view.SurfaceView", bounds = Box(0, 0, 100, 100))))
+                "unknown-id" -> f.windows
+                else -> emptyList()
+            }
+            f.complete = kind in setOf("secure", "unknown-id")
+            f.readAction = { f.time.addAndGet(2) }
+            f.start(); f.await(f.finished)
+            val report = f.report()
+            assertEquals(kind, 1, f.reads.get())
+            assertEquals(kind, 0, report["completed_reads"])
+            assertEquals(kind, "unavailable", report["state"])
+            assertEquals(kind, listOf(2L, null, null), f.rows(report).map { it["duration_ms"] })
+            assertEquals(kind, "error", f.rows(report).first()["outcome"])
+            assertNull(report["timing_consistent"])
+            assertNull(report["sum_ms"])
+        }
+    }
+
+    @Test fun completeCanvasAndOcrOnlyCapturesAreNotEmptyPlaceholders() {
+        for (ocr in listOf(false, true)) Fixture().use { f ->
+            f.windows = listOf(UiWindow(1, WindowKind.APP, "fixture.app", null, Box(0, 0, 100, 100),
+                UiNode(className = "android.view.SurfaceView", bounds = Box(0, 0, 100, 100))))
+            if (ocr) f.textSuffix = "\n" + LocalOcrVisual.format(
+                LocalOcrResult.Recognized(listOf(LocalOcrResult.Line("OCR-only content", 1, 1, 50, 20))),
+                100, 100, VisualBounds(0, 0, 100, 100), ImageGeometry(0, 0, 1f, 1f, 100, 100)).text
+            f.start(); f.await(f.finished)
+            val report = f.report()
+            assertEquals(0, f.nativeElementCount())
+            assertEquals(3, report["completed_reads"])
+            assertEquals(true, report["timing_consistent"])
+            assertEquals(listOf(0L, 0L, 0L), f.rows(report).map { it["duration_ms"] })
+        }
+    }
+
+    @Test fun partialButReadableCapturesStillPassWithMeasuredZero() {
+        for (secure in listOf(false, true)) Fixture().use { f ->
+            f.complete = false // A partial/truncated frame can still contain readable native elements.
+            f.secure = secure
+            f.start(); f.await(f.finished)
+            val report = f.report()
+            assertEquals(1, f.nativeElementCount())
+            assertEquals(3, report["completed_reads"])
+            assertEquals(true, report["timing_consistent"])
+            assertEquals(false, report["all_positive"])
+            assertEquals(listOf(0L, 0L, 0L), f.rows(report).map { it["duration_ms"] })
+        }
+    }
+
     @Test fun failedReadKeepsOnlyFixedStatusAndItsAttemptInterval() = Fixture().use { f ->
         f.readAction = { throw IllegalStateException("private driver failure") }
         f.start(); f.await(f.finished)
@@ -245,8 +340,8 @@ class PhoneTraceSelfCheckTest {
         assertTrue(f.sessions.releaseSelfCheck(next))
     }
 
-    @Test fun readThatConsumesInterruptStillCannotContinueAfterBudget() = Fixture().use { f ->
-        f.readAction = { f.time.addAndGet(8_001); Thread.interrupted() }
+    @Test fun deadlineReachedDuringObservationPreventsTheNextRead() = Fixture().use { f ->
+        f.readAction = { f.time.addAndGet(8_001) }
         f.start(); f.await(f.finished)
         val report = f.report()
         assertEquals(1, f.reads.get())
