@@ -85,4 +85,37 @@ class ScreenDigestTest {
         val after = screen("甲", "乙", id = "s8")
         assertEquals(after.text, ScreenDigest.text("s7", before, "s8", after, canReuse = false))
     }
+
+    private fun zonedScreen(changed: Int? = null, appended: Boolean = false, id: String): FormattedScreen {
+        val frame = Box(0, 0, 400, 1000)
+        val tops = listOf(30, 110, 320, 500, 880, 920) + if (appended) listOf(960) else emptyList()
+        val nodes = tops.mapIndexed { index, top ->
+            UiNode(className = "android.widget.Button", text = if (index == changed) "更新$index" else "项目$index",
+                bounds = Box(0, top, 400, top + 30), clickable = true)
+        }
+        val window = UiWindow(1, WindowKind.APP, "example.app", "示例", frame, UiNode(bounds = frame, children = nodes))
+        return ScreenFormat.format(ScreenInput(id, "示例", "example.app", 400, 1000, false, listOf(window)))
+    }
+
+    @Test fun aDeltaOnlyKeepsZonesContainingReturnedElements() {
+        val before = zonedScreen(id = "s7")
+        for ((changed, zone) in listOf(0 to "顶部", 2 to "中部", 4 to "底部")) {
+            val after = zonedScreen(changed = changed, id = "s8")
+            val text = digest("s7", before, "s8", after)
+            assertEquals(listOf(zone), text.lines().filter { it in setOf("顶部", "中部", "底部") })
+            assertTrue(text, text.contains("[${changed + 1}] 按钮 更新$changed"))
+            assertTrue(text, text.endsWith("（只列变化：其余 5 项与 s7 相同，编号不变）"))
+            assertEquals(after.text, ScreenDigest.text("s7", before, "s8", after, canReuse = false))
+        }
+    }
+
+    @Test fun anAppendedDeltaKeepsTheNewElementsZoneAndExistingIds() {
+        val before = zonedScreen(id = "s7")
+        val after = zonedScreen(appended = true, id = "s8")
+        val text = digest("s7", before, "s8", after)
+        assertEquals(listOf("底部"), text.lines().filter { it in setOf("顶部", "中部", "底部") })
+        assertTrue(text, text.contains("[7] 按钮 项目6"))
+        assertFalse(text, text.contains("[1]"))
+        assertTrue(text, text.endsWith("（只列变化：其余 6 项与 s7 相同，编号不变）"))
+    }
 }
