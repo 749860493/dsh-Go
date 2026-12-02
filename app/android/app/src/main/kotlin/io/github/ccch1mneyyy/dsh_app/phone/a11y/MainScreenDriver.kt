@@ -49,6 +49,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
 import io.github.ccch1mneyyy.dsh_app.phone.VisualScope
 import io.github.ccch1mneyyy.dsh_app.phone.VisualTarget
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.ConditionCheck
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.LocalDismissCandidates
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeDispatch
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeDriverResult
@@ -230,7 +231,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 RuntimeDispatch(frame = frame, waitMs = scope.waitMs - beforeWait,
                     waitedFor = scope.waitedFor, candidates = scope.candidates,
                     waitEventCount = (scope.waitEventCount ?: 0) - beforeEvents,
-                    treeNodeVisits = (scope.treeNodeVisits ?: 0) - beforeNodes)
+                    treeNodeVisits = (scope.treeNodeVisits ?: 0) - beforeNodes,
+                    yieldedForLocalAction = scope.yieldedForLocalAction)
             } finally { cap.recycle() }
         }
         // A surrounding action supplies the real step condition and total budget.
@@ -1025,7 +1027,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val cap = capture(typed = typedNavigation && el.packageName == MarkorNavigation.PACKAGE)
         val hit = locate(cap, el)
         val node = hit?.let { cap.native(it.ref) }
-        if (hit == null || node == null) {
+        val localChanged = runtimeWaits.current()?.request?.localDismissAction == true &&
+            LocalDismissCandidates.find(runtimeCapture(cap, observation(cap)))?.fingerprint != el.fingerprint
+        if (hit == null || node == null || localChanged) {
             val now = try { publish(cap, false).let { toSnapshot(it) } } finally { cap.recycle() }
             // l10n:keep agent screen result
             return ActionResult(false, "目标 [$elementId]「${short(el.label.ifEmpty { el.role })}」变了，没有执行；看新屏幕再选。", now)
@@ -1065,10 +1069,23 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             refuseHalted { allowed() && actionSourcesAllowed(sources) }?.let { return it }
             var navigation = if (!a.long) MarkorNavigation.before(service, r.cap, r.found.ref)
                 ?.takeIf { typedCurrent(r.cap) } else null
-            val dispatchObservation = beforeRuntimeDispatch(r.cap)
+            val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = true)
             val before = clock.count
-            val out = actuator.click(r.node, r.el.bounds, r.cap.screen, a.long) {
-                val admitted = !cancelled(gen) && allowed() && actionSourcesAllowed(sources)
+            val admission = MainTapAdmission(
+                localDismiss = runtimeWaits.current()?.request?.localDismissAction == true,
+                target = r.el, nativeTarget = r.node, originalSources = sources,
+                withCapture = { accept ->
+                    val fresh = capture()
+                    try {
+                        val frame = runtimeCapture(fresh, observation(fresh))
+                        val target = LocalDismissCandidates.find(frame)
+                        accept(frame, target?.let { fresh.native(it.ref) })
+                    } finally { fresh.recycle() }
+                },
+                allowed = { currentSources -> !cancelled(gen) && allowed() && actionSourcesAllowed(currentSources) },
+            )
+            val out = actuator.click(r.node, r.el.bounds, r.cap.screen, a.long) { native ->
+                val admitted = admission.permits(native)
                 if (!typedCurrent(r.cap)) navigation = null
                 admitted
             }
@@ -1096,7 +1113,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             // l10n:keep agent screen result
             if (a.text.length > 2_000) return ActionResult(false, "一次最多输入 2000 字。")
             refuseHalted(allowed)?.let { return it }
-            val dispatchObservation = beforeRuntimeDispatch(r.cap)
+            val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = !a.submit && r.node.isFocused)
             val before = clock.count
             if (!actuator.setText(r.node, a.text) { !cancelled(gen) && allowed() }) {
                 // l10n:keep agent screen result
@@ -1176,7 +1193,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 val sources = cap.windows.mapNotNull { it.packageName }.toSet()
                 refuseHalted { allowed() && actionSourcesAllowed(sources) }?.let { return it }
                 val screen = cap.screen
-                beforeRuntimeDispatch(cap, current)
+                beforeRuntimeDispatch(cap, current, observeDispatch = true)
                 val before = clock.count
                 val out = actuator.scroll(null, 0, a.direction == PhoneAction.Direction.LEFT || a.direction == PhoneAction.Direction.RIGHT,
                     Box(screen.left, screen.top + screen.height / 5, screen.right, screen.bottom - screen.height / 6), screen, a.direction) {
@@ -1198,7 +1215,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             // Without a matching node action, scroll uses a screen gesture within these bounds.
             val sources = r.cap.windows.mapNotNull { it.packageName }.toSet()
             refuseHalted { allowed() && actionSourcesAllowed(sources) }?.let { return it }
-            val dispatchObservation = beforeRuntimeDispatch(r.cap)
+            val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = true)
             val before = clock.count
             val out = actuator.scroll(r.node, r.el.scroll, r.el.horizontal, r.el.bounds, r.cap.screen, a.direction) {
                 !cancelled(gen) && allowed() && actionSourcesAllowed(sources)
@@ -1292,7 +1309,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     toSnapshot(refreshed).copy(secure = refreshed.hidden || shot?.secure == true))
             }
             beforeImage = currentImage
-            dispatchObservation = beforeRuntimeDispatch(cap, current)
+            dispatchObservation = beforeRuntimeDispatch(cap, current, observeDispatch = true)
         } finally { cap.recycle() }
         if (cancelled(gen)) throw InterruptedException()
         // A dispatched gesture consumes the coordinates even if its callback or verification fails.
@@ -1464,12 +1481,16 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         var baseline = previous
         var firstRead = true
         var condition: ConditionCheck? = null
+        var privateFrame: RuntimeFrame? = null
         val scope = runtimeWaits.current()
         val limit = scope?.limit(timeoutMs) ?: timeoutMs
         val extra = if (scope == null) unfinishedMs else if (scope.request.timeoutMs != null) 0L
             else minOf(unfinishedMs, (scope.request.remainingMs() - limit).coerceAtLeast(0))
         val end = clock.nowMs() + limit + extra
         val expected = scope?.request?.condition?.takeIf { runtimeCondition }
+        val localAction = scope?.request?.onLocalAction?.takeIf { runtimeCondition }
+        fun frame(observed: ScreenObservation): RuntimeFrame =
+            privateFrame ?: runtimeCapture(cap!!, observed).also { privateFrame = it }
         val waitStartedAtEvent = clock.count
         try {
             val waited = RuntimeWaiter(clock).await(
@@ -1481,6 +1502,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     val next = capture(readBudget, typed)
                     cap?.recycle()
                     cap = next
+                    privateFrame = null
                     observation(next).also { current ->
                         if (firstRead && baselineOnFirstRead) baseline = current
                         firstRead = false
@@ -1492,12 +1514,14 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 changed = { progressed },
                 expect = if (expect == null && expected == null) null else { observed: ScreenObservation ->
                     if (expect?.invoke(cap!!) == false) false else if (expected == null) true else {
-                        condition = expected(runtimeCapture(cap!!, observed))
+                        condition = expected(frame(observed))
                         condition != ConditionCheck.Pending
                     }
                 }, unfinishedMs = extra, fixedFallback = fixedFallback,
+                yieldForLocalAction = localAction?.let { detect -> { observed -> detect(frame(observed)) } },
             )
             scope?.record(waited.waitMs, waited.waitedFor, (condition as? ConditionCheck.Ambiguous)?.candidates.orEmpty())
+            if (waited.yieldedForLocalAction) scope?.recordLocalActionYield()
             return cap!!
         } catch (e: Throwable) {
             cap?.recycle()
@@ -1505,8 +1529,16 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         } finally { scope?.recordEvents(clock.count - waitStartedAtEvent) }
     }
 
-    private fun beforeRuntimeDispatch(cap: Capture, observed: ScreenObservation = observation(cap)): ScreenObservation {
-        runtimeWaits.current()?.request?.onBeforeDispatch?.let { it(runtimeCapture(cap, observed)) }
+    private fun beforeRuntimeDispatch(cap: Capture, observed: ScreenObservation = observation(cap),
+                                      observeDispatch: Boolean = false): ScreenObservation {
+        val wait = runtimeWaits.current()?.request
+        val baseline = wait?.onBeforeDispatch
+        val passive = if (observeDispatch) wait?.onDispatchObservation else null
+        if (baseline != null || passive != null) {
+            val frame = runtimeCapture(cap, observed)
+            baseline?.invoke(frame)
+            passive?.invoke(frame)
+        }
         return observed
     }
 
