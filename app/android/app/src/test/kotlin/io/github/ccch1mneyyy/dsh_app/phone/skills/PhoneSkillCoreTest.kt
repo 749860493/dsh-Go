@@ -19,6 +19,7 @@ class PhoneSkillCoreTest {
         val tasks = PhoneTasks()
         var approve = true
         var confirmations = 0
+        var onConfirm: () -> Unit = {}
         var field = TargetInfo("b1", 1, "按钮", "搜索", "example.app", "PRIVATE_APP", false, false, false)
         var result = ActionResult(true, "PRIVATE_RESULT", ScreenSnapshot("b2", "PRIVATE_SCREEN", "PRIVATE_APP", "example.app"))
         var perform: () -> Unit = {}
@@ -65,6 +66,7 @@ class PhoneSkillCoreTest {
             override fun gate() = object : UserGate {
                 override fun confirm(request: ConfirmRequest): Decision {
                     confirmations++
+                    onConfirm()
                     return if (approve) Decision.ALLOW_ONCE else Decision.DENY
                 }
                 override fun handoff(reason: String, timeoutMs: Long) = HandoffResult.CONTINUE
@@ -688,6 +690,7 @@ class PhoneSkillCoreTest {
             assertEquals(PlanOutcome.DONE, recovered.outcome)
             assertEquals(3, f.device.actions)
             assertEquals(3, f.fixture.confirmations)
+            assertTrue(f.regionAddedAfterResolution)
             val drained = f.drain()
             assertNull(drained.repair)
             assertTrue(f.finish(drained).isEmpty())
@@ -1186,7 +1189,7 @@ class PhoneSkillCoreTest {
             }
             else -> PlanSelector.Literal(viewId = id(label))
         }
-        fun frame(label: String, regionLabel: String? = this.regionLabel): DeviceFrame {
+        fun frame(label: String, regionLabel: String? = this.regionLabel, duplicateRegion: Boolean = false): DeviceFrame {
             val selected = selector(label)
             val secondary = (selected.within as? PlanSelector.Literal)?.viewId == id("secondary_actions")
             val button = UiNode(ref = 1, className = "android.widget.Button", text = selected.text ?: label,
@@ -1200,7 +1203,7 @@ class PhoneSkillCoreTest {
                 val primary = UiNode(ref = 100, className = "android.widget.ListView", viewId = id("main_actions"), desc = regionLabel,
                     bounds = Box(0, 0, 400, 400), scrollable = true,
                     children = (if (secondary) emptyList() else listOf(button)) + navigation)
-                if (ambiguousRecoveryRegion && label == terminalLabel) listOf(primary,
+                if (duplicateRegion) listOf(primary,
                     UiNode(ref = 200, className = "android.widget.ListView", viewId = id("main_actions"), desc = "Other actions",
                         bounds = Box(0, 500, 400, 800), scrollable = true))
                 else if (!secondary) listOf(primary) else listOf(primary,
@@ -1285,8 +1288,18 @@ class PhoneSkillCoreTest {
         val worker = PhoneSkillPlanResolverTest.Worker(store)
         val calls = mutableListOf<PhonePlanResult>()
         val ranges = mutableListOf<Pair<Int?, Int?>>()
+        var regionAddedAfterResolution = false
+            private set
         init {
             fixture.mainDriver = if (coordinateNavigation) coordinateDevice else device
+            fixture.onConfirm = {
+                if (ambiguousRecoveryRegion && fixture.confirmations == route.size - 1) {
+                    // This device event happens after the interpreter resolved its unique public
+                    // region and before the driver's real final target capture.
+                    device.afterUser(frame(terminalLabel, regionLabel, duplicateRegion = true))
+                    regionAddedAfterResolution = true
+                }
+            }
             if (registerRead) runs.readSaved(key, listOf(saved), epoch)
             fixture.resolveSkill = { name, params, actualOwner, accept ->
                 PhoneSkillPlanResolver.resolve(name, params, actualOwner, runs, worker, accept)
