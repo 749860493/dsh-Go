@@ -55,7 +55,7 @@ jobs:
         id: android_jvm_tests
         working-directory: app/android
         run: >-
-          gradle --stacktrace
+          gradle --stacktrace --no-configuration-cache
           -I ../../tooling/phone_task_benchmark/ci-runtime.init.gradle
           -PphoneBenchmarkRuntimeFile="$RUNNER_TEMP/phone-task/gradle-runtime.json"
           :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug

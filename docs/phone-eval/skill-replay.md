@@ -59,16 +59,31 @@ trace，因此不能只凭覆盖完整或最后一屏宣称所有原检查点均
 再只运行这项 B 组对照，不编译 Dart worker，不执行旧矩阵。普通 `ci.yml` 没有增加
 这项测量；新的 Kotlin main 位于测试源中，正常编译不会自动执行它。
 
-已有本次 Gradle runtime JSON 时，也可以从同一 checkout 执行：
+本地先从干净的相关源码导出本次 Gradle runtime JSON，再从同一 checkout 执行：
 
 ```sh
+(
+  cd app/android
+  gradle --no-configuration-cache \
+    -I ../../tooling/phone_task_benchmark/ci-runtime.init.gradle \
+    -PphoneBenchmarkRuntimeFile=/path/to/gradle-runtime.json \
+    :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug
+)
 python3 tooling/phone_task_benchmark/replay.py \
   --native-classpath /path/to/gradle-runtime.json \
   --out /path/to/new-replay-results
 ```
 
-运行器核对 runtime 的 source head/tree 与当前 checkout，不提供手工挑选生产类的
-standalone 回退。输出包括原始训练／编译／回放记录、逐题 `cases.tsv`、中文
+导出器在项目编译前和 Test 导出时分别读取 Git 状态；回放再次检查当前状态。
+`app/android`、`tooling/phone_task_benchmark`、`app/pubspec.yaml` 与 `app/pubspec.lock`
+范围内的已暂存、未暂存和未忽略的未跟踪修改均会阻断运行，三个时点的 source head/tree
+须一致。无关文档和已忽略的构建产物不阻断。缺少双时点 `source_guard` 的旧元数据必须
+重新导出，不能仅恢复干净源码后复用。每次受管构建先清除旧元数据；此入口不支持
+Gradle configuration cache，普通编译缓存保留。构建与回放期间不要修改源码或 classpath；
+这些检查记录源码状态，不是全部 class 字节、外部依赖或并发写入的证明。
+
+运行器不提供手工挑选生产类的 standalone 回退。Kotlin 报告明确以 UTF-8 字节输出，
+避免标准输出 locale 将中文替换为问号。输出包括原始训练／编译／回放记录、逐题 `cases.tsv`、中文
 `summary.md`、来源与命令回执。全部24行保留；另列明确名单的可编译子集，该子集的
 失败回放也不删除。只有同一子集两边全部目标通过且时间完整，才给出总时长差。
 

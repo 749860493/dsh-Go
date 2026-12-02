@@ -74,16 +74,35 @@ classpath, then runs only this B comparison. It neither builds the Dart worker n
 runs the old matrix. Ordinary `ci.yml` does not execute this measurement. The Kotlin
 entry point is test source, but normal compilation does not invoke its main method.
 
-With runtime metadata from the same checkout:
+Locally, first export runtime metadata from clean relevant sources, then replay from the same checkout:
 
 ```sh
+(
+  cd app/android
+  gradle --no-configuration-cache \
+    -I ../../tooling/phone_task_benchmark/ci-runtime.init.gradle \
+    -PphoneBenchmarkRuntimeFile=/path/to/gradle-runtime.json \
+    :app:testArm64DebugUnitTest -x :app:compileFlutterBuildArm64Debug
+)
 python3 tooling/phone_task_benchmark/replay.py \
   --native-classpath /path/to/gradle-runtime.json \
   --out /path/to/new-replay-results
 ```
 
-The runner checks the runtime's source head/tree against the checkout. It has no
-standalone fallback with selected production classes. Outputs include raw training,
+The exporter reads Git status before project compilation and again at Test export;
+replay checks the current state once more. Staged, unstaged and non-ignored untracked
+changes in `app/android`, `tooling/phone_task_benchmark`, `app/pubspec.yaml` or
+`app/pubspec.lock` block execution. Source head/tree must match at all three points.
+Unrelated documentation and ignored build outputs do not block it. Old metadata without
+both `source_guard` checks must be regenerated, even if edited sources were restored.
+Each instrumented build removes stale metadata first. This exporter does not support
+Gradle configuration cache; ordinary compilation caches remain enabled. Keep sources
+and the classpath unchanged throughout building and replay. These are source-state checks,
+not a proof of every class byte, external dependency or concurrent write.
+
+The runner has no standalone fallback with selected production classes. Kotlin writes
+the report as explicit UTF-8 bytes so stdout locale cannot replace Chinese text with
+question marks. Outputs include raw training,
 compilation and replay records, per-case `cases.tsv`, Chinese `summary.md`, source
 identity and command receipts. All 24 cases remain. A separately named compiled
 subset retains failed replays too. Its elapsed difference is reported only when both

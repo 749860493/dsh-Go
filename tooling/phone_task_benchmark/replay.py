@@ -15,6 +15,27 @@ from run import native_command
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 NATIVE_MAIN = "io.github.ccch1mneyyy.dsh_app.phone.benchmark.PhoneReplayBenchmark"
+SOURCE_PATHS = ("app/android", "tooling/phone_task_benchmark", "app/pubspec.yaml", "app/pubspec.lock")
+
+
+def checked_source(runtime, repo):
+    """Require the exporter's pre-compilation and export checks, then check this checkout."""
+    guard = runtime.get("source_guard")
+    expected = {"source_head": runtime["source_head"], "source_tree": runtime["source_tree"], "git_status": ""}
+    if (not isinstance(guard, dict) or guard.get("schema_version") != 1 or
+            guard.get("paths") != list(SOURCE_PATHS) or
+            any(guard.get(stage) != expected for stage in ("build_start", "export"))):
+        raise ValueError("Runtime lacks matching clean source checks before compilation and export; "
+                         "rebuild with the current ci-runtime.init.gradle")
+    head, tree = subprocess.check_output(
+        ["git", "rev-parse", "HEAD", "HEAD^{tree}"], cwd=repo, text=True).splitlines()
+    if (runtime["source_head"], runtime["source_tree"]) != (head, tree):
+        raise ValueError("Gradle runtime and replay checkout differ")
+    status = subprocess.check_output(
+        ["git", "status", "--porcelain=v1", "--untracked-files=all", "--", *SOURCE_PATHS], cwd=repo)
+    if status:
+        raise ValueError("Benchmark-relevant checkout is dirty; commit or restore sources and rebuild the runtime")
+    return head, tree
 
 
 def check_metrics(metrics):
@@ -192,10 +213,9 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     runtime_bytes = args.native_classpath.read_bytes()
     runtime = json.loads(runtime_bytes)
-    head, tree = subprocess.check_output(["git", "rev-parse", "HEAD", "HEAD^{tree}"], cwd=REPO, text=True).splitlines()
-    if (runtime["source_head"], runtime["source_tree"]) != (head, tree):
-        raise ValueError("Gradle runtime and replay checkout differ")
+    head, tree = checked_source(runtime, REPO)
     source = {"source_head": head, "source_tree": tree, "native": "gradle_test_runtime",
+              "source_guard": runtime["source_guard"],
               "runtime_metadata_sha256": hashlib.sha256(runtime_bytes).hexdigest(),
               "device": "NOT_RUN", "real_provider": "NOT_RUN", "flutter_codec": "NOT_RUN",
               "compilation_elapsed_ms": None, "compilation_time_scope": "not_measured_outside_logical_clock"}

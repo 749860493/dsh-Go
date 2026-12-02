@@ -146,3 +146,10 @@ requests and the phase ledger remain visible. It requires the real Gradle classp
 not the standalone jar. The manual workflow defaults to `measurement=replay`; select
 `delay-matrix` for the existing 57 points. See the [replay comparison](../../docs/phone-eval/skill-replay.en.md)
 for measurement scope, limitations and results tied to a fixed source.
+
+The exporter checks Git state before project compilation and at Test export; replay
+checks it again and requires the same head/tree at all three points. The scope is
+`app/android`, `tooling/phone_task_benchmark`, `app/pubspec.yaml` and `app/pubspec.lock`.
+Commit or restore staged, unstaged and non-ignored untracked changes, then rebuild.
+Old runtime JSON without `source_guard` cannot be reused. Export with
+`--no-configuration-cache`; the comparison document gives the full local command and limits.

@@ -28,7 +28,7 @@ object PhoneReplayBenchmark {
                 val scenario = original.copy(model = original.model.map { it.copy(thinkMs = MAIN_DELAY_MS) })
                 measure(scenario, File(directory, scenario.id))
             }
-            println(Json.write(linkedMapOf(
+            val report = Json.write(linkedMapOf(
                 "schema_version" to 1, "route" to "replay",
                 "main_delay_ms" to MAIN_DELAY_MS, "fast_delay_ms" to FAST_DELAY_MS,
                 "compilation_elapsed_ms" to null,
@@ -36,7 +36,9 @@ object PhoneReplayBenchmark {
                 "replay_setup_scope" to "fresh_device_task_clock; accepted_compiler_output_installed_before_model_request",
                 "stopped_at_indexing" to "native_one_based_plan_step",
                 "rows" to rows,
-            )))
+            ))
+            System.out.write((report + "\n").toByteArray(Charsets.UTF_8))
+            System.out.flush()
         } finally { directory.deleteRecursively() }
     }
 
