@@ -335,9 +335,9 @@ internal object PhoneSkillScriptCompiler {
             if (reduced && !allowReduction) reject(Reason.PRIVATE_LITERAL)
             return fields
         }
-        // Only positive existence remains implied after widening a local predicate.
+        // Replay conditions must retain their full observed predicate.
         fun condition(raw: Any?): Map<String, Any?> = objectMap(raw).mapValues { (key, value) -> when (key) {
-            "exists" -> selector(value, allowScopeReduction = false)
+            "exists" -> selector(value, allowReduction = false, allowScopeReduction = false)
             "gone" -> selector(value, allowReduction = false)
             "text_equals" -> objectMap(value).let {
                 mapOf("on" to selector(it["on"], allowReduction = false), "text" to text(it["text"]))
@@ -564,7 +564,7 @@ internal object PhoneSkillScriptCompiler {
             return fields
         }
         fun condition(value: PlanCondition): Map<String, Any?> = when (value) {
-            is PlanCondition.Exists -> mapOf("exists" to selector(value.selector, allowScopeReduction = false))
+            is PlanCondition.Exists -> mapOf("exists" to selector(value.selector, allowReduction = false, allowScopeReduction = false))
             is PlanCondition.Gone -> mapOf("gone" to selector(value.selector, allowReduction = false))
             is PlanCondition.App -> mapOf("app" to value.packageName)
             PlanCondition.Changed -> mapOf("changed" to true)
