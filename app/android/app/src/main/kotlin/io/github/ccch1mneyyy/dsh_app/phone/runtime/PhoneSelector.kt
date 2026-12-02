@@ -5,7 +5,12 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.FormattedScreen
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
 
 sealed interface SelectorResolution {
-    data class Found(val element: ScreenElement, val resolved: PlanSelector.Literal) : SelectorResolution
+    data class Found(
+        val element: ScreenElement,
+        val resolved: PlanSelector.Literal,
+        /** Whether this observation supports recording the bound target as the public predicate. */
+        internal val recordable: Boolean = true,
+    ) : SelectorResolution
     data object NotFound : SelectorResolution
     /** A non-unique `in` scope cannot establish an exists/gone condition either. */
     data class Ambiguous(val candidates: List<PlanCandidate>, val scope: Boolean = false) : SelectorResolution
@@ -51,26 +56,46 @@ object PhoneSelector {
         val byId = elements.associateBy { it.id }
 
         fun resolve(selector: PlanSelector.Literal, wireNames: Boolean = false): SelectorResolution {
-            if (!wireNames && selector.bound != null) {
-                return when (val found = resolve(selector.bound, wireNames = true)) {
-                    is SelectorResolution.Found -> found.copy(resolved = selector.publicLiteral())
+            val bound = selector.bound
+            if (!wireNames && bound != null) {
+                return when (val found = resolve(bound, wireNames = true)) {
+                    is SelectorResolution.Found -> {
+                        val public = selector.publicLiteral()
+                        val parent = selector.within?.let { resolve(it as PlanSelector.Literal) }
+                        val chosen = resolve(public)
+                        // Compare each predicate inside its own scope, before its outer ordinal.
+                        val publicCandidates = candidateIds(if (public.index == null) chosen
+                            else resolve(public.copy(index = null)))
+                        val wireCandidates = candidateIds(if (bound.index == null) found
+                            else resolve(bound.copy(index = null), wireNames = true))
+                        found.copy(resolved = public, recordable =
+                            (parent == null || parent is SelectorResolution.Found && parent.recordable) &&
+                                chosen is SelectorResolution.Found && chosen.element.id == found.element.id &&
+                                publicCandidates != null && publicCandidates == wireCandidates)
+                    }
                     else -> found
                 }
             }
             val parent = selector.within?.let {
                 when (val found = resolve(it as PlanSelector.Literal, wireNames)) {
-                    is SelectorResolution.Found -> found.element
+                    is SelectorResolution.Found -> found
                     is SelectorResolution.Ambiguous -> return found.copy(scope = true)
                     else -> return found
                 }
             }
-            val matches = matching(selector, wireNames).filter { parent == null || inside(it, parent) }
+            val matches = matching(selector, wireNames).filter { parent == null || inside(it, parent.element) }
             val chosen = if (selector.index == null) matches else listOfNotNull(matches.getOrNull(selector.index))
             return when (chosen.size) {
                 0 -> SelectorResolution.NotFound
-                1 -> SelectorResolution.Found(chosen.single(), selector.publicLiteral())
+                1 -> SelectorResolution.Found(chosen.single(), selector.publicLiteral(), parent?.recordable ?: true)
                 else -> SelectorResolution.Ambiguous(chosen.map(::candidate))
             }
+        }
+
+        private fun candidateIds(result: SelectorResolution): List<Int>? = when (result) {
+            is SelectorResolution.Found -> listOf(result.element.id)
+            is SelectorResolution.Ambiguous -> if (result.scope) null else result.candidates.map { it.id }
+            SelectorResolution.NotFound -> null
         }
 
         /** Produce a selector that names this exact element in the reference screen. */

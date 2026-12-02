@@ -127,7 +127,7 @@ internal class PhoneInterpreter(
                 var target: ScreenElement? = null
                 if (!legacy && selector != null) {
                     when (val found = PhoneSelector.resolve(selector, frame!!.formatted)) {
-                        is SelectorResolution.Found -> { target = found.element; resolved = found.resolved }
+                        is SelectorResolution.Found -> { target = found.element; resolved = found.resolved.takeIf { found.recordable } }
                         SelectorResolution.NotFound -> {
                             record(item.bindMs + host.nowMs() - started, skipped = step.optional)
                             if (step.optional) continue
@@ -153,8 +153,8 @@ internal class PhoneInterpreter(
                             val found = PhoneSelector.resolve(PlanSelector.Id(current.snapshot.id, focus.id),
                                 current.formatted, current.snapshot.id) as SelectorResolution.Found
                             target = focus
-                            resolved = found.resolved
-                            action = action.copy(on = resolved)
+                            resolved = found.resolved.takeIf { found.recordable }
+                            action = action.copy(on = found.resolved)
                         }
                         else -> {
                             record(item.bindMs + host.nowMs() - started)
