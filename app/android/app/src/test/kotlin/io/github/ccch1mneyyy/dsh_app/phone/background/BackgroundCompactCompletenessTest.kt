@@ -30,6 +30,23 @@ class BackgroundCompactCompletenessTest(
         assertTrue(text.contains("[2] 文本 保留B"))
     }
 
+    @Test fun detailedOutputCarriesTheSameScanAndOmissionEvidenceForPrelaunch() {
+        val elements = (1..5).map { id ->
+            Element(id, "按钮", "Item $id", Region.MIDDLE,
+                bounds = ElementBounds(0, id * 10, 100, id * 10 + 10))
+        }
+        val text = BackgroundTree.render("b2", "Maps", true, false, elements,
+            background = true, poorTree = false, overflow = nativeOverflow,
+            detailed = true, treeComplete = complete)
+        assertTrue(text, text.lineSequence().any { it == expected })
+        assertTrue(text.contains("[1] 按钮 Item 1 @[0,10,100,20]"))
+        assertTrue(text.contains("[5] 按钮 Item 5 @[0,50,100,60]"))
+        if (nativeOverflow != null && nativeOverflow > 0) {
+            assertTrue(text.contains("本次已读取的元素中另有 $nativeOverflow 项未列出"))
+        }
+        if (complete == false) assertTrue(text.contains("未读取的节点数量未知"))
+    }
+
     companion object {
         @JvmStatic @Parameterized.Parameters(name = "scan={0}, nativeOverflow={1}")
         fun cases(): List<Array<Any?>> = listOf(
