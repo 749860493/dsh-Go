@@ -257,10 +257,17 @@ Future<PhoneOperatorStepResult> _runOne(
       final condition = step.json['expect'];
       // Only an acknowledged native plan may use a proven native index beside OCR.
       // Passive legacy reads keep their existing absence boundary.
-      if (outcome != PhoneOperatorOutcome.done ||
-          condition is! Map<String, Object?> ||
-          !_matches(condition, after, before, allowIndexedNativeGone: actionConfirmed) ||
-          !_newExpectedState(condition, after, before, allowIndexedNativeGone: actionConfirmed)) {
+      var effectVerified = false;
+      if (outcome == PhoneOperatorOutcome.done && condition is Map<String, Object?>) {
+        try {
+          effectVerified = _matches(condition, after, before, allowIndexedNativeGone: actionConfirmed) &&
+              _newExpectedState(condition, after, before, allowIndexedNativeGone: actionConfirmed);
+        } on _StepStop {
+          // Native selectors may use attributes absent from the public frame.
+          // That leaves the effect unverified without undoing the acknowledgement.
+        }
+      }
+      if (!effectVerified) {
         if (actionConfirmed) {
           return PhoneOperatorStepResult(
             PhoneOperatorOutcome.unknown,
