@@ -209,7 +209,8 @@ internal class PhoneSkillStore(
         val bodyHash = guestHash(read.name)
         val previousScript = scriptHash(old.script)
         if (bodyHash != current.fingerprint || guestHash(read.name, "script.json") != previousScript) changedSkill()
-        return saved(commit(old.copy(script = script.toMap(), updated = now(), versions = archive(old)),
+        return saved(commit(old.copy(script = script.toMap(), status = old.status.copy(needsRelearn = false),
+            updated = now(), versions = archive(old)),
             bodyHash, previousScript))
     }
 
