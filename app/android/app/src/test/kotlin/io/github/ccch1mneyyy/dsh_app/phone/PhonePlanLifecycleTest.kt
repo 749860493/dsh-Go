@@ -260,7 +260,11 @@ class PhonePlanLifecycleTest {
             f.prepareLaunch = { throw IllegalStateException("package preparation failed") }
             val output = if (session) f.run("plan") else f.direct()
             assertTrue(output.isError)
-            assertNull(output.nativePlanResult)
+            if (session) assertNull(output.nativePlanResult) else {
+                assertEquals(PlanOutcome.STOPPED, output.nativePlanResult?.outcome)
+                assertSame(output.nativePlanResult, f.recorded.single().result)
+                assertSame(output.nativePlanResult, f.finished.single())
+            }
             assertEquals(listOf(PlanOutcome.STOPPED), f.finished.map { it.outcome })
             assertEquals(1, f.recorded.size)
             assertEquals(0, f.reads.get())
