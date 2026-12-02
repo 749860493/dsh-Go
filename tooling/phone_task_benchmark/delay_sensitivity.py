@@ -120,13 +120,24 @@ def aggregate(rows):
 
 def compare(routes):
     totals = {route: aggregate(rows) for route, rows in routes.items()}
-    eligible = all(value["all_goals_passed"] and value["timing_complete"] for value in totals.values())
-    return {
+    complete = {route: value["all_goals_passed"] and value["timing_complete"] for route, value in totals.items()}
+    # Preserve the original three-route rule when the optional baseline fails.
+    eligible = all(complete[route] for route in ("single", "run", "task"))
+    result = {
         "eligible_for_comparison": eligible,
         "routes": totals,
         "delta_single_ms": totals["task"]["elapsed_ms"] - totals["single"]["elapsed_ms"] if eligible else None,
         "delta_run_ms": totals["task"]["elapsed_ms"] - totals["run"]["elapsed_ms"] if eligible else None,
     }
+    if "read_plan" in totals:
+        read_eligible = complete["task"] and complete["read_plan"]
+        result.update({
+            "eligible_for_read_plan_comparison": read_eligible,
+            "all_four_routes_complete": eligible and complete["read_plan"],
+            "delta_read_plan_ms": totals["task"]["elapsed_ms"] - totals["read_plan"]["elapsed_ms"]
+                if read_eligible else None,
+        })
+    return result
 
 
 def observed_boundaries(points):
@@ -135,13 +146,15 @@ def observed_boundaries(points):
     for main in sorted({point["main_delay_ms"] for point in points}):
         ordered = sorted((point for point in points if point["main_delay_ms"] == main),
                          key=lambda point: point["fast_delay_ms"])
-        for field in ("delta_single_ms", "delta_run_ms"):
+        for field, eligibility in (("delta_single_ms", "eligible_for_comparison"),
+                                   ("delta_run_ms", "eligible_for_comparison"),
+                                   ("delta_read_plan_ms", "eligible_for_read_plan_comparison")):
             for point in ordered:
-                if point["eligible_for_comparison"] and point[field] == 0:
+                if point.get(eligibility, False) and point[field] == 0:
                     result.append({"main_delay_ms": main, "comparison": field, "kind": "observed_tie",
                                    "fast_ms": point["fast_delay_ms"]})
             for left, right in zip(ordered, ordered[1:]):
-                if not (left["eligible_for_comparison"] and right["eligible_for_comparison"]):
+                if not (left.get(eligibility, False) and right.get(eligibility, False)):
                     continue
                 a, b = left[field], right[field]
                 if (a < 0 < b) or (b < 0 < a):
@@ -161,6 +174,8 @@ def main():
     parser.add_argument("--suite", choices=("mandatory", "coarse", "points"), default="mandatory")
     parser.add_argument("--point", action="append", default=[], metavar="MAIN_MS:FAST_MS")
     parser.add_argument("--plan-only", action="store_true")
+    parser.add_argument("--include-read-plans", action="store_true",
+                        help="Also execute the existing READS_AND_ACTIONS baseline")
     args = parser.parse_args()
     try:
         if args.point and args.suite != "points":
@@ -171,6 +186,8 @@ def main():
     plan = {"schema_version": 1, "cohort": list(CASES), "excluded_before_measurement": [EXCLUDED],
             "points": [{"name": name, "main_delay_ms": main, "fast_delay_ms": fast} for name, main, fast in points],
             "legacy_control": True, "uniform_override_includes_slow_special_delays": True}
+    if args.include_read_plans:
+        plan["include_read_plans"] = True
     if args.plan_only:
         print(json.dumps(plan, ensure_ascii=False, indent=2))
         return
@@ -287,9 +304,10 @@ def main():
 
     summaries, case_rows, rankings = [], [], []
     raw_legacy = None
+    baseline_routes = ("single", "run", "read_plan") if args.include_read_plans else ("single", "run")
     for name, main_delay, fast_delay in [("legacy", None, None), *points]:
-        all_routes = {"single": baseline("single", main_delay), "run": baseline("run", main_delay),
-                      "task": task(name, main_delay, fast_delay)}
+        all_routes = {route: baseline(route, main_delay) for route in baseline_routes}
+        all_routes["task"] = task(name, main_delay, fast_delay)
         routes = {route: {key: rows[key] for key in CASES} for route, rows in all_routes.items()}
         summary = {"name": name, "main_delay_ms": main_delay, "fast_delay_ms": fast_delay, **compare(routes)}
         summaries.append(summary)
@@ -338,6 +356,13 @@ def main():
         a_vs_legacy = {"eligible_for_comparison": valid,
                        "actual_route_delta_ms": {route: uniform_a["routes"][route]["elapsed_ms"] -
                            summaries[0]["routes"][route]["elapsed_ms"] for route in ("single", "run", "task")} if valid else None}
+        if args.include_read_plans:
+            current, previous = uniform_a["routes"]["read_plan"], summaries[0]["routes"]["read_plan"]
+            read_valid = all(row["all_goals_passed"] and row["timing_complete"] for row in (current, previous))
+            a_vs_legacy.update({
+                "read_plan_eligible_for_comparison": read_valid,
+                "read_plan_actual_delta_ms": current["elapsed_ms"] - previous["elapsed_ms"] if read_valid else None,
+            })
     result = {"schema_version": 1, **plan, "source": provenance, "summaries": summaries,
               "legacy_all_25_descriptive_totals": legacy_all_totals, "uniform_a_vs_legacy": a_vs_legacy,
               "observed_boundaries": observed_boundaries(summaries[1:]),
@@ -360,7 +385,8 @@ def main():
              "固定同一批 24 个场景；失败、未知和未完成都保留，不因参数变化缩小集合。",
              "legacy 保留旧慢导航 500 ms；A/B/C/D 统一覆盖每次主、快请求，包括这两个特例。",
              "主侧按原脚本请求计，task 路线经过 MCP；快侧是实际 localhost HTTP send。时间是事件夹具逻辑时间。",
-             "目标未全部通过或任一耗时未知时，只展示发生的计数，不报告整组胜负或阈值。", "",
+             "原三路线按原条件比较；可选 read-plan 另按 task/read-plan 两路线的完整目标和计时判断。",
+             "目标失败或耗时未知的对应比较只展示已知计数，不报告该项胜负或区间。", "",
              "| 参数 | 主/快 ms | 可比较 | 逐步 ms | run ms | task ms | task−逐步 | task−run |",
              "|---|---|---|---:|---:|---:|---:|---:|"]
     def show(value):
@@ -372,6 +398,18 @@ def main():
                   *[show(routes[route]["elapsed_ms"]) for route in ("single", "run", "task")],
                   show(point["delta_single_ms"]), show(point["delta_run_ms"])]
         lines.append("| " + " | ".join(values) + " |")
+    if args.include_read_plans:
+        lines += ["", "## 可选 read-plan 比较", "",
+                  "原表的可比较列只检查原三路线；下面分别列新比较资格和四路线整体完整性。",
+                  "", "| 参数 | read-plan 主请求 | read-plan ms | task−read-plan | 新比较可用 | 四路线完整 |",
+                  "|---|---:|---:|---:|---|---|"]
+        for point in summaries:
+            data = point["routes"]["read_plan"]
+            lines.append("| " + " | ".join([
+                point["name"], show(data["main_model_calls"]), show(data["elapsed_ms"]),
+                show(point["delta_read_plan_ms"]), str(point["eligible_for_read_plan_comparison"]).lower(),
+                str(point["all_four_routes_complete"]).lower(),
+            ]) + " |")
     lines += ["", "## 六段实际累计时间", "",
               "七列中的最后一列为未分配；各项直接取钟上互斥累计，不用调用次数乘延时反推。",
               "", "| 参数/路线 | 主侧 | 快侧 | 捕获 | 派发 | 设备等待 | 人工等待 | 未分配 |",
@@ -383,7 +421,7 @@ def main():
     lines += ["", "逐题快请求数按降序保存在 fast-requests.tsv；相同次数按场景键排序，未知排最后。",
               "observed_boundaries 只列相邻实际有效测量的变号区间和实际平局点，不插值、不假定全域单调。",
               "未测区间仍未知；新的平衡点必须用 --suite points --point 主毫秒:快毫秒再次执行。",
-              "原始三路结果、失败信息和全部命令保留在同一输出目录。", ""]
+              "全部已选路线的原始结果、失败信息和命令保留在同一输出目录。", ""]
     (args.out / "summary.md").write_text("\n".join(lines), encoding="utf-8")
     inputs = [HERE / name for name in ("delay_sensitivity.py", "run.py", "dart/worker.dart")]
     write_json(args.out / "source-sha256.json",

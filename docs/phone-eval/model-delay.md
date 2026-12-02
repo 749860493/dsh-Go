@@ -1,4 +1,4 @@
-# 模型延时参数的三路线实验
+# 模型延时参数的路线对比
 
 [English](model-delay.en.md) · [task 基准](task-benchmark.md)
 
@@ -6,6 +6,12 @@
 原有验证码场景 login-code-refused-handoff 只在 legacy 的 25 场景控制中保留；
 它不会随参数变化加入或移出比较集合。新的失败、未知和未完成都保留在该参数点，
 不能筛掉后再宣称整组提速。
+
+加上 `--include-read-plans` 会实际追加 `read_plan` 基线；不加时仍执行原三路线。
+原 run 由 `PhoneDelayBenchmark run` 使用 `ACTIONS_ONLY` 生成，read_plan 则使用同一 producer 的
+`READS_AND_ACTIONS`，即已有 [read-plan 分组策略](plan-roundtrips.md)。它们是不同 profile；
+读屏合批的历史 25 题请求数不能替代本矩阵的 24 题保守基线，也不能据此换算新延时。
+新增路线先按原顺序映射 thinkMs，再分组和执行；原过渡响应、中途核对、门禁及最终目标不变。
 
 ## 输入与时间口径
 
@@ -16,7 +22,7 @@
 | C | 5,000 ms | 800 ms |
 | D | 8,000 ms | 1,200 ms |
 
-这四组是统一覆盖规则：前两路线的每次脚本工具请求使用 M；task 路线的每次 MCP 请求，
+这四组是统一覆盖规则：每条基线路线的每次脚本工具请求使用 M；task 路线的每次 MCP 请求，
 包括后台预读、handoff、再次 task 和恢复读取，也使用 M。每次真实 localhost HTTP 请求使用 F。原慢导航主侧读取的 500 ms 和
 第 2 个快请求的 500 ms 也被替换。legacy 单独重新执行，保留这两条旧规则；
 因此 A 与 legacy 是两个不同实验，不能把旧数字换成 A 标签。
@@ -62,6 +68,7 @@ remaining、子调用准入和最终 PhoneCallWork.run 提交时的期限检查�
 从仓库根目录运行，使用本 checkout 的实际 Gradle Test 运行类路径。
 init 脚本只导出 :app:testArm64DebugUnitTest 已配置的类路径、测试类目录、
 Java 启动器和 Git 来源；不猜编译输出目录，不将独立编译的旧生产类混入。
+下面的必跑示例启用可选 read-plan，实际执行四条路线。
 
 ~~~sh
 PHONE_MATRIX_BUILD="$PWD/../phone-delay-build"
@@ -74,13 +81,13 @@ python3 tooling/phone_task_benchmark/build.py --part dart \
   --packages app/.dart_tool/package_config.json --out "$PHONE_MATRIX_BUILD"
 python3 tooling/phone_task_benchmark/delay_sensitivity.py \
   --build "$PHONE_MATRIX_BUILD" --native-classpath "$PHONE_MATRIX_BUILD/gradle-runtime.json" \
-  --out "$PHONE_MATRIX_OUT" --suite mandatory
+  --out "$PHONE_MATRIX_OUT" --suite mandatory --include-read-plans
 ~~~
 
-每次使用新的结果目录。mandatory 实际执行 legacy 三路线 25 场景、四组各 24 场景
-和持续 Loading 负控；同一 M 的逐步/run 基线在一次批次内只执行一次。
+每次使用新的结果目录。mandatory 实际执行已选路线的 legacy 25 场景、四组各 24 场景
+和持续 Loading 负控；同一路线、同一 M 的基线在一次批次内只执行一次。
 负控必须真的尝试 task，且原最终 Search results 仍不能通过。
-基线目标失败的 M 仍输出所有行，但不报告比较收益。
+失败和未知仍输出全部行；每项比较的资格按下节规则分别判断。
 
 CI 保留原 Android JVM 检查的退出状态。即使某项 JUnit 失败，已生成运行类路径时，
 仍可执行测量并保存失败记录；测量不会把原检查变绿。
@@ -94,9 +101,20 @@ cases.tsv 保留逐题三路的成功/失败、null、计数和七项账本；
 fast-requests.tsv 在每组内按快档请求次数降序排列全部 24 题，未知排最后。
 summary.md 汇总总时间和各分项。
 
-只有三路线在固定 24 题上全部通过原目标，而且全部 elapsed 已知、账本完整时，
-才计算 task−逐步和 task−run。任务失败但仍有计数的行属于描述性前缀，不能算完整收益；
-未知不会转成 0。主请求在前两路线按原 ScriptedPhoneModel 请求计，在 task 路线按 MCP 入口计；
+原有 task−逐步和 task−run 仍要求原三路线在固定 24 题上全部通过原目标，
+而且全部 elapsed 已知、账本完整。新增 read-plan 的失败不会改写这条原有资格。
+
+| 字段 | 判定范围 |
+|---|---|
+| eligible_for_comparison | 原 single、run、task 三路线 |
+| eligible_for_read_plan_comparison | task 与 read_plan 两路线 |
+| all_four_routes_complete | 四路线的目标与计时均完整 |
+| delta_read_plan_ms | 仅新增比较有效时取实际 task−read_plan，否则为 null |
+
+因此原三路线可比较不等于四路线完整；新增两路线有效也不证明原三路线通过。
+read_plan 的计数、六段账本、失败和未知全部进入原始输出及独立汇总表。其变号区间只连接
+自身相邻有效实测点，不能跨过失败或未知点。任务失败但仍有计数的行属于描述性前缀，
+不能算完整收益；未知不会转成 0。主请求在各基线按原 ScriptedPhoneModel 请求计，在 task 路线按 MCP 入口计；
 它们都不是物理主模型 POST。快请求来自生产 HTTP client.send。
 正文范围沿用 task 基准的主侧 ToolOutput UTF-16 和快档实际观测正文两列，不以完整
 prompt、JSON 包装或 token 替换。
@@ -148,7 +166,7 @@ python3 tooling/phone_task_benchmark/delay_sensitivity.py --suite coarse --plan-
 | 5000 | 1875–2000 | −5080 / +795 | 2625–2750 | −2435 / +3315 |
 | 8000 | 3200–3400 | −10 / +9190 | 4200–4400 | −1985 / +7215 |
 
-下一批仍使用原 `--suite points`，实际执行以下 23 个唯一输入：
+补充候选保留以下 23 个唯一输入，随后与粗网格合并为同批实际执行：
 
 | 固定 M（ms） | 本批 F（ms） |
 |---:|---|
@@ -158,6 +176,20 @@ python3 tooling/phone_task_benchmark/delay_sensitivity.py --suite coarse --plan-
 
 其中 12 个已测细网格端点在同批重跑，另有 11 个新输入。新位置来自已观测局部变化的算术估计；该估计只是假设性选点依据，不是实测结果，也不证明 Δ=0。尤其 M=8000、F=3200 相对 run 只领先 10 ms，必须用真实执行核对相邻整数。若新点失败、未知或没有形成变号，保留实测较宽区间，不插值补值，不声称连续零点或全域唯一性。
 
-固定 24 题、原 helper、四次恢复上限、失败语义和 25 分钟 job 上限不变。legacy、两条同 M 基线及持续 Loading 负控仍按原入口执行；M=200 的原失败记录保留。新批比较前须核对实际 checkout 的生产源码、夹具、oracle 和 helper，并检查同批重跑端点，不能预先沿用上批源码身份。
+固定 24 题、四次恢复上限和 25 分钟 job 上限不变。M=200 的原失败记录保留。
+新批比较前须核对实际 checkout 的生产源码、夹具、oracle 和 helper，并检查同批重跑端点，
+不能预先沿用上批源码身份。
 
-本记录编写时，这 23 点补充实跑尚未执行（NOT_RUN）；最新状态与原始结果见 [PR 的 CI 记录](https://github.com/ccch1mneyyy/dsh-Go/pull/2516/checks)。
+## 同批 57 点与可选 read-plan
+
+下一批从现有 `points_for("coarse")` 规则生成 34 点，与上表 23 点取联合集合，实际执行
+57 个唯一点，包含 A–D；不是把历史数据拼入新表。CI 使用 `--suite points --include-read-plans`。
+每个点真实执行 task；single、run、read_plan 分别按本批的路线/M 缓存，legacy 与持续 Loading
+负控重新执行。read_plan 的成功数、请求数和耗时均待真实执行，不由历史 41 或 38 次请求推算。
+
+本批接入新的主线生产源，全部已选路线必须使用同一实际 checkout。上述粗网格与 63 点细化
+保留各自固定来源，不当作本批的执行结果。新增 read-plan 可能失败，四路线完整性与各项比较资格
+分别输出；原三路线仍按原条件报告，不能为新增比较删题或放宽断言。
+
+本记录编写时，57 点及新增 read-plan 基线尚未执行（NOT_RUN）；最新状态与原始结果见
+[PR 的 CI 记录](https://github.com/ccch1mneyyy/dsh-Go/pull/2516/checks)。

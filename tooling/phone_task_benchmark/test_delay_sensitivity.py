@@ -83,5 +83,69 @@ class DelaySensitivityTest(unittest.TestCase):
             {"main_delay_ms": 200, "comparison": "delta_single_ms", "kind": "observed_tie", "fast_ms": 87}])
 
 
+    def test_optional_read_plan_failure_preserves_original_comparisons(self):
+        routes = {route: complete_rows() for route in ("single", "run", "task")}
+        self.assertNotIn("delta_read_plan_ms", compare(routes))
+        read_plan = complete_rows()
+        for row in read_plan.values():
+            row["elapsed_ms"] = 2
+            row["time_accounting_ms"]["main_model"] = 2
+        routes["read_plan"] = read_plan
+        result = compare(routes)
+        self.assertTrue(result["all_four_routes_complete"])
+        self.assertEqual(result["delta_read_plan_ms"], -24)
+        failed = CASES[0]
+        read_plan[failed]["goal_verified"] = False
+        read_plan[failed]["assertion_failures"] = ["original response assertion failed"]
+        result = compare(routes)
+        self.assertTrue(result["eligible_for_comparison"])
+        self.assertEqual((result["delta_single_ms"], result["delta_run_ms"]), (0, 0))
+        self.assertFalse(result["eligible_for_read_plan_comparison"])
+        self.assertFalse(result["all_four_routes_complete"])
+        self.assertIsNone(result["delta_read_plan_ms"])
+        self.assertEqual(result["routes"]["read_plan"]["failed_scenarios"], [failed])
+        self.assertEqual(result["routes"]["read_plan"]["elapsed_ms"], 48)
+
+    def test_optional_read_plan_unknown_stays_unknown(self):
+        routes = {route: complete_rows() for route in ("single", "run", "task", "read_plan")}
+        routes["read_plan"][CASES[0]].update(elapsed_ms=None, time_accounting_ms=None, main_model_calls=None)
+        result = compare(routes)
+        self.assertTrue(result["eligible_for_comparison"])
+        self.assertFalse(result["eligible_for_read_plan_comparison"])
+        self.assertFalse(result["all_four_routes_complete"])
+        self.assertIsNone(result["delta_read_plan_ms"])
+        self.assertIsNone(result["routes"]["read_plan"]["elapsed_ms"])
+        self.assertIsNone(result["routes"]["read_plan"]["main_model_calls"])
+
+    def test_new_pair_eligibility_is_separate_from_the_original_three(self):
+        routes = {route: complete_rows() for route in ("single", "run", "task", "read_plan")}
+        routes["single"][CASES[0]].update(goal_verified=False, assertion_failures=["original baseline failed"])
+        result = compare(routes)
+        self.assertFalse(result["eligible_for_comparison"])
+        self.assertIsNone(result["delta_single_ms"])
+        self.assertIsNone(result["delta_run_ms"])
+        self.assertTrue(result["eligible_for_read_plan_comparison"])
+        self.assertEqual(result["delta_read_plan_ms"], 0)
+        self.assertFalse(result["all_four_routes_complete"])
+        routes["task"][CASES[0]].update(goal_verified=False, assertion_failures=["task also failed"])
+        result = compare(routes)
+        self.assertFalse(result["eligible_for_read_plan_comparison"])
+        self.assertIsNone(result["delta_read_plan_ms"])
+
+    def test_read_plan_boundaries_use_their_own_validity_and_do_not_bridge_gaps(self):
+        points = [{"main_delay_ms": 2000, "fast_delay_ms": fast,
+                   "eligible_for_comparison": False, "delta_single_ms": None, "delta_run_ms": None,
+                   "eligible_for_read_plan_comparison": True, "delta_read_plan_ms": delta}
+                  for fast, delta in ((0, -10), (100, 20), (200, -5))]
+        found = observed_boundaries(points)
+        self.assertEqual([(row["comparison"], row["fast_ms"]) for row in found],
+                         [("delta_read_plan_ms", [0, 100]), ("delta_read_plan_ms", [100, 200])])
+        points[1].update(eligible_for_read_plan_comparison=False, delta_read_plan_ms=None)
+        self.assertEqual(observed_boundaries(points), [])
+        points[0]["delta_read_plan_ms"] = 0
+        self.assertEqual(observed_boundaries(points[:1]), [
+            {"main_delay_ms": 2000, "comparison": "delta_read_plan_ms", "kind": "observed_tie", "fast_ms": 0}])
+
+
 if __name__ == "__main__":
     unittest.main()

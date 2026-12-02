@@ -622,10 +622,14 @@ jobs:
                   (8000, (3200, 3201, 3400, 4200, 4243, 4244, 4400)))
               for fast_ms in fast_values
           ]
+          sys.path.insert(0, str(Path("tooling/phone_task_benchmark").resolve()))
+          from delay_sensitivity import points_for
+          comparison_points = sorted({(main_ms, fast_ms) for _, main_ms, fast_ms in points_for("coarse")} |
+                                     set(refinement_points))
           run("refinement-matrix", [sys.executable, "tooling/phone_task_benchmark/delay_sensitivity.py",
               "--build", str(build), "--native-classpath", str(metadata_path),
-              "--out", "app/build/reports/phone-task", "--suite", "points",
-              *[item for main_ms, fast_ms in refinement_points
+              "--out", "app/build/reports/phone-task", "--suite", "points", "--include-read-plans",
+              *[item for main_ms, fast_ms in comparison_points
                 for item in ("--point", f"{main_ms}:{fast_ms}")]])
           PY
       - name: Simulated phone counters

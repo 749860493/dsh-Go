@@ -8,9 +8,9 @@ import io.github.ccch1mneyyy.dsh_app.phone.Json
  */
 object PhoneDelayBenchmark {
     @JvmStatic fun main(args: Array<String>) {
-        require(args.size in 2..3) { "Expected single|run, legacy|main-delay-ms, and optional --all" }
+        require(args.size in 2..3) { "Expected single|run|read_plan, legacy|main-delay-ms, and optional --all" }
         val route = args[0]
-        require(route == "single" || route == "run")
+        require(route in setOf("single", "run", "read_plan"))
         val delay = args[1].takeUnless { it == "legacy" }?.toLong()?.also { require(it >= 0) }
         val all = args.size == 3
         if (all) require(args[2] == "--all")
@@ -21,8 +21,11 @@ object PhoneDelayBenchmark {
         val results = scenarios.map { original ->
             val scenario = if (delay == null) original else
                 original.copy(model = original.model.map { it.copy(thinkMs = delay) })
-            val requests = if (route == "single") PhonePlanRequests.single(scenario.model)
-                else PhonePlanRequests.batch(scenario.model)
+            val requests = when (route) {
+                "single" -> PhonePlanRequests.single(scenario.model)
+                "read_plan" -> PhonePlanRequests.batch(scenario.model, BenchmarkPlanStrategy.READS_AND_ACTIONS)
+                else -> PhonePlanRequests.batch(scenario.model)
+            }
             try {
                 val row = PhoneDeviceBenchmarks.run(scenario, BenchmarkWaitPolicy.RUNTIME, requests)
                 rows += row
