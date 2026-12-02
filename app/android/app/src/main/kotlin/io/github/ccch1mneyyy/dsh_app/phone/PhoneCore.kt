@@ -444,7 +444,7 @@ class PhoneCore(
         }
         val terminal = (interrupted ?: out).let { value ->
             if (owner != null && !current(owner) && value.planResult != null) value.copy(planResult = value.planResult.copy(
-                steps = value.planResult.steps.map { step -> step.copy(
+                steps = value.planResult.steps.map { step -> step.copy(observedPostconditions = emptyList(),
                     localActions = step.localActions.map { action -> action.copy(resolved = null) }) })) else value
         }
         var reply: ToolOutput? = null
@@ -922,6 +922,12 @@ class PhoneCore(
                 onBeforeDispatch = wait.onBeforeDispatch?.let { accept -> { frame: RuntimeFrame? ->
                     val policy = env.policies()
                     val observed = frame?.takeIf { !it.snapshot.secure && readRefusal(it.snapshot, policy) == null }
+                    observed?.snapshot?.let { postconditionSources += it.readPackages + listOfNotNull(it.packageName) }
+                    accept(observed)
+                } },
+                onExistingDispatchCapture = wait.onExistingDispatchCapture?.let { accept -> { frame: RuntimeFrame? ->
+                    val observed = frame?.takeIf { current(owner) && !it.snapshot.secure && !sensitive(it) &&
+                        readRefusal(it.snapshot, env.policies()) == null }
                     observed?.snapshot?.let { postconditionSources += it.readPackages + listOfNotNull(it.packageName) }
                     accept(observed)
                 } },

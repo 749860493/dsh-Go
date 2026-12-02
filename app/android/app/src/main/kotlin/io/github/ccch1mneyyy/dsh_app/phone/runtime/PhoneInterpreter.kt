@@ -1,6 +1,5 @@
 package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
-import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ElementKind
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillPostconditions
@@ -174,21 +173,17 @@ internal class PhoneInterpreter(
                 }
                 var expectMetAtDispatch: Boolean? = null
                 var observedBefore: RuntimeFrame? = null
-                // MAIN element actions already capture their target immediately before dispatch.
-                // Do not ask global actions or background actions to take a new learning read.
-                val reuseBaseline = !legacy && plan.screen == PhoneScreen.MAIN &&
-                    (action is PlanAction.Tap || action is PlanAction.Type || action is PlanAction.Scroll)
                 val wait = RuntimeWait(remainingMs, step.timeoutMs,
                     condition?.let { expected -> { current: RuntimeFrame ->
                         rememberOcr(current)
                         RuntimeConditions.check(expected, current, before, selectorFrames, knownOcrSelectors)
                     } },
-                    onBeforeDispatch = if (needsDispatchBaseline || reuseBaseline) { fresh ->
-                        if (needsDispatchBaseline) { before = fresh; rememberOcr(fresh) }
+                    onBeforeDispatch = if (needsDispatchBaseline) { fresh ->
+                        before = fresh; rememberOcr(fresh)
                         observedBefore = fresh
                     } else null,
                     onDispatchObservation = if (!legacy || dispatchExpectation != null) { fresh ->
-                        if (!reuseBaseline) observedBefore = fresh
+                        if (fresh != null) observedBefore = fresh
                         if (dispatchExpectation != null) rememberOcr(fresh)
                         expectMetAtDispatch = dispatchExpectation?.let { expected -> fresh?.let { current ->
                             when {
@@ -198,7 +193,8 @@ internal class PhoneInterpreter(
                                 else -> null
                             }
                         } }
-                    } else null)
+                    } else null,
+                    onExistingDispatchCapture = if (!legacy) { fresh -> observedBefore = fresh } else null)
                 val resolveMs = item.bindMs + host.nowMs() - started
                 check()?.let {
                     record(resolveMs)

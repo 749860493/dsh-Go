@@ -151,6 +151,7 @@ class PhoneRuntimeCoreTest {
                 val previous = latest
                 // Model the native action's existing capture independently of the diagnostic consumer.
                 val observed = dispatchCapture?.invoke()
+                waiting.current()?.request?.onExistingDispatchCapture?.invoke(observed)
                 if (reportDispatchObservation) waiting.current()?.request?.onDispatchObservation?.invoke(observed)
                 waiting.current()?.request?.onBeforeDispatch?.let { it(runtimeBaseline()) }
                 actions += action
@@ -1119,6 +1120,69 @@ class PhoneRuntimeCoreTest {
             f.run(mapOf("do" to "type", "text" to "private input"))
             assertEquals(PlanOutcome.DENIED, f.lastOutput!!.nativePlanResult!!.outcome)
             assertNull(f.lastOutput!!.nativePlanResult!!.steps.single().inputLabel)
+        }
+    }
+
+    @Test fun learnedPostconditionsAreClearedWhenTheirOriginalCaptureSourceIsRevoked() {
+        for (revoke in listOf(false, true)) Fixture().use { f ->
+            // The fixture's native target capture exists independently of its consumers.
+            f.main.dispatchCapture = { f.main.runtimeBaseline() }
+            f.afterAction = {
+                f.main.packageName = "next.app"
+                f.main.nodes = listOf(button("Observed result"))
+                if (revoke) f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+            }
+            f.run(tap("继续"))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals("next.app", result.steps.single().packageAfter)
+            val observed = result.steps.single().observedPostconditions
+            if (revoke) assertTrue(observed.isEmpty()) else {
+                assertTrue(observed.any { it is PlanCondition.Exists &&
+                    (it.selector as? PlanSelector.Literal)?.text == "Observed result" })
+                assertTrue(PlanCondition.Changed in observed)
+            }
+            assertEquals(1, f.actions.size)
+            assertEquals(3, f.main.reads)
+            assertFalse(Json.write(result.toJson()).contains("observedPostconditions"))
+        }
+    }
+
+    @Test fun retiringAnOwnerClearsAlreadyCompletedStepsObservedPostconditions() {
+        for (stop in listOf(false, true)) Fixture().use { f ->
+            f.main.dispatchCapture = { f.main.runtimeBaseline() }
+            f.afterAction = {
+                f.main.nodes = listOf(button(if (f.actions.size == 1) "Next" else "Observed result"))
+                if (stop && f.actions.size == 2) f.tasks.stop("owner retired")
+            }
+            f.run(tap("继续"), tap("Next"))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(if (stop) PlanOutcome.STOPPED else PlanOutcome.DONE, result.outcome)
+            assertTrue(result.steps.first().completed)
+            if (stop) assertTrue(result.steps.all { it.observedPostconditions.isEmpty() })
+            else assertTrue(result.steps.all { it.observedPostconditions.isNotEmpty() })
+            assertEquals(2, f.actions.size)
+        }
+    }
+
+    @Test fun unsuccessfulAndSkippedStepsNeverPublishObservedPostconditions() {
+        Fixture().use { f ->
+            f.main.dispatchCapture = { f.main.runtimeBaseline() }
+            f.main.actionOk = false
+            f.afterAction = { f.main.nodes = listOf(button("Observed result")) }
+            f.run(tap("继续"))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertTrue(f.lastOutput!!.isError)
+            assertFalse(result.steps.single().completed)
+            assertTrue(result.steps.single().observedPostconditions.isEmpty())
+            assertEquals(1, f.actions.size)
+        }
+        Fixture().use { f ->
+            f.run(tap("Missing", "optional" to true), mapOf("do" to "read"))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertTrue(result.steps.first().skipped)
+            assertTrue(result.steps.first().observedPostconditions.isEmpty())
+            assertTrue(f.actions.isEmpty())
         }
     }
 
