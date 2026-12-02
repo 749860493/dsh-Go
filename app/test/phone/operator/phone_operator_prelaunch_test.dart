@@ -88,6 +88,24 @@ class Fixture {
 }
 
 void main() {
+  test('a failed pre-open stream cannot replace an attested canvas observation', () async {
+    const canvas = '屏幕 s2 · 画布 · 竖屏 · 键盘收起 · 共 0 项\n（没有可读的元素）';
+    final f = Fixture();
+    final running = f.run();
+    await f.opening.future;
+    f.server.addError(StateError('first model stream failed'));
+    await f.server.close();
+    // Let the buffered read finish its error path while the native OPEN is held.
+    await Future<void>(() {});
+    f.release.complete(const PhoneOperatorToolOutput(canvas, openedPackage: 'com.tencent.mm'));
+    final result = await running;
+    expect(f.inputs.length, 2);
+    expect(f.inputs.last['screens'].last, canvas);
+    expect(f.calls, ['open']);
+    expect(result.confirmedActions, ['open']);
+    expect(result.reason, '按新屏重新规划');
+  });
+
   test('an attested empty canvas discards the pre-open plan and reaches the model', () async {
     const canvas = '屏幕 s2 · 画布 · 竖屏 · 键盘收起 · 共 0 项\n（没有可读的元素）';
     final f = Fixture();
