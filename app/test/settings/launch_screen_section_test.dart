@@ -327,10 +327,13 @@ void main() {
         if (replace) {
           import.pending!.complete();
           await tester.pump();
-          for (var i = 0; i < 12 && File(path).existsSync(); i++) {
+          // The file can disappear before its delete Future completes and clears the picker.
+          final picker = find.byType(LaunchScreenPicker, skipOffstage: false);
+          for (var i = 0; i < 12 && tester.widget<LaunchScreenPicker>(picker).busy; i++) {
             await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 40)));
             await tester.pump();
           }
+          expect(tester.widget<LaunchScreenPicker>(picker).busy, isFalse);
           expect(File(path).existsSync(), isFalse);
           expect(scope.read(customLaunchProvider).value?.path, replacement.path);
         } else {
