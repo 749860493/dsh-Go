@@ -120,6 +120,19 @@ class PhoneSkillPreparedRunTest {
         assertTrue(learned.record.result.steps.all { it.observedPostconditions.isEmpty() })
     }
 
+    @Test fun aChangedFallbackDoesNotScanTheSameLongRequiredPredicateTwice() {
+        val value = "x".repeat(1000)
+        val expected = PlanCondition.TextEquals(PlanSelector.Literal(viewId = "example:id/result"), "y".repeat(2000))
+        val plan = PhonePlan(listOf(PlanStep(PlanAction.Type(value, input), expected)))
+        val prepared = PhoneSkillScriptCompiler.prepareRun(plan, PhonePlanResult(PlanOutcome.DONE,
+            steps = listOf(PlanStepResult(1, "type", input, packageAfter = app, satisfiedExpect = expected,
+                observedPostconditions = listOf(done, PlanCondition.Changed)))))
+        assertNull(prepared.record.rejection)
+        val script = ready(append(prepared))
+        assertEquals(PlanCondition.AllOf(listOf(expected, done)),
+            script.bind(mapOf(script.parameters.single().name to "replacement")).steps.single().expect)
+    }
+
     @Test fun transientInputAndPageBodiesNeverEnterTheDrainRecord() {
         val target = input.copy(text = privateValue, desc = privateValue,
             within = PlanSelector.Literal(text = privateValue, role = "list"))
