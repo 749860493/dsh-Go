@@ -21,6 +21,7 @@ class RecordingClient extends http.BaseClient {
     onSend(request);
     return _client.send(request);
   }
+
   @override
   void close() => _client.close();
 }
@@ -77,12 +78,21 @@ Future<void> main(List<String> arguments) async {
       record['commands'] = commands;
       request.response.headers.contentType = ContentType('text', 'event-stream', charset: 'utf-8');
       void event(Object value) => request.response.write('data: ${jsonEncode(value)}\n\n');
-      event({'type': 'message_start', 'message': {'role': 'assistant'}});
+      event({
+        'type': 'message_start',
+        'message': {'role': 'assistant'},
+      });
       for (final command in commands) {
-        event({'type': 'content_block_delta', 'delta': {'type': 'text_delta', 'text': '${jsonEncode(command)}\n'}});
+        event({
+          'type': 'content_block_delta',
+          'delta': {'type': 'text_delta', 'text': '${jsonEncode(command)}\n'},
+        });
         await request.response.flush();
       }
-      event({'type': 'message_delta', 'delta': {'stop_reason': 'end_turn'}});
+      event({
+        'type': 'message_delta',
+        'delta': {'stop_reason': 'end_turn'},
+      });
       event({'type': 'message_stop'});
       await request.response.close();
     } catch (error) {

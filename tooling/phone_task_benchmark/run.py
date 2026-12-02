@@ -123,8 +123,10 @@ async def scenario_run(scenario, args):
                     if native is not None:
                         await native.close()
                 finally:
-                    native_log.close()
-                    dart_log.close()
+                    try:
+                        native_log.close()
+                    finally:
+                        dart_log.close()
     return report
 
 
