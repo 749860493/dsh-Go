@@ -750,7 +750,7 @@ class PhoneOperatorBridgeTest {
             }
             override fun cancel(invocation: String) {}
         }
-        val metadata = listOf(emptyMap()) + listOf(null, -1L, "0", 0.5, true, 9_007_199_254_740_992L, Long.MAX_VALUE)
+        val metadata = listOf(emptyMap<String, Any?>()) + listOf(null, -1L, "0", 0.5, true, 9_007_199_254_740_992L, Long.MAX_VALUE)
             .map { mapOf("dispatchSeq" to it) }
         bridge.attach(client)
         try {
