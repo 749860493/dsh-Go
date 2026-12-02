@@ -58,6 +58,7 @@ class PhoneLocalDismissTest {
         val tapped = mutableListOf<String>()
         var policies = PhonePolicies()
         var policyRead: (() -> PhonePolicies)? = null
+        var onNow: (() -> Unit)? = null
         var answer: (ConfirmRequest) -> Decision = { Decision.ALLOW_ONCE }
         var afterTap: (String) -> Unit = { label -> driver.nodes = if (label == "Skip") page() else popup() }
         var afterCollect: () -> Unit = { driver.nodes = popup() }
@@ -89,6 +90,7 @@ class PhoneLocalDismissTest {
             var nextCaptureDelayMs = 0L
             var digestActions = false
             var resultNote = ""
+            var nativeTypeReceipt = false
             val localDispatchFlags = mutableListOf<Boolean>()
             val waiting = RuntimeDriverWait()
             val waitLimits = mutableListOf<Long>()
@@ -196,7 +198,10 @@ class PhoneLocalDismissTest {
                         after.formatted, canReuse = previous?.formatted?.elements?.map { it.windowId } == after.formatted.elements.map { it.windowId },
                         observationChanged = previous?.observationKeys != after.observationKeys)
                     else after.snapshot.text
-                return ActionResult(true, "Tap done", after.snapshot.copy(text = text + resultNote).takeUnless { discardActionScreen })
+                val message = if (nativeTypeReceipt && action is PhoneAction.Type)
+                    typedNote(label, ReadBackMatch.SAME) + if (action.submit) "已提交键盘上的发送 / 搜索操作。" else ""
+                    else "Tap done"
+                return ActionResult(true, message, after.snapshot.copy(text = text + resultNote).takeUnless { discardActionScreen })
             }
 
             override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?): CollectResult {
@@ -226,7 +231,7 @@ class PhoneLocalDismissTest {
             override fun enabled() = true
             override fun policies() = policyRead?.invoke() ?: policies
             override fun isLocked() = false
-            override fun nowMs() = clock.nowMs()
+            override fun nowMs(): Long { onNow?.invoke(); return clock.nowMs() }
             override fun recordPlanRun(owner: PhoneTasks.Owner, plan: PhonePlan, result: PhonePlanResult,
                                        traceStart: Int?, traceEnd: Int?) { recorded += result }
             override fun driver(screen: PhoneScreen) = driver
@@ -385,6 +390,102 @@ class PhoneLocalDismissTest {
             assertEquals(listOf("Continue", "Skip"), f.tapped)
             assertEquals(false, result.steps.single().localActions.single().closed)
             assertFalse(f.last!!.text.contains("本机关了"))
+        }
+    }
+
+
+    @Test fun changingOnlyTheNativeDismissLabelDoesNotProveClosure() {
+        Fixture().use { f ->
+            f.afterTap = { label -> f.driver.nodes = if (label == "Skip")
+                listOf(button("Skipping…", viewId = "sample.app:id/skip")) else popup() }
+            val result = f.run(tap(timeoutMs = 100))
+            assertEquals(PlanOutcome.EXPECT_FAILED, result.outcome)
+            assertEquals(listOf("Continue", "Skip"), f.tapped)
+            val local = result.steps.single().localActions.single()
+            assertEquals(PlanOutcome.DONE, local.outcome)
+            assertEquals(false, local.closed)
+            assertNull(local.resolved)
+            assertFalse(f.last!!.text, f.last!!.text.contains("本机关了"))
+        }
+    }
+
+    @Test fun aDismissTargetWithoutNativeIdentityKeepsClosureUnknown() {
+        for (remaining in listOf(listOf(button("Skipping…")), page())) Fixture().use { f ->
+            f.afterTap = { label -> f.driver.nodes = if (label == "Skip") remaining else listOf(button("Skip")) }
+            val result = f.run(tap(timeoutMs = 100))
+            assertEquals(listOf("Continue", "Skip"), f.tapped)
+            val local = result.steps.single().localActions.single()
+            assertEquals(PlanOutcome.DONE, local.outcome)
+            assertNull(local.closed)
+            assertNull(local.resolved)
+            assertFalse(f.last!!.text, f.last!!.text.contains("本机关了"))
+        }
+    }
+
+    @Test fun refusingAnAuxiliaryTapRedactsARevokedParentInputReceipt() = parentInputReceipt("prompt")
+
+    @Test fun finalSourceFilteringRedactsAnAlreadyPreservedInputReceipt() = parentInputReceipt("final")
+
+    @Test fun refusingAnAuxiliaryTapKeepsAReadableParentInputReceipt() = parentInputReceipt("none")
+
+    private fun parentInputReceipt(revocation: String) {
+        Fixture().use { f ->
+            val inputName = "Project Atlas"
+            val inputText = "private search value"
+            f.driver.nodes = listOf(UiNode(ref = 7, className = "android.widget.EditText", hint = inputName,
+                editable = true, bounds = Box(0, 10, 300, 50)))
+            f.driver.nativeTypeReceipt = true
+            f.afterTap = { label ->
+                assertEquals(inputName, label)
+                f.driver.packageName = "result.app"
+                f.dismissalPackage = "result.app"
+                f.driver.nodes = popup()
+            }
+            var refusedAuxiliary = false
+            var lateRevocation = false
+            f.answer = {
+                if (f.prompts.size == 1) Decision.ALLOW_ONCE else {
+                    assertEquals(2, f.prompts.size)
+                    assertEquals("result.app", f.driver.packageName)
+                    refusedAuxiliary = true
+                    if (revocation == "prompt") f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+                    Decision.DENY
+                }
+            }
+            if (revocation == "final") f.onNow = {
+                // This clock read follows host.dispatch returning its already preserved receipt.
+                // The local-action audit is written after the refusal's own clock checks.
+                if (refusedAuxiliary && f.log.last()?.tool == "local-dismiss") {
+                    assertFalse("the receipt was composed while A was still readable",
+                        "sample.app" in f.policies.denyPackages)
+                    lateRevocation = true
+                    f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+                    f.onNow = null
+                }
+            }
+            val result = f.run(mapOf("do" to "type", "on" to mapOf("role" to "input"),
+                "text" to inputText, "submit" to true, "expect" to exists("Ready")))
+            val out = checkNotNull(f.last)
+            val step = result.steps.single()
+            assertTrue(refusedAuxiliary)
+            assertEquals(revocation == "final", lateRevocation)
+            assertEquals(PlanOutcome.DENIED, result.outcome)
+            assertTrue("the parent type was acknowledged before the auxiliary refusal", step.completed)
+            assertEquals(listOf(inputName), f.tapped)
+            assertEquals(1, f.actions.size)
+            assertEquals(if (revocation == "none") inputName else null, step.inputLabel)
+            assertEquals(PlanOutcome.DENIED, step.localActions.single().outcome)
+            assertNull(step.localActions.single().closed)
+            assertTrue(result.screen.orEmpty(), result.screen.orEmpty().contains("Skip"))
+            val detailed = typedNote(inputName, ReadBackMatch.SAME)
+            val messages = listOf(result.message.orEmpty(), out.text, Json.write(McpServer.toolResult(out)))
+            for (message in messages) {
+                assertFalse(message, message.contains(inputText))
+                assertEquals(message, revocation == "none", message.contains(inputName))
+                assertEquals(message, revocation == "none", message.contains(detailed))
+                assertTrue(message, message.contains(PhoneTasks.CANCELLED_MESSAGE))
+                assertTrue("the input acknowledgement remains visible: $message", message.contains("输入"))
+            }
         }
     }
 
