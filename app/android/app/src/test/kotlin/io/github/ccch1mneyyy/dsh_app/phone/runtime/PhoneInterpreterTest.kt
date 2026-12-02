@@ -1,6 +1,8 @@
 package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
+import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.Box
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.FormattedScreen
@@ -10,6 +12,11 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenInput
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.UiNode
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.UiWindow
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.WindowKind
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundRuntime
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundTree
+import io.github.ccch1mneyyy.dsh_app.phone.background.Element
+import io.github.ccch1mneyyy.dsh_app.phone.background.ElementBounds
+import io.github.ccch1mneyyy.dsh_app.phone.background.Region
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -108,7 +115,96 @@ class PhoneInterpreterTest {
     }
     private fun execute(host: Host, vararg steps: PlanStep, budget: Long = 1_000, legacy: Boolean = false) =
         PhoneInterpreter(host).run(PhonePlan(steps.toList()), { budget - host.now }, legacy)
+    @Test fun numberedBackgroundRowsKeepTheirWireIdentityAfterReordering() =
+        reorderedBackgroundNumber(shortWireEqualsDisplay = false)
 
+    @Test fun aBackgroundWireNameEqualToAnotherDisplayNameStillBindsByIdentity() =
+        reorderedBackgroundNumber(shortWireEqualsDisplay = true)
+
+    private fun reorderedBackgroundNumber(shortWireEqualsDisplay: Boolean) {
+        val raw = "x".repeat(47) + "1234567890123"
+        val first = if (shortWireEqualsDisplay) BackgroundTree.cap(
+            BackgroundTree.label(raw, "", filled = false, password = false, secret = false)) else raw
+        val second = if (shortWireEqualsDisplay) raw else "x".repeat(47) + "1234567890124"
+        val before = backgroundFrame("b1", listOf(first, second))
+        val after = backgroundFrame("b2", listOf(second, first))
+        val wanted = before.formatted.element(2)!!.fullText
+        assertNotEquals(wanted, before.formatted.element(3)!!.fullText)
+        assertEquals(before.formatted.element(2)!!.label, before.formatted.element(3)!!.label)
+        assertTrue(PhoneSelector.resolve(PlanSelector.Literal(text = before.formatted.element(2)!!.label),
+            before.formatted) is SelectorResolution.Ambiguous)
+        val host = Host(before).apply { nextFrames += after }
+        val plan = PhonePlan(listOf(PlanStep(PlanAction.Tap(PlanSelector.Literal(text = "Sort"))),
+            PlanStep(PlanAction.Tap(PlanSelector.Id("b1", 2)))), PhoneScreen.BACKGROUND)
+        val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now })
+        val selected = after.formatted.element(checkNotNull(host.targets.last()))!!
+        val diagnostic = "outcome=${result.outcome}, targets=${host.targets}, wanted=$wanted, selected=${selected.fullText}, " +
+            "resolved=${result.steps.last().resolved}"
+        assertEquals(diagnostic, PlanOutcome.DONE, result.outcome)
+        assertEquals(diagnostic, 2, host.actions.size)
+        assertEquals(diagnostic, 1, host.observes)
+        assertEquals(diagnostic, listOf(0), host.referenceActionCounts)
+        assertEquals(diagnostic, wanted, selected.fullText)
+        assertEquals(diagnostic, 3, selected.id)
+        val serialized = checkNotNull(result.steps.last().resolved).toJson()
+        assertEquals(wanted, serialized["text"])
+        assertTrue(serialized.keys.all { it in setOf("text", "desc", "view_id", "role", "in", "index") })
+    }
+
+    @Test fun anOldBackgroundWireLiteralStillFindsTheVisibleRowAndCannotProveGone() {
+        val current = backgroundFrame("b1", listOf("x".repeat(47) + "1234567890123", "Other row"))
+        val wire = current.formatted.element(2)!!.fullText
+        val document = Json.write(mapOf("screen" to "background", "steps" to listOf(mapOf(
+            "do" to "tap", "on" to mapOf("text" to wire, "view_id" to "example.app:id/row", "role" to "button")))))
+        val selector = (PhonePlanParser.parse(document).steps.single().action as PlanAction.Tap).on as PlanSelector.Literal
+        val resolved = PhoneSelector.resolve(selector, current.formatted)
+        val gone = RuntimeConditions.check(PlanCondition.Gone(selector), current, null)
+        val diagnostic = "wire=$wire, displayed=${current.formatted.element(2)!!.label}, resolution=$resolved, gone=$gone"
+        assertTrue(current.complete)
+        assertEquals(wire, selector.text)
+        assertNotEquals(wire, current.formatted.element(2)!!.label)
+        assertTrue(diagnostic, resolved is SelectorResolution.Found)
+        assertEquals(2, (resolved as SelectorResolution.Found).element.id)
+        assertEquals(diagnostic, ConditionCheck.Pending, gone)
+    }
+
+    @Test fun collidingBackgroundDisplayNamesKeepAmbiguityAndAllLiteralFilters() {
+        val current = backgroundFrame("b1", listOf("x".repeat(47) + "1234567890123", "x".repeat(47) + "1234567890124"))
+        val selector = PlanSelector.Literal(text = current.formatted.element(2)!!.label,
+            role = "button", viewId = "example.app:id/row", within = PlanSelector.Literal(text = "Rows"))
+        val result = PhoneSelector.resolve(selector, current.formatted) as SelectorResolution.Ambiguous
+        assertEquals(listOf(2, 3), result.candidates.map { it.id })
+        for (wrong in listOf(selector.copy(role = "heading"), selector.copy(desc = "unknown"),
+            selector.copy(viewId = "example.app:id/other"), selector.copy(within = PlanSelector.Literal(text = "Missing")))) {
+            assertSame(SelectorResolution.NotFound, PhoneSelector.resolve(wrong, current.formatted))
+        }
+    }
+
+    @Test fun mainScreenFullTextDoesNotBecomeAnAlternativeName() {
+        val current = frame(nodes = listOf(UiNode(className = "android.widget.EditText", hint = "Search",
+            text = "kept value", editable = true, bounds = Box(0, 100, 300, 150))))
+        val element = current.formatted.elements.single()
+        assertNotEquals(element.label, element.fullText)
+        assertTrue(PhoneSelector.resolve(PlanSelector.Literal(text = element.label), current.formatted) is SelectorResolution.Found)
+        assertSame(SelectorResolution.NotFound, PhoneSelector.resolve(PlanSelector.Literal(text = element.fullText), current.formatted))
+    }
+
+    private fun backgroundFrame(id: String, rawRows: List<String>): RuntimeFrame {
+        val elements = listOf(Element(1, "列表", "Rows", Region.MIDDLE, isScrollable = true,
+            bounds = ElementBounds(0, 80, 400, 300), packageName = "example.app")) +
+            rawRows.mapIndexed { index, raw -> Element(index + 2, "按钮",
+                BackgroundTree.label(raw, "", filled = false, password = false, secret = false), Region.MIDDLE, indent = 1,
+                viewId = "example.app:id/row", bounds = ElementBounds(0, 100 + index * 60, 400, 150 + index * 60),
+                packageName = "example.app") } + listOf(
+                Element(4, "按钮", "Sort", Region.MIDDLE, bounds = ElementBounds(0, 400, 400, 450), packageName = "example.app"),
+                Element(5, "文本", "Other 5", Region.MIDDLE, bounds = ElementBounds(0, 500, 400, 550), packageName = "example.app"),
+                Element(6, "文本", "Other 6", Region.MIDDLE, bounds = ElementBounds(0, 600, 400, 650), packageName = "example.app"))
+        val text = BackgroundTree.render(id, "Example", true, false, elements,
+            background = true, poorTree = false, overflow = 0, detailed = true, treeComplete = true)
+        return BackgroundRuntime.frame(ScreenSnapshot(id, text, "Example", "example.app"), elements.map {
+            BackgroundRuntime.Fact(it, clickable = it.role == "按钮", longClickable = false, focused = false)
+        }, complete = true, hidden = 0, portrait = true, keyboardUp = false)
+    }
 
     @Test fun dispatchExpectationUsesTheActionCaptureWithoutAnotherReadOrWait() {
         val expected = PlanCondition.Exists(PlanSelector.Literal(text = "marker"))
