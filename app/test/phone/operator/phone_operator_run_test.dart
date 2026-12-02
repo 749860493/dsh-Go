@@ -78,7 +78,7 @@ void main() {
           'expect':
               expectation ??
               {
-                'gone': {'text': 'Draft', if (index != null) 'index': index},
+                  'gone': {'text': 'Draft', 'index': ?index},
               },
         }),
         PhoneOperatorScreen(source),
