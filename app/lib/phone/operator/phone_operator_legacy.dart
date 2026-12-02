@@ -186,7 +186,9 @@ class PhoneOperatorLegacy {
         final inputs = before.elements.where((e) => e.role == '输入框');
         final focused = inputs.where((e) => e.focused).toList();
         // Unescaped quotes can leave the native focus state in an input's unparsed label.
+        // A compact background receipt can omit inputs without an incomplete-tree marker.
         if (json['optional'] == true &&
+            !background &&
             focused.isEmpty &&
             !before.partial &&
             !inputs.any((e) => e.value == null && e.label.contains('已聚焦'))) {

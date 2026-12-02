@@ -371,12 +371,22 @@ void main() {
 
   test('optional targetless type skips only a known absence of focus', () async {
     final unfocused = page('s1', '  [1] 按钮 Next', 1);
+    // Actual BackgroundTree compact output for both a complete scan and a partial scan.
+    const background =
+        '屏幕 b2 · 后台屏 · Demo · 竖屏 · 键盘收起 · 共 5 项\n'
+        '中部\n'
+        '  [1] 按钮 Item 1\n'
+        '  [2] 按钮 Item 2\n'
+        '  [3] 按钮 Item 3\n'
+        '  [4] 按钮 Item 4\n'
+        '  [5] 按钮 Item 5';
     final partial = '$unfocused\n提示：部分窗口或元素读不到，当前观测不完整。';
     final multiple = page('s1', '  [1] 输入框 One "a" 已聚焦\n  [2] 输入框 Two "b" 已聚焦', 2);
     final quotedValue = page('s1', '  [1] 输入框 Field "said "yes"" 已聚焦', 1);
     final literalValue = page('s1', '  [1] 输入框 Field "literal 已聚焦"', 1);
     for (final (screen, optional, outcome) in [
       (unfocused, true, PhoneOperatorOutcome.skipped),
+      (background, true, PhoneOperatorOutcome.unknown),
       (unfocused, false, PhoneOperatorOutcome.unknown),
       (partial, true, PhoneOperatorOutcome.unknown),
       (multiple, true, PhoneOperatorOutcome.unknown),
