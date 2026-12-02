@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
+import java.nio.file.DirectoryIteratorException
 import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -490,6 +491,8 @@ internal class PhoneSkillStore(
             } catch (_: IOException) {
                 // Cleanup must not report a committed restore as failed. Later ordinary
                 // publications can prune these extra mirrors after the obstacle is removed.
+            } catch (_: DirectoryIteratorException) {
+                // Directory iteration wraps its I/O failures; defer this cleanup too.
             }
         }
         return true
