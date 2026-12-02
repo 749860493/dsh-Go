@@ -4,6 +4,8 @@
 
 [Per-scenario causes and the expanded-script replay](plan-roundtrips.en.md)
 
+The numbers and 47-test validation below belong to the fixed historical a76 version; read its resources from the [36f29cb0 snapshot](https://github.com/ccch1mneyyy/dsh-Go/tree/36f29cb01f205705782def92090e0e53e57e4e60/app/android/app/src/test/resources/phone). The [grouping report](plan-roundtrips.en.md) contains the fresh three-route replay on current main.
+
 This comparison runs the same 25 tasks through the same production `PhoneCore`, `PhoneInterpreter`, waiter and device fixture. Only the fake model's request strategy changes. One `run` request can contain several actions, and the model counter increments at the actual request generation entry point. Reported `model_calls` values are never assigned in advance or rewritten.
 
 After `run` merged into main `a76cbcdc8fe82133811e5fe99ede57ad6edaa1a8`, its actual production sources were compiled again and both request strategies executed all 25 scenarios. The three requested columns and all 14 metrics below come from this new execution. Both summary files happen to match the earlier fixed-e042 results byte-for-byte; historical tables did not substitute for this run. Every compiled production input matches that main commit exactly, using the same request controller and device fixtures.
