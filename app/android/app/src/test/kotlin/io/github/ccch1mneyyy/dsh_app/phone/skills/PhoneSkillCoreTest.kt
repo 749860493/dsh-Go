@@ -496,7 +496,9 @@ class PhoneSkillCoreTest {
                     assertTrue(replayResult.steps.all { it.completed && !it.skipped })
                     assertEquals(PlanCondition.TextEquals(PlanSelector.Literal(viewId = queryId), newInput),
                         replayResult.steps.first().satisfiedExpect)
-                    assertEquals(detailExpected, replayResult.steps.last().satisfiedExpect)
+                    assertEquals(PlanCondition.AllOf(listOf(detailExpected,
+                        PlanCondition.Exists(PlanSelector.Literal(text = "Result details", viewId = detailId, role = "text")))),
+                        replayResult.steps.last().satisfiedExpect)
                     replayDevice.assertFinished() // DeviceTransition also checks the actual Type.text, not only the post-frame.
                     assertEquals(3, replayDevice.actions)
                     assertEquals(2, nativeCalls) // Native plan calls, not provider/model round trips.
@@ -587,7 +589,9 @@ class PhoneSkillCoreTest {
             f.runs.start(nextOwner, "chat", "repaired-replay")
             val replayed = f.invoke(mapOf("skill" to f.saved.document.name), nextOwner)
             assertEquals(PlanOutcome.DONE, replayed.outcome)
-            assertEquals(PlanCondition.Exists(PlanSelector.Literal(viewId = f.id("Complete"))),
+            assertEquals(PlanCondition.AllOf(listOf(
+                PlanCondition.Exists(PlanSelector.Literal(viewId = f.id("Complete"))),
+                PlanCondition.Exists(PlanSelector.Literal(text = "Complete", viewId = f.id("Complete"), role = "button")))),
                 replayed.steps.last().satisfiedExpect)
             f.worker.drained()
             f.device.assertFinished()
