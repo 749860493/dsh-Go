@@ -178,7 +178,7 @@ object BackgroundTree {
         val totalOverflow = overflow?.toLong()?.plus(omittedByHost)
         // The scan and serialization prefix describe this observation independently.
         // l10n:keep-begin bounded observation facts for the model and legacy consumer
-        if (background && !detailed) {
+        if (background) {
             val scan = when (treeComplete) {
                 true -> "树扫描完整"
                 false -> "树扫描未完整"
@@ -191,9 +191,10 @@ object BackgroundTree {
                 else -> "已读元素全列出"
             }
             lines.add("（$scan；$omitted）")
-        } else if (totalOverflow != null && totalOverflow > 0) {
+        }
+        if (totalOverflow != null && totalOverflow > 0) {
             if (detailed) lines.add("（本次已读取的元素中另有 $totalOverflow 项未列出；未列出的元素没有可用编号）")
-            else lines.add("  …另有 $totalOverflow 项，用 collect 或 scroll")
+            else if (!background) lines.add("  …另有 $totalOverflow 项，用 collect 或 scroll")
         }
         // l10n:keep-end
         // This is the bounded accessibility scan, never a claim about all app/web content.
