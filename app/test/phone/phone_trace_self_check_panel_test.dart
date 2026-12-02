@@ -149,6 +149,8 @@ void main() {
       expect(cancelled, hasLength(2));
       if (pendingRead) firstRead.complete(report());
       await tester.pumpWidget(const SizedBox.shrink());
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pump();
     });
