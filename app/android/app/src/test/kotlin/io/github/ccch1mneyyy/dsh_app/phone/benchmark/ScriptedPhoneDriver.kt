@@ -106,10 +106,23 @@ internal class ScriptedPhoneDriver(
         return result.value
     }
 
+    private fun format(id: String, frame: DeviceFrame, detail: Boolean = false,
+                       previousKeys: Set<String>? = null): FormattedScreen {
+        val formatted = ScreenFormat.format(ScreenInput(id, DeviceFrame.LABEL, DeviceFrame.PACKAGE,
+            400, 800, frame.keyboard, frame.windows, detail, previousKeys = previousKeys))
+        if (screen != PhoneScreen.BACKGROUND) return formatted
+        // BackgroundTree retains spaced header separators and the background marker.
+        // Only this header follows that contract; the fixture's body remains ScreenFormat output.
+        val header = formatted.text.substringBefore('\n').replace("·", " · ")
+            .replaceFirst("屏幕 $id", "屏幕 $id · 后台屏")
+        val text = header + formatted.text.substringAfter('\n', "").let { if (it.isEmpty()) "" else "\n$it" }
+        return FormattedScreen(text, formatted.elements, formatted.textNodes, formatted.poorTree,
+            formatted.keys, formatted.hidden)
+    }
+
     private fun publish(frame: DeviceFrame, detail: Boolean = false): Published {
         val id = "${screen.prefix}${++serial}"
-        val formatted = ScreenFormat.format(ScreenInput(id, DeviceFrame.LABEL, DeviceFrame.PACKAGE,
-            400, 800, frame.keyboard, frame.windows, detail, previousKeys = latest?.formatted?.keys))
+        val formatted = format(id, frame, detail, latest?.formatted?.keys)
         return Published(id, formatted, frame).also { latest = it }
     }
 
@@ -132,8 +145,7 @@ internal class ScriptedPhoneDriver(
     /** A private condition/baseline frame uses the captured tree without publishing an id. */
     private fun runtimeCapture(captured: DeviceFrame): RuntimeFrame {
         val id = "${screen.prefix}0"
-        val formatted = ScreenFormat.format(ScreenInput(id, DeviceFrame.LABEL, DeviceFrame.PACKAGE,
-            400, 800, captured.keyboard, captured.windows))
+        val formatted = format(id, captured)
         return runtimeFrame(Published(id, formatted, captured))
     }
 
