@@ -3,6 +3,8 @@ package io.github.ccch1mneyyy.dsh_app.phone
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 import io.github.ccch1mneyyy.dsh_app.phone.skills.*
+import io.github.ccch1mneyyy.dsh_app.phone.trace.PhoneTrace
+import io.github.ccch1mneyyy.dsh_app.phone.trace.PhoneTraceStore
 import java.io.File
 import java.time.ZoneId
 import java.util.concurrent.CompletableFuture
@@ -12,6 +14,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
 import org.junit.Assert.*
 import org.junit.Rule
 import org.junit.Test
@@ -22,12 +25,21 @@ class PhonePlanLifecycleTest {
     @get:Rule val folder = TemporaryFolder()
     private data class Recorded(val owner: PhoneTasks.Owner, val plan: PhonePlan, val result: PhonePlanResult,
                                 val start: Int?, val end: Int?)
-    private class Fixture : AutoCloseable {
+    private class Fixture(recordCalls: Boolean = false) : AutoCloseable {
         val time = AtomicLong(1_000)
+        val clockLock = Any()
+        fun now(): Long = synchronized(clockLock) { time.get() }
         private val ids = AtomicLong()
         private val captures = AtomicLong()
         val trace = PhoneTaskTrace()
-        val worker = SerialWorker("plan-lifecycle", time::get) { false }
+        private val encodedCalls = AtomicReference<String?>()
+        val callStore = PhoneTraceStore(encodedCalls::get, { encodedCalls.set(it); true })
+        val callStored = CountDownLatch(1)
+        private val callTrace = if (recordCalls) PhoneTrace(::now, {
+            check(callStore.append(it))
+            callStored.countDown()
+        }) else null
+        val worker = SerialWorker("plan-lifecycle", ::now) { false }
         val pool = Executors.newCachedThreadPool()
         val finished = CopyOnWriteArrayList<PhonePlanResult>()
         val recorded = CopyOnWriteArrayList<Recorded>()
@@ -46,6 +58,7 @@ class PhonePlanLifecycleTest {
             return PhonePlan(listOf(PlanStep(action)), screen).attachInvocation(invocation)
         }
         private fun core(tasks: PhoneTasks): PhoneCore {
+            callTrace?.let { recorder -> tasks.addListener { recorder.state(tasks, it) } }
             val ledger = PhoneTaskObservations(tasks)
             val drivers = PhoneScreen.entries.associateWith { screen -> object : PhoneDriver {
                 override val screen = screen
@@ -95,7 +108,7 @@ class PhonePlanLifecycleTest {
                 override fun backgroundUnavailable() = "unavailable"
                 override fun notifyFix(kind: String) {}
                 override fun zone() = ZoneId.of("UTC")
-                override fun nowMs() = time.get()
+                override fun nowMs() = now()
                 override fun resolvePlanSkill(name: String, params: Map<String, Any?>, owner: PhoneTasks.Owner): Either<String, PhonePlan> {
                     resolved.incrementAndGet()
                     return resolve(owner)
@@ -123,11 +136,12 @@ class PhonePlanLifecycleTest {
                 }
             }, tasks, ActionLog(), worker, skillTrace = trace)
         }
-        val tasks = PhoneTasks(clock = time::get, idSource = ids::incrementAndGet)
+        val tasks = PhoneTasks(clock = ::now, idSource = ids::incrementAndGet)
         val core = core(tasks)
-        val sessions = PhoneTaskSessions(time::get, ids::incrementAndGet, { task, _ -> core(task) }, tasks, core,
+        val sessions = PhoneTaskSessions(::now, ids::incrementAndGet, { task, _ -> core(task) }, tasks, core,
             { changed() }, startSkillScope = { owner, _, _ -> trace.start(owner); 0L },
-            prepareBackground = { _, _ -> backgroundFailure })
+            completeSkillScope = { _, _, _ -> recordCalls },
+            prepareBackground = { _, _ -> backgroundFailure }, trace = callTrace)
         fun admission(session: String) = sessions.admit(PhoneCaller(session, "run", "call", runLifecycle = 1))
         fun run(session: String) = sessions.run(admission(session), PhoneToolCatalog.RUN, mapOf("skill" to "phone-test"))
         fun task(session: String) = sessions.all().single { it.sessionId == session }
@@ -344,6 +358,123 @@ class PhonePlanLifecycleTest {
                 assertEquals(listOf(PlanOutcome.TIMEOUT), f.finished.map { it.outcome })
                 assertEquals(1, f.reads.get())
             } finally { release.countDown() }
+        }
+    }
+
+    private enum class Interruption { DEADLINE, EARLY_EXPIRY, CALLER }
+
+    private fun interruptedAdmissionKeepsItsTerminalUntilDrain(interruption: Interruption) {
+        Fixture(recordCalls = true).use { f ->
+            val entered = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            f.beforeObserve = { entered.countDown(); awaitUninterruptibly(release) }
+            val admission = f.admission("deadline")
+            val task = checkNotNull(admission.task)
+            val returned = AtomicReference<ToolOutput?>()
+            val runner = AtomicReference<Thread?>()
+            val work = PhoneCallWork(
+                {
+                    runner.set(Thread.currentThread())
+                    val output = f.sessions.run(admission, PhoneToolCatalog.RUN, mapOf("skill" to "phone-test"))
+                    returned.set(output)
+                    Json.write(McpServer.toolResult(output))
+                },
+                { f.sessions.remainingMs(admission) },
+                { Json.write(McpServer.toolResult(f.sessions.expire(admission))) },
+            )
+            val response = f.pool.submit<String?> { work.run() }
+            val expiredDeadline = interruption == Interruption.DEADLINE
+            val expected = if (expiredDeadline) PlanOutcome.TIMEOUT else PlanOutcome.STOPPED
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                if (expiredDeadline) synchronized(f.clockLock) {
+                    // Expiry wins before the worker's next budget observation, with one shared clock.
+                    f.time.set(f.sessions.deadlineMs(admission))
+                    val deadline = checkNotNull(work.expire())
+                    assertTrue(deadline, deadline.contains("总期限已到"))
+                } else if (interruption == Interruption.EARLY_EXPIRY) {
+                    // Bridge cancellation uses expire too; its stop flag is not a clock fact.
+                    assertTrue(f.now() < f.sessions.deadlineMs(admission))
+                    f.sessions.expire(admission)
+                    assertEquals(0L, f.sessions.remainingMs(admission))
+                    assertTrue(f.now() < f.sessions.deadlineMs(admission))
+                } else {
+                    assertTrue(f.sessions.remainingMs(admission) > 0)
+                    checkNotNull(runner.get()).interrupt()
+                }
+                val reply = response.get(5, TimeUnit.SECONDS)
+                if (expiredDeadline) assertNull(reply) else assertNotNull(reply)
+                assertEquals(1L, release.count)
+                assertTrue(f.sessions.isBusy(task))
+                assertTrue(task.running)
+                assertFalse(task.resourcesReleased)
+                val native = checkNotNull(returned.get()?.nativePlanResult)
+                assertEquals(expected, native.outcome)
+                assertEquals(1, native.stoppedAt)
+                assertEquals(listOf(expected), f.finished.map { it.outcome })
+                assertSame(native, f.recorded.single().result)
+                assertEquals(1, f.reads.get())
+                assertEquals(0, f.actions.get())
+
+                // A later expiry cannot replace an already committed ordinary stop either.
+                f.time.set(f.sessions.deadlineMs(admission) + 1)
+                assertNull(work.expire())
+                f.sessions.settleEnd(checkNotNull(f.sessions.admitEnd("deadline", "run")))
+                assertTrue(f.sessions.isBusy(task))
+                assertFalse(task.resourcesReleased)
+                assertEquals(1L, f.callStored.count)
+                release.countDown()
+                f.drained(task.tasks)
+                assertTrue(f.callStored.await(5, TimeUnit.SECONDS))
+                assertFalse(f.sessions.isBusy(task))
+                assertTrue(task.resourcesReleased)
+                assertEquals(listOf(expected), f.finished.map { it.outcome })
+                assertSame(native, f.recorded.single().result)
+                val calls = f.callStore.all().single()["calls"] as List<*>
+                assertEquals(if (expiredDeadline) "error" else "stopped", (calls.single() as Map<*, *>)["outcome"])
+                assertNull(work.expire())
+            } finally {
+                release.countDown()
+                f.drained(task.tasks)
+            }
+        }
+    }
+
+    @Test fun admissionDeadlineDuringReadKeepsTimeoutUntilTheOriginalBodyDrains() {
+        interruptedAdmissionKeepsItsTerminalUntilDrain(Interruption.DEADLINE)
+    }
+
+    @Test fun ordinaryCallerInterruptionBeforeDeadlineKeepsStoppedAfterLateDrain() {
+        interruptedAdmissionKeepsItsTerminalUntilDrain(Interruption.CALLER)
+    }
+
+    @Test fun earlyAdmissionExpiryKeepsStoppedUntilAndAfterTheActualDeadline() {
+        interruptedAdmissionKeepsItsTerminalUntilDrain(Interruption.EARLY_EXPIRY)
+    }
+
+    @Test fun anAlreadyDeliveredPlanCannotBeReclassifiedByALateAdmissionDeadline() {
+        Fixture().use { f ->
+            val admission = f.admission("completed")
+            val returned = AtomicReference<ToolOutput?>()
+            val work = PhoneCallWork(
+                {
+                    val output = f.sessions.run(admission, PhoneToolCatalog.RUN, mapOf("skill" to "phone-test"))
+                    returned.set(output)
+                    Json.write(McpServer.toolResult(output))
+                },
+                { f.sessions.remainingMs(admission) },
+                { Json.write(McpServer.toolResult(f.sessions.expire(admission))) },
+            )
+            assertNotNull(work.run())
+            val native = checkNotNull(returned.get()?.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, native.outcome)
+            f.time.set(f.sessions.deadlineMs(admission) + 1)
+            assertNull(work.expire())
+            f.sessions.expire(admission)
+            assertEquals(listOf(PlanOutcome.DONE), f.finished.map { it.outcome })
+            assertSame(native, f.recorded.single().result)
+            assertEquals(1, f.reads.get())
+            assertEquals(0, f.actions.get())
         }
     }
 
