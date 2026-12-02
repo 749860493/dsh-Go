@@ -660,15 +660,25 @@ class PhoneCore(
         var latestShown: ScreenSnapshot? = null
         var latestProgress: RuntimeProgress? = null
         val localHistory = mutableMapOf<Int, List<LocalActionResult>>()
+        val localReceipts = mutableMapOf<Int, PlanStepResult>()
         fun localSteps(steps: List<PlanStepResult>) = steps.map { step ->
-            localHistory[step.step]?.let { step.copy(localActions = it) } ?: step
+            val received = if (!step.completed) localReceipts[step.step] ?: step else step
+            localHistory[step.step]?.let { received.copy(localActions = it) } ?: received
         }
         fun updateProgress(state: RuntimeProgress) {
             latestProgress = state
             progress?.invoke(state.copy(steps = localSteps(state.steps)))
         }
-        fun localCheckpoint(actions: List<LocalActionResult>) {
+        fun localCheckpoint(actions: List<LocalActionResult>, receipt: RuntimeDispatch? = null) {
             val state = latestProgress ?: return
+            // The parent already returned, even if the auxiliary action later loses its receipt.
+            // Unknown total timings/counts and unchecked postconditions remain unknown.
+            if (receipt?.outcome == PlanOutcome.DONE && state.currentStep !in localReceipts) {
+                state.steps.lastOrNull { it.step == state.currentStep && !it.completed }?.let { step ->
+                    localReceipts[state.currentStep] = step.copy(completed = true, output = receipt.output,
+                        targetSensitive = receipt.targetSensitive, inputLabel = receipt.inputLabel)
+                }
+            }
             localHistory[state.currentStep] = actions.toList()
             progress?.invoke(state.copy(steps = localSteps(state.steps)))
         }
@@ -811,7 +821,8 @@ class PhoneCore(
             }
 
             private fun completeLocalWait(driver: PhoneDriver?, initial: RuntimeDispatch, wait: RuntimeWait,
-                                          attempted: MutableSet<List<String?>>, refused: AtomicReference<RuntimeStop?>): RuntimeDispatch {
+                                          attempted: MutableSet<List<String?>>, refused: AtomicReference<RuntimeStop?>,
+                                          acknowledgedAction: Boolean = false): RuntimeDispatch {
                 if (driver == null || initial.outcome != PlanOutcome.DONE) return initial
                 var result = initial
                 val actions = mutableListOf<LocalActionResult>()
@@ -867,7 +878,7 @@ class PhoneCore(
                     val key = localKey(target)
                     attempted += key
                     actions += LocalActionResult(target.label)
-                    localCheckpoint(actions)
+                    localCheckpoint(actions, initial.takeIf { acknowledgedAction })
                     val child = nextWait(automatic = true).copy(stopOnSensitive = true,
                         fullResultScreen = true, localDismissAction = true)
                     returnedCollectionPolicy = null
@@ -996,7 +1007,8 @@ class PhoneCore(
                         waitEventCount = observed.waitEventCount, treeNodeVisits = observed.treeNodeVisits,
                         targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null && inputReadable },
                         yieldedForLocalAction = observed.yieldedForLocalAction)
-                    val completed = preserveReceipt(initial, completeLocalWait(driver, initial, request, attempted, refused))
+                    val completed = preserveReceipt(initial, completeLocalWait(driver, initial, request, attempted, refused,
+                        acknowledgedAction = true))
                     if (completed.localActions.isNotEmpty() || completed.outcome != initial.outcome) lastOut = checkNotNull(lastOut).copy(
                         text = listOf(completed.message ?: out.text,
                             localActionSummary(completed.localActions)).filter { it.isNotEmpty() }.joinToString("\n"),
@@ -1019,7 +1031,8 @@ class PhoneCore(
                     observed.waitEventCount, observed.treeNodeVisits,
                     targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null && inputReadable && !sensitiveResult },
                     yieldedForLocalAction = observed.yieldedForLocalAction)
-                val completed = preserveReceipt(initial, completeLocalWait(driver, initial, request, attempted, refused))
+                val completed = preserveReceipt(initial, completeLocalWait(driver, initial, request, attempted, refused,
+                    acknowledgedAction = true))
                 if (call.name != PhoneToolCatalog.RUN && completed.localActions.isNotEmpty()) {
                     lastOut = out.copy(text = listOf(completed.message ?: out.text, localActionSummary(completed.localActions)).joinToString("\n"),
                         error = completed.outcome != PlanOutcome.DONE, screen = latestShown,

@@ -629,6 +629,8 @@ class BackgroundDisplay internal constructor(
         val request = Bundle().apply {
             if (after.requested) putInt(Proto.AFTER_LOCAL_VISUAL, 1)
             putString(Proto.OP, Proto.OP_COORDINATE)
+            if (collecting.get() != true && runtimeWaits.current()?.request?.onLocalAction != null)
+                putBoolean(Proto.DETAIL, true)
             putString(Proto.OWNER, ownerToken)
             putTarget(this, target)
             putInt(Proto.BACKGROUND_COORDINATES, 1)
