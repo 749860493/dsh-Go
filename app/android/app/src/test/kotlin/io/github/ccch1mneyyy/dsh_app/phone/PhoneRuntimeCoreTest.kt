@@ -51,6 +51,7 @@ class PhoneRuntimeCoreTest {
             var secureCollect = false
             var collectPackage: String? = null
             var collectSources: Set<String> = emptySet()
+            var collectItems = listOf("row one", "row two")
             val collectRequests = mutableListOf<Triple<Int, Int, String?>>()
             var afterCollect: () -> Unit = {}
             var resolvedTarget: (TargetInfo) -> TargetInfo = { it }
@@ -133,11 +134,12 @@ class PhoneRuntimeCoreTest {
             }
             override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?): CollectResult {
                 collectRequests += Triple(listElementId, maxPages, until)
+                val items = collectItems
                 collectStop?.let { waiting.current()?.recordStop(it) }
                 collectPackage?.let { packageName = it }
                 val snapshot = publish().copy(secure = secureCollect)
                 afterCollect()
-                return CollectResult(listOf("row one", "row two"), 1, "end", snapshot, readPackages = collectSources)
+                return CollectResult(items, 1, "end", snapshot, readPackages = collectSources)
             }
         }
         val core = PhoneCore(object : PhoneEnv {
@@ -191,6 +193,13 @@ class PhoneRuntimeCoreTest {
 
     private fun tap(text: String, vararg extra: Pair<String, Any?>) = mapOf("do" to "tap", "on" to mapOf("text" to text)) + extra
     private fun steps(result: Map<*, *>) = (result["steps"] as List<*>).map { it as Map<*, *> }
+
+    private fun mcpText(output: ToolOutput): String {
+        val wire = Json.parseStrict(Json.write(McpServer.toolResult(output))) as Map<*, *>
+        val text = ((wire["content"] as List<*>).single() as Map<*, *>)["text"] as String
+        assertEquals(output.text, text)
+        return text
+    }
 
     @Test fun realCoreRunsConsecutiveLiteralActionsWithSeparateTimingAndNoExtraPostRead() {
         Fixture().use { f ->
@@ -590,7 +599,7 @@ class PhoneRuntimeCoreTest {
             assertEquals("sensitive", result["outcome"])
             assertNotNull(result["screen"])
             assertNull(steps(result).single()["output"])
-            assertFalse(f.lastOutput!!.text.contains("row one"))
+            assertFalse(mcpText(checkNotNull(f.lastOutput)).contains("row one"))
             if (secure) assertFalse((result["screen"] as String).contains("条目"))
         }
     }
@@ -616,7 +625,8 @@ class PhoneRuntimeCoreTest {
                     assertEquals(listOf("read", "collect"), result.steps.map { it.action })
                     assertTrue(result.steps.all { it.completed })
                     assertEquals(directBody, result.steps.last().output)
-                    assertFalse(out.text.contains("row one")) // Collection body keeps its native result contract.
+                    assertTrue(out.text, out.text.contains(checkNotNull(directBody)))
+                    assertTrue(mcpText(out).contains(checkNotNull(directBody)))
                 } else {
                     f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to false))
                     val out = f.core.call(PhoneToolCatalog.COLLECT,
@@ -630,6 +640,49 @@ class PhoneRuntimeCoreTest {
                 assertTrue(f.prompts.isEmpty())
                 assertTrue(f.actions.isEmpty())
             }
+        }
+    }
+
+    @Test fun multipleCollectionBodiesRemainPublicWhenALaterTargetIsMissing() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            f.main.collectItems = listOf("first page \"quoted\"\ncontinued")
+            f.main.afterCollect = { f.main.collectItems = listOf("second page \\ slash") }
+            val result = f.run(mapOf("do" to "collect", "on" to mapOf("role" to "list")),
+                mapOf("do" to "collect", "on" to mapOf("role" to "list")), tap("Missing"))
+            assertEquals("not_found", result["outcome"])
+            val output = checkNotNull(f.lastOutput)
+            val bodies = checkNotNull(output.nativePlanResult).steps.mapNotNull { it.output }
+            assertEquals(2, bodies.size)
+            assertTrue(bodies[0].contains("first page \"quoted\"\ncontinued"))
+            assertTrue(bodies[1].contains("second page \\ slash"))
+            val model = Json.parseStrict(mcpText(output)) as Map<*, *>
+            val message = model["message"] as String
+            var after = 0
+            for (body in bodies) {
+                val found = message.indexOf(body, after)
+                assertTrue(message, found >= 0)
+                after = found + body.length
+            }
+            assertFalse(model.containsKey("steps"))
+            assertEquals(2, f.main.collectRequests.size)
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
+    @Test fun collectionBodyIsNotDuplicatedWhenItIsAlsoTheFailedExpectationMessage() {
+        Fixture().use { f ->
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            val result = f.run(mapOf("do" to "collect", "on" to mapOf("role" to "list"),
+                "expect" to mapOf("exists" to mapOf("text" to "Missing"))))
+            assertEquals("expect_failed", result["outcome"])
+            val output = checkNotNull(f.lastOutput)
+            val body = checkNotNull(output.nativePlanResult).steps.single().output
+            assertNotNull(body)
+            val model = Json.parseStrict(mcpText(output)) as Map<*, *>
+            assertEquals(body, model["message"])
         }
     }
 
@@ -672,7 +725,7 @@ class PhoneRuntimeCoreTest {
             assertEquals("denied", result["outcome"])
             assertEquals(listOf(Triple(1, 10, "row two")), f.main.collectRequests)
             assertNull(steps(result).last()["output"])
-            assertFalse(f.lastOutput!!.text.contains("row one"))
+            assertFalse(mcpText(checkNotNull(f.lastOutput)).contains("row one"))
             assertTrue(f.actions.isEmpty())
         }
     }
@@ -710,7 +763,7 @@ class PhoneRuntimeCoreTest {
             val result = f.run(mapOf("do" to "collect", "on" to mapOf("role" to "列表")), mapOf("do" to "key", "key" to "back"))
             assertEquals("denied", result["outcome"])
             assertNull(steps(result).first()["output"])
-            assertFalse(f.lastOutput!!.text.contains("row one"))
+            assertFalse(mcpText(checkNotNull(f.lastOutput)).contains("row one"))
         }
     }
 
@@ -727,7 +780,7 @@ class PhoneRuntimeCoreTest {
             assertEquals("expect_failed", result["outcome"])
             assertNull(steps(result).single()["output"])
             assertFalse((result["message"] as String).contains("row one"))
-            assertFalse(f.lastOutput!!.text.contains("row one"))
+            assertFalse(mcpText(checkNotNull(f.lastOutput)).contains("row one"))
         }
     }
 
