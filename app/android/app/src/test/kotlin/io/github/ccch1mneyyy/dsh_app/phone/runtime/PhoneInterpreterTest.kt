@@ -149,6 +149,8 @@ class PhoneInterpreterTest {
         val serialized = checkNotNull(result.steps.last().resolved).toJson()
         assertEquals(wanted, serialized["text"])
         assertTrue(serialized.keys.all { it in setOf("text", "desc", "view_id", "role", "in", "index") })
+        val roundTrip = PhoneSelector.resolve(parsedLiteral(checkNotNull(result.steps.last().resolved)), before.formatted)
+        assertEquals(2, (roundTrip as SelectorResolution.Found).element.id)
     }
 
     @Test fun anOldBackgroundWireLiteralStillFindsTheVisibleRowAndCannotProveGone() {
@@ -189,6 +191,41 @@ class PhoneInterpreterTest {
         assertSame(SelectorResolution.NotFound, PhoneSelector.resolve(PlanSelector.Literal(text = element.fullText), current.formatted))
     }
 
+    @Test fun backgroundWireOrdinalsAndSerializedDisplayOrdinalsKeepTheirOwnPredicates() {
+        val raw = "x".repeat(47) + "1234567890123"
+        val short = BackgroundTree.cap(BackgroundTree.label(raw, "", filled = false, password = false, secret = false))
+        val before = backgroundFrame("b1", listOf(short, raw, short))
+        val after = backgroundFrame("b2", listOf(short, short, raw))
+        val bound = checkNotNull(PhoneSelector.bind(PlanSelector.Id("b1", 4), "b1", before.formatted))
+        val roundTrip = PhoneSelector.resolve(parsedLiteral(bound), before.formatted) as SelectorResolution.Found
+        assertEquals(4, roundTrip.element.id)
+        val selected = PhoneSelector.resolve(bound, after.formatted) as SelectorResolution.Found
+        assertEquals("bound=$bound, selected=${selected.element.fullText}", short, selected.element.fullText)
+        assertEquals(3, selected.element.id)
+    }
+
+    @Test fun numberedBackgroundScopesAndSatisfiedConditionsKeepPublicLiteralEquality() {
+        val current = backgroundFrame("b1", listOf("One", "Two"))
+        val scoped = PhoneSelector.resolve(PlanSelector.Literal(text = "One", within = PlanSelector.Id("b1", 1)),
+            current.formatted, "b1") as SelectorResolution.Found
+        assertEquals(parsedLiteral(scoped.resolved), scoped.resolved)
+        val plan = PhonePlan(listOf(PlanStep(PlanAction.Wait(PlanCondition.Exists(PlanSelector.Id("b1", 2))),
+            expect = PlanCondition.Exists(PlanSelector.Id("b1", 3)))), PhoneScreen.BACKGROUND)
+        val host = Host(current)
+        val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now })
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(0, host.actions.size)
+        assertEquals(1, host.observes)
+        for (condition in listOf(result.steps.single().satisfiedExpect, result.steps.single().satisfiedUntil)) {
+            val literal = (condition as PlanCondition.Exists).selector as PlanSelector.Literal
+            assertEquals(parsedLiteral(literal), literal)
+        }
+    }
+
+    private fun parsedLiteral(selector: PlanSelector.Literal): PlanSelector.Literal =
+        (PhonePlanParser.parse(Json.write(mapOf("screen" to "background", "steps" to listOf(mapOf(
+            "do" to "tap", "on" to selector.toJson()))))).steps.single().action as PlanAction.Tap).on as PlanSelector.Literal
+
     private fun backgroundFrame(id: String, rawRows: List<String>): RuntimeFrame {
         val elements = listOf(Element(1, "列表", "Rows", Region.MIDDLE, isScrollable = true,
             bounds = ElementBounds(0, 80, 400, 300), packageName = "example.app")) +
@@ -196,9 +233,9 @@ class PhoneInterpreterTest {
                 BackgroundTree.label(raw, "", filled = false, password = false, secret = false), Region.MIDDLE, indent = 1,
                 viewId = "example.app:id/row", bounds = ElementBounds(0, 100 + index * 60, 400, 150 + index * 60),
                 packageName = "example.app") } + listOf(
-                Element(4, "按钮", "Sort", Region.MIDDLE, bounds = ElementBounds(0, 400, 400, 450), packageName = "example.app"),
-                Element(5, "文本", "Other 5", Region.MIDDLE, bounds = ElementBounds(0, 500, 400, 550), packageName = "example.app"),
-                Element(6, "文本", "Other 6", Region.MIDDLE, bounds = ElementBounds(0, 600, 400, 650), packageName = "example.app"))
+                Element(rawRows.size + 2, "按钮", "Sort", Region.MIDDLE, bounds = ElementBounds(0, 400, 400, 450), packageName = "example.app"),
+                Element(rawRows.size + 3, "文本", "Other 5", Region.MIDDLE, bounds = ElementBounds(0, 500, 400, 550), packageName = "example.app"),
+                Element(rawRows.size + 4, "文本", "Other 6", Region.MIDDLE, bounds = ElementBounds(0, 600, 400, 650), packageName = "example.app"))
         val text = BackgroundTree.render(id, "Example", true, false, elements,
             background = true, poorTree = false, overflow = 0, detailed = true, treeComplete = true)
         return BackgroundRuntime.frame(ScreenSnapshot(id, text, "Example", "example.app"), elements.map {
