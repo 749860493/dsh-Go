@@ -2,12 +2,13 @@
 
 [中文](task-benchmark.md) · [Build and reproduce](../../tooling/phone_task_benchmark/README.en.md) · [Original two routes](plan-benchmark.en.md) · [Raw scenario table](task-benchmark.tsv)
 
-This experiment freshly builds the production sources from fast integration
-`db306b2bc0be8bdf62d891755c71bba0cb2bcc84` combined with main
-`4d270952a6ba999fc43a1a83ed97ebd6cb0bffa6`, then executes the same 25 scenarios on
-three routes. These are desktop observations at that fixed integration version.
-Later fast changes or a main merge require a new execution. The run column keeps
-the original conservative grouping, without mixing in the separate read-batching policy.
+This run uses actual main `7dfb3a2d485705118cdbc0d08d26016d77d1ab3c` after the
+fast lane merged. Its phone production sources are byte-identical to merge commit
+`2301d3a6848e6acd1d53065195f27724dca65391`. All three routes execute the same 25
+scenarios again; no old integration measurements are relabeled. The shared fixture
+honors full-screen results and the real RuntimeWait condition callbacks. The run
+column retains conservative grouping, separately from the read-batching policy.
+The `db306b2` integration observations in version `150cb7a` remain historical data.
 
 All 25 scenarios actually attempt task. Twenty-four satisfy the original action,
 consent/refusal, human-flow, and final assertions. The verification-code scenario
@@ -19,12 +20,12 @@ verified 24-scenario subset are therefore reported separately.
 
 | Set / route | Cases | Main requests | Fast requests | Main text UTF-16 | Fast observations UTF-16 | Logical ms |
 |---|---:|---:|---:|---:|---:|---:|
-| All / individual | 25 | 58 | 0 | 10917 | 0 | 26355 |
-| All / conservative run | 25 | 52 | 0 | 9661 | 0 | 25180 |
-| All / task-first, including fallback and limitation | 25 | 36 | 47 | 7126 | 12464 | 28720 |
-| Verified / individual | 24 | 55 | 0 | 10456 | 0 | 25040 |
-| Verified / conservative run | 24 | 49 | 0 | 9200 | 0 | 23865 |
-| Verified / task-first, including fallback | 24 | 35 | 46 | 6597 | 12267 | 28310 |
+| All / individual | 25 | 58 | 0 | 10513 | 0 | 26355 |
+| All / conservative run | 25 | 52 | 0 | 9383 | 0 | 25180 |
+| All / task-first, including fallback and limitation | 25 | 36 | 47 | 7064 | 11990 | 28690 |
+| Verified / individual | 24 | 55 | 0 | 10068 | 0 | 25040 |
+| Verified / conservative run | 24 | 49 | 0 | 8938 | 0 | 23865 |
+| Verified / task-first, including fallback | 24 | 35 | 46 | 6538 | 11801 | 28280 |
 
 Fewer main requests come with actual additional fast requests and observations.
 For these fixed model delays and device events, the verified set takes more logical
@@ -56,17 +57,17 @@ provider or device speeds.
 |---|---:|---:|---:|---:|---:|
 | Main thinking | 11300 | 10100 | 8200 | -3100 | -1900 |
 | Fast thinking | 0 | 0 | 9500 | +9500 | +9500 |
-| Device captures | 805 | 830 | 940 | +135 | +110 |
+| Device captures | 805 | 830 | 910 | +105 | +80 |
 | Action dispatch | 560 | 560 | 560 | 0 | 0 |
 | Device waiting | 9575 | 9575 | 6310 | -3265 | -3265 |
 | Consent and human waiting | 2800 | 2800 | 2800 | 0 | 0 |
 | Unallocated | 0 | 0 | 0 | 0 | 0 |
-| Total | 25040 | 23865 | 28310 | +3270 | +4445 |
+| Total | 25040 | 23865 | 28280 | +3240 | +4415 |
 
 The differences reconcile exactly for this executed trajectory:
 
-- task − individual: `+6400 (main + fast thinking) +135 (capture) −3265 (device wait) = +3270 ms`.
-- task − run: `+7600 (main + fast thinking) +110 (capture) −3265 (device wait) = +4445 ms`.
+- task − individual: `+6400 (main + fast thinking) +105 (capture) −3265 (device wait) = +3240 ms`.
+- task − run: `+7600 (main + fast thinking) +80 (capture) −3265 (device wait) = +4415 ms`.
 
 Dispatch and human time are unchanged; unallocated time is zero. Less waiting is
 not evidence of a waiter optimization. The asynchronous device continues progressing
@@ -113,40 +114,52 @@ but is excluded from the verified set.
 
 | Scenario | Verified | Individual main | run main | Task main / fast | Individual text | run text | Task main / fast text | Individual ms | run ms | Task ms |
 |---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| background-collect-one | yes | 2 | 2 | 2 / 2 | 303 | 303 | 393 / 677 | 405 | 405 | 820 |
-| background-read | yes | 1 | 1 | 2 / 1 | 190 | 190 | 252 / 190 | 205 | 205 | 610 |
-| cold-start-popup | yes | 3 | 2 | 1 / 4 | 623 | 396 | 122 / 1307 | 2050 | 1855 | 2465 |
-| collect-repeat-stop | yes | 2 | 2 | 1 / 2 | 498 | 498 | 270 / 683 | 2125 | 2125 | 2330 |
-| collect-until | yes | 2 | 2 | 2 / 1 | 678 | 678 | 1012 / 187 | 1325 | 1325 | 1525 |
-| continuous-feed | yes | 2 | 2 | 1 / 2 | 401 | 401 | 83 / 561 | 620 | 620 | 725 |
-| draft-save | yes | 3 | 2 | 1 / 2 | 618 | 378 | 142 / 557 | 1045 | 850 | 845 |
-| duplicate-buttons | yes | 2 | 2 | 1 / 2 | 393 | 393 | 108 / 542 | 625 | 625 | 830 |
-| form-submit | yes | 4 | 2 | 1 / 2 | 738 | 375 | 120 / 558 | 1465 | 1070 | 970 |
-| gate-delete-denied | yes | 2 | 2 | 1 / 1 | 199 | 199 | 413 / 170 | 710 | 710 | 715 |
-| gate-send-denied | yes | 2 | 2 | 1 / 1 | 208 | 208 | 442 / 179 | 810 | 810 | 815 |
-| keyboard-obscures | yes | 4 | 4 | 1 / 2 | 776 | 776 | 107 / 563 | 1650 | 1650 | 1255 |
-| login-code-refused-handoff | no | 3 | 3 | 1 / 1 | 461 | 461 | 529 / 197 | 1315 | 1315 | 410 |
-| login-wall-handoff | yes | 2 | 2 | 3 / 2 | 423 | 423 | 681 / 391 | 1310 | 1310 | 1915 |
-| mid-task-confirmation | yes | 3 | 2 | 1 / 2 | 481 | 298 | 111 / 540 | 1940 | 1745 | 1855 |
-| paged-list | yes | 4 | 4 | 1 / 4 | 829 | 829 | 129 / 1309 | 1465 | 1465 | 1365 |
-| read-order | yes | 1 | 1 | 1 / 1 | 157 | 157 | 90 / 157 | 205 | 205 | 405 |
-| read-shelf | yes | 1 | 1 | 1 / 1 | 190 | 190 | 55 / 190 | 205 | 205 | 405 |
-| search-results | yes | 3 | 2 | 1 / 2 | 620 | 377 | 93 / 559 | 1045 | 850 | 950 |
-| slow-navigation | yes | 3 | 3 | 5 / 3 | 509 | 509 | 840 / 717 | 2930 | 2930 | 3175 |
-| toggle-setting | yes | 2 | 2 | 1 / 2 | 322 | 322 | 88 / 603 | 545 | 545 | 755 |
-| visual-empty-handoff | yes | 2 | 2 | 3 / 2 | 357 | 357 | 668 / 326 | 910 | 910 | 1515 |
-| visual-text-fallback | yes | 1 | 1 | 1 / 1 | 289 | 289 | 172 / 288 | 205 | 205 | 405 |
-| web-filter | yes | 2 | 2 | 1 / 2 | 343 | 343 | 126 / 470 | 625 | 625 | 830 |
-| web-page-two | yes | 2 | 2 | 1 / 2 | 311 | 311 | 80 / 543 | 620 | 620 | 830 |
+| background-collect-one | yes | 2 | 2 | 2 / 2 | 309 | 309 | 399 / 695 | 405 | 405 | 820 |
+| background-read | yes | 1 | 1 | 2 / 1 | 196 | 196 | 258 / 196 | 205 | 205 | 610 |
+| cold-start-popup | yes | 3 | 2 | 1 / 4 | 599 | 380 | 122 / 1251 | 2050 | 1855 | 2465 |
+| collect-repeat-stop | yes | 2 | 2 | 1 / 2 | 482 | 482 | 270 / 659 | 2125 | 2125 | 2330 |
+| collect-until | yes | 2 | 2 | 2 / 1 | 662 | 662 | 1001 / 179 | 1325 | 1325 | 1525 |
+| continuous-feed | yes | 2 | 2 | 1 / 2 | 385 | 385 | 83 / 537 | 620 | 620 | 725 |
+| draft-save | yes | 3 | 2 | 1 / 2 | 594 | 362 | 142 / 533 | 1045 | 850 | 845 |
+| duplicate-buttons | yes | 2 | 2 | 1 / 2 | 377 | 377 | 108 / 518 | 625 | 625 | 830 |
+| form-submit | yes | 4 | 2 | 1 / 2 | 706 | 359 | 120 / 534 | 1465 | 1070 | 965 |
+| gate-delete-denied | yes | 2 | 2 | 1 / 1 | 191 | 191 | 410 / 162 | 710 | 710 | 715 |
+| gate-send-denied | yes | 2 | 2 | 1 / 1 | 200 | 200 | 439 / 171 | 810 | 810 | 815 |
+| keyboard-obscures | yes | 4 | 4 | 1 / 2 | 744 | 744 | 108 / 541 | 1650 | 1650 | 1250 |
+| login-code-refused-handoff | no | 3 | 3 | 1 / 1 | 445 | 445 | 526 / 189 | 1315 | 1315 | 410 |
+| login-wall-handoff | yes | 2 | 2 | 3 / 2 | 407 | 407 | 670 / 375 | 1310 | 1310 | 1915 |
+| mid-task-confirmation | yes | 3 | 2 | 1 / 2 | 457 | 360 | 112 / 518 | 1940 | 1745 | 1845 |
+| paged-list | yes | 4 | 4 | 1 / 4 | 797 | 797 | 129 / 1253 | 1465 | 1465 | 1365 |
+| read-order | yes | 1 | 1 | 1 / 1 | 149 | 149 | 90 / 149 | 205 | 205 | 405 |
+| read-shelf | yes | 1 | 1 | 1 / 1 | 182 | 182 | 55 / 182 | 205 | 205 | 405 |
+| search-results | yes | 3 | 2 | 1 / 2 | 596 | 361 | 93 / 535 | 1045 | 850 | 950 |
+| slow-navigation | yes | 3 | 3 | 5 / 3 | 485 | 485 | 805 / 677 | 2930 | 2930 | 3175 |
+| toggle-setting | yes | 2 | 2 | 1 / 2 | 306 | 306 | 88 / 579 | 545 | 545 | 750 |
+| visual-empty-handoff | yes | 2 | 2 | 3 / 2 | 341 | 341 | 657 / 310 | 910 | 910 | 1515 |
+| visual-text-fallback | yes | 1 | 1 | 1 / 1 | 281 | 281 | 172 / 280 | 205 | 205 | 405 |
+| web-filter | yes | 2 | 2 | 1 / 2 | 327 | 327 | 126 / 446 | 625 | 625 | 830 |
+| web-page-two | yes | 2 | 2 | 1 / 2 | 295 | 295 | 81 / 521 | 620 | 620 | 825 |
 
 ## Reproducibility and provenance
 
-This run uses a fresh complete build of 56 native inputs, including 48 production
-files, without overlay replacements of production classes. Individual/run TSVs from
-the same jar are byte-identical to the prior tables. A second execution of all 25
-task cases reproduces every count, original assertion, capture/wait total, and all
-seven time categories. Process identities and real wall-clock receipts are not
-expected to match byte for byte. The 31 pure-context and 3 process-transport checks
-cover their boundaries, not the complete 25-case route. See the
-[harness instructions](../../tooling/phone_task_benchmark/README.en.md) for commands,
-input manifests, and the reporter.
+The native runtime was first built from 56 inputs, including 48 actual-main
+production files. Only fixture and test classes were subsequently recompiled and
+replaced; existing production classes stayed byte-identical. The new Dart kernel
+uses the same actual-main sources. All three routes, their ledgers, and the persistent
+Loading control were executed again with the same final driver.
+
+The first attempt exposed a synthetic background-header mismatch: it had followed
+the main screen's compact separators, so the production parser rejected the initial
+background observation. The correction changes only the background header to the
+spaced separators and background marker emitted by `BackgroundTree`. Nodes, body,
+IDs, original assertions, and clock behavior remain unchanged. Public snapshots and
+private runtime frames share this formatting outlet. This is not the complete real
+background reader; the tree remains a fixture. The two baseline background bodies
+each gain 14 UTF-16 units, with unchanged time and request counts. The failed first
+attempt remains evidence of the fixture mismatch, not a product background failure.
+
+The separate read-batching policy exposes a slow-navigation intermediate-observation
+issue once complete wait conditions execute. Its correction is separate from this
+table's conservative run column. The 31 pure-context and 3 transport checks cover
+only their own boundaries. See the [harness instructions](../../tooling/phone_task_benchmark/README.en.md)
+for reproduction commands, manifests, and the reporter.
