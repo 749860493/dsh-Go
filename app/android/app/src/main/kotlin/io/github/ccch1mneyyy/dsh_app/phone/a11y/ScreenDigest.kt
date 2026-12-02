@@ -30,7 +30,9 @@ internal object ScreenDigest {
         if (previous.elements.map { it.packageName to it.windowId } != current.elements.map { it.packageName to it.windowId }) return full
         val before = previous.elements.map { it.observationKey }
         val now = current.elements.map { it.observationKey }
-        val changed = now.indices.filter { before[it] != now[it] }
+        val changed = now.indices.filter {
+            before[it] != now[it] || previous.elements[it].sensitiveWord != current.elements[it].sensitiveWord
+        }
         // The text budget may have hidden the only changed element.
         if (changed.isEmpty() && observationChanged) return full
         // l10n:keep agent screen format
