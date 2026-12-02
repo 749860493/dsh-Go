@@ -682,6 +682,7 @@ class PhoneRuntimeCoreTest {
     @Test fun retirementAfterTheFinalSourceCheckKeepsItsPrivateRefusal() {
         for (revoke in listOf(false, true)) Fixture().use { f ->
             var drained = false
+            val originalDenied = f.policies.denyPackages
             f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
                 scrollable = true, bounds = bounds, children = listOf(button("条目"))))
             f.main.collectPackage = "final.app"
@@ -695,7 +696,7 @@ class PhoneRuntimeCoreTest {
                 "expect" to mapOf("exists" to mapOf("text" to "Missing"))))
             val result = checkNotNull(f.lastOutput!!.nativePlanResult)
             assertTrue(drained)
-            assertEquals(if (revoke) listOf("sample.app") else emptyList<String>(), f.policies.denyPackages)
+            assertEquals(if (revoke) listOf("sample.app") else originalDenied, f.policies.denyPackages)
             assertEquals(PlanOutcome.STOPPED, result.outcome)
             assertEquals(revoke, result.sourceReadDenied)
             assertTrue(result.steps.all { it.output == null && it.resolved == null })
