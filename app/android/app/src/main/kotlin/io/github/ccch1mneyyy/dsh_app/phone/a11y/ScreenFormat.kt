@@ -1,15 +1,16 @@
 package io.github.ccch1mneyyy.dsh_app.phone.a11y
 
+import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.SensitiveWords
 
 // The compact screen text the model reads:
 //
-//   屏幕 s7 · 高德地图 · 竖屏 · 键盘收起 · 共 12 项
+//   屏幕 s7 · 高德地图 · 竖屏 · 键盘收起 · 共 12 项（歧义原文加引号）
 //   顶部
 //     [1] 按钮 返回
-//     [2] 输入框 "瑞幸咖啡" 已聚焦
-//   列表 [4] 可下滑
-//     [5] 瑞幸咖啡(科技园店) · 4.6分 · 320m · 营业中
+//     [2] 输入框 "" = "瑞幸咖啡" · 已聚焦
+//   列表 [4] "" · 可下滑
+//     [5] "瑞幸咖啡(科技园店) · 4.6分 · 320m · 营业中"
 //         [6] 按钮 路线   [7] 按钮 电话
 //   底部
 //     [11] 标签 综合排序 · 已选   [12] 标签 距离优先
@@ -17,7 +18,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.SensitiveWords
 // Rules: one element per "interactive or has text" node, layout nodes folded, a
 // clickable row takes the text of its non-interactive descendants (TalkBack's
 // reading unit); text → contentDescription → hint → view-id tail; 60 chars per
-// label, ~3000 per page with "…另有 N 项"; zones 顶部 / 中部 / 底部 by position, one
+// label before quoting ambiguous text as JSON strings, ~3000 per page with "…另有 N 项";
+// zones 顶部 / 中部 / 底部 by position, one
 // indent level per scrollable; `⚠` where SafetyGate will ask, `+` on what is new
 // since the previous snapshot; password contents never rendered. Plain Kotlin.
 
@@ -51,7 +53,7 @@ class ScreenElement(
     val ref: Int,
     val kind: ElementKind,
     val role: String,
-    /** As rendered: masked, ≤ 60 chars. For an input, its name (never its content). */
+    /** Masked, ≤ 60 chars, before display quoting. For an input, its name (never its content). */
     val label: String,
     /** Masked, uncapped (≤ 300): the row with its texts, for collect and the action log. */
     val fullText: String,
@@ -117,6 +119,14 @@ object ScreenFormat {
     private const val ROW_CAP = 64
     private const val MERGE_LABEL = 16
     private const val NEW_RATIO_LIMIT = 0.6
+    // A terminal header marker distinguishes this grammar from old literal quote characters.
+    // l10n:keep model screen format
+    private const val QUOTED_LABELS = "（歧义原文加引号）"
+    // These are the finite role prefixes emitted above a raw label. Include the
+    // parenthesized input description and the legacy consumer's Chinese-role suffix.
+    // l10n:keep model screen format
+    private val rolePrefix = Regex("^(?:输入框\\([^)]*\\)(?: |$)|(?:输入框|列表|按钮|开关|勾选框|单选|滑块|下拉框|链接|标签|文本|标题|图片)(?: |（|$))")
+    private val coordinateSuffix = Regex(" @-?\\d+,-?\\d+$")
 
     // l10n:keep model screen format
     const val POOR_TREE_NOTE = "提示：本页文字很少（游戏、自绘界面常见）。能看图的模型可以 screen 加 image；否则请用户协助。"
@@ -145,7 +155,7 @@ object ScreenFormat {
         if (poor && !input.unreadable) notes += POOR_TREE_NOTE
 
         // Page budget: keep the 底部 zone (navigation) and cut the middle with a hint.
-        val headerLen = 40 + (input.appLabel?.length ?: 0) + notes.sumOf { it.length + 1 }
+        val headerLen = 40 + QUOTED_LABELS.length + (input.appLabel?.length ?: 0) + notes.sumOf { it.length + 1 }
         val lengths = lines.map { it.estimate(input.detail) }
         val total = headerLen + lengths.sum()
         var kept: List<Line> = lines
@@ -190,7 +200,7 @@ object ScreenFormat {
         // l10n:keep model screen format
         val app = clean(input.appLabel) ?: input.packageName ?: "未知应用"
         // l10n:keep model screen format
-        header.append("屏幕 ${input.screenId} · $app · $orientation · $keyboard · 共 $count 项")
+        header.append("屏幕 ${input.screenId} · $app · $orientation · $keyboard · 共 $count 项$QUOTED_LABELS")
         for (note in notes) header.append('\n').append(note)
         // l10n:keep model screen format
         if (count == 0) header.append('\n').append("（没有可读的元素）")
@@ -607,26 +617,30 @@ object ScreenFormat {
         if (item.kind == ElementKind.LIST) {
             // l10n:keep model screen format
             sb.append("列表 [").append(id).append(']')
-            if (item.label.isNotEmpty()) sb.append(' ').append(clip(item.label, LABEL_CAP))
-            if (item.states.isNotEmpty()) sb.append(if (item.label.isNotEmpty()) " · " else " ").append(item.states.joinToString(" · "))
         } else {
             if (isNew) sb.append('+')
             if (item.sensitive != null) sb.append('⚠')
             sb.append('[').append(id).append(']')
             if (item.role.isNotEmpty()) sb.append(' ').append(item.role)
-            val label = clip(item.label, LABEL_CAP)
-            if (label.isNotEmpty()) sb.append(' ').append(label)
-            if (item.kind == ElementKind.INPUT && item.content != null) {
-                sb.append(" \"").append(clip(item.content, LABEL_CAP)).append('"')
-                if (item.states.isNotEmpty()) sb.append(' ').append(item.states.joinToString(" · "))
-            } else if (item.states.isNotEmpty()) {
-                sb.append(if (label.isNotEmpty() || item.role.isNotEmpty()) " · " else " ").append(item.states.joinToString(" · "))
-            }
-            // l10n:keep model screen format
-            if (label.isEmpty() && item.role.isNotEmpty() && item.kind == ElementKind.ITEM && item.states.isEmpty()) sb.append(" (无文字)")
         }
+        // Delimit raw text only where it could be confused with role/state/value
+        // syntax. The empty input name also remains explicit before its value.
+        sb.append(' ').append(displayLabel(clip(item.label, LABEL_CAP)))
+        if (item.kind == ElementKind.INPUT && item.content != null) {
+            sb.append(" = ").append(Json.write(clip(item.content, LABEL_CAP)))
+        }
+        if (item.states.isNotEmpty()) sb.append(" · ").append(item.states.joinToString(" · "))
         if (detail) sb.append(" @").append(item.node.bounds.centerX).append(',').append(item.node.bounds.centerY)
         return sb.toString()
+    }
+
+    private fun displayLabel(label: String): String {
+        val quote = label.isEmpty() || label == "(无文字)" || rolePrefix.containsMatchIn(label) ||
+            label.contains(" · ") || label.endsWith(" ·") || label.contains(" = ") || label.endsWith(" =") ||
+            coordinateSuffix.containsMatchIn(label) || label.any {
+                it == '"' || it == '\\' || it < ' ' || (it != ' ' && it.isWhitespace())
+            }
+        return if (quote) Json.write(label) else label
     }
 
     // ---- text helpers -------------------------------------------------------------------------

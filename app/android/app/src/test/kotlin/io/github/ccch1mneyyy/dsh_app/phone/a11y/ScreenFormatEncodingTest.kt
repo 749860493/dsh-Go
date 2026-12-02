@@ -69,7 +69,7 @@ class ScreenFormatEncodingTest {
     @Test fun literalQuotesAndBackslashesStayInsideOneEncodedLabel() {
         val raw = "Draft \"A\" \\ path"
         val screen = format(button(raw))
-        assertTrue(screen.text, screen.text.lines().first().endsWith("共 1 项（原文加引号）"))
+        assertTrue(screen.text, screen.text.lines().first().endsWith("共 1 项（歧义原文加引号）"))
         assertTrue(screen.text, screen.text.contains("[1] 按钮 \"Draft \\\"A\\\" \\\\ path\""))
         val element = screen.elements.single()
         assertEquals(raw, element.label)
@@ -120,5 +120,19 @@ class ScreenFormatEncodingTest {
         val screen = format(button("Draft @150,125"), detail = true)
         assertEquals("Draft @150,125", screen.elements.single().label)
         assertTrue(screen.text, screen.text.contains("[1] 按钮 \"Draft @150,125\" @150,125"))
+    }
+
+    @Test fun separatorTailsCannotAcquireSyntaxWhenAStateIsAppended() {
+        val dot = format(button("Draft ·", selected = true))
+        val equal = format(field("Search =", "alpha"))
+        assertTrue(dot.text, dot.text.contains("[1] 按钮 \"Draft ·\" · 已选"))
+        assertTrue(equal.text, equal.text.contains("[1] 输入框 \"Search =\" = \"alpha\""))
+    }
+
+    @Test fun unambiguousNormalLabelsKeepTheirExistingConsumerSpelling() {
+        val button = format(button("Draft", selected = true))
+        val input = format(field("草稿", "alpha"))
+        assertTrue(button.text, button.text.contains("[1] 按钮 Draft · 已选"))
+        assertTrue(input.text, input.text.contains("[1] 输入框 草稿 = \"alpha\""))
     }
 }
