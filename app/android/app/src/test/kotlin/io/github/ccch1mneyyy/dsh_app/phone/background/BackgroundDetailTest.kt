@@ -67,12 +67,31 @@ class BackgroundDetailTest {
         }
     }
 
-    @Test fun legacyRenderIsUnchangedAndDoesNotInventCoordinatesOrScanMetadata() {
+    @Test fun compactMissingMetadataStaysUnknownWithoutInventingCoordinates() {
         val text = BackgroundTree.render("b1", "app", true, false,
             listOf(element(1).copy(bounds = null)), background = true, poorTree = false)
         assertFalse(text.contains("@["))
         assertFalse(text.contains("未读取"))
         assertFalse(text.contains("未列出"))
+        assertTrue(text.endsWith("（树扫描未知；已读元素省略数未知）"))
+    }
+
+    @Test fun compactRendererCombinesNativeAndHostOmissionsWithoutInventingAnUnknownTotal() {
+        val shown = (1..120).map { element(it).copy(bounds = null) }
+        for ((native, host, expected) in listOf(
+            Triple(480, 0, "（树扫描完整；另有 480 项已读元素未列出）"),
+            Triple(0, 1, "（树扫描完整；另有 1 项已读元素未列出）"),
+            Triple(3, 1, "（树扫描完整；另有 4 项已读元素未列出）"),
+            Triple(null, 1, "（树扫描完整；至少 1 项已读元素未列出，总数未知）"),
+        )) {
+            val text = BackgroundTree.render("b1", "app", true, false, shown,
+                background = true, poorTree = false, overflow = native, treeComplete = true,
+                omittedByHost = host)
+            assertTrue(text, text.endsWith(expected))
+            assertTrue(text.contains("[1] 按钮 行1"))
+            assertTrue(text.contains("[120] 按钮 行120"))
+            assertFalse(text.contains("[121]"))
+        }
     }
 
     private fun element(id: Int) = Element(id, "按钮", "行$id", Region.MIDDLE,
