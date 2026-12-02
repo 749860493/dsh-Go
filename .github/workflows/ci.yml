@@ -462,7 +462,7 @@ jobs:
     env:
       DSH_MAVEN_MIRRORS: 0 # The Aliyun mirrors are slow and unreliable from a US runner.
     steps:
-      # Full history is used only here to record the exact TASK04/PR diff hashes.
+      # Full history is used only here to record the exact fixed-baseline/PR diff hashes.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
@@ -533,8 +533,8 @@ jobs:
           tested_base = next((p for p in parents if p != source), None) if len(parents) == 2 and source in parents else None
           diffs = []
           for label, spec in [
-              ("task04_checkout", "04aab0ac3..." + checkout),
-              ("task04_event_source", "04aab0ac3..." + source),
+              ("baseline_checkout", "04aab0ac3..." + checkout),
+              ("baseline_event_source", "04aab0ac3..." + source),
               *([("event_pull_request_scope", base + "..." + source)] if base else []),
               *([("tested_base_scope", tested_base + "..." + source)] if tested_base else []),
           ]:
