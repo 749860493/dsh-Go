@@ -13,6 +13,7 @@ class BackgroundCoordinateBaselineTest {
         Proto.PKG to target.packageName, Proto.TARGET_UID to target.uid,
         Proto.TREE_COMPLETE to true, Proto.ELEMENT_OVERFLOW to 0, Proto.COUNT to 1,
         Proto.SECURE to false, Proto.FRAME_NOT_READY to false, Proto.PORTRAIT to true,
+        Proto.DISPATCH_READ_PACKAGES to arrayOf("sample.app"),
         Proto.A_ROLE to arrayOf("按钮"), Proto.A_LABEL to arrayOf("Next"),
         Proto.A_STATES to arrayOf(""), Proto.A_VIEW_ID to arrayOfNulls<String>(1),
         Proto.A_INPUT_LABEL to arrayOfNulls<String>(1), Proto.A_FLAGS to intArrayOf(Proto.FLAG_CLICKABLE),
@@ -173,4 +174,45 @@ class BackgroundCoordinateBaselineTest {
             assertNull(passive)
         }
     }
+    @Test fun passiveCoordinatesRetainAllCapturedSourcesWithoutChangingTheActiveBaseline() {
+        val captured = frame("widget marker")
+        val values = payload() + (Proto.DISPATCH_READ_PACKAGES to arrayOf("sample.app", "widget.app"))
+        var active: RuntimeFrame? = null
+        var passive: RuntimeFrame? = null
+        var decodes = 0
+        val wait = RuntimeWait({ 1000 }, onBeforeDispatch = { active = it },
+            onDispatchObservation = { passive = it })
+        BackgroundCoordinateBaseline.accept(wait, target, { values },
+            { before, key -> before[key] }, { decodes++; captured })
+        assertSame(captured, active)
+        val observed = checkNotNull(passive)
+        assertEquals(setOf("sample.app"), active!!.snapshot.readPackages)
+        assertEquals(setOf("sample.app", "widget.app"), observed.snapshot.readPackages)
+        assertSame(captured.formatted, observed.formatted)
+        assertEquals(captured.observationKeys, observed.observationKeys)
+        assertEquals(ConditionCheck.Met, RuntimeConditions.check(
+            PlanCondition.Exists(PlanSelector.Literal(text = "widget marker")), observed, null))
+        assertEquals(1, decodes)
+    }
+
+    @Test fun missingOrMalformedCoordinateSourcesOnlyWithholdThePassiveObservation() {
+        val captured = frame("before injection")
+        for (values in listOf(payload() - Proto.DISPATCH_READ_PACKAGES,
+            payload() + (Proto.DISPATCH_READ_PACKAGES to emptyArray<String>()),
+            payload() + (Proto.DISPATCH_READ_PACKAGES to arrayOf("widget.app")),
+            payload() + (Proto.DISPATCH_READ_PACKAGES to arrayOf("sample.app", "")),
+            payload() + (Proto.DISPATCH_READ_PACKAGES to arrayOf("sample.app", 1)))) {
+            var active: RuntimeFrame? = null
+            var passive: RuntimeFrame? = captured
+            var decodes = 0
+            val wait = RuntimeWait({ 1000 }, onBeforeDispatch = { active = it },
+                onDispatchObservation = { passive = it })
+            BackgroundCoordinateBaseline.accept(wait, target, { values },
+                { before, key -> before[key] }, { decodes++; captured })
+            assertSame(captured, active)
+            assertNull(passive)
+            assertEquals(1, decodes)
+        }
+    }
+
 }
