@@ -126,7 +126,8 @@ void main() {
     expect(tester.takeException(), isNull);
 
     await rig.rename(tester, 'Renamed host', _host.name);
-    await tester.pageBack();
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     rig.secrets.failPassphrase = false;
     await rig.open(tester);
@@ -169,7 +170,7 @@ void main() {
     rig.secrets.failPassphrase = true;
     await rig.mount(tester);
     await rig.open(tester);
-    await tester.pageBack();
+    await tester.tap(find.byTooltip('返回'));
     await tester.pumpAndSettle();
     rig.secrets.gate.complete();
     await tester.pumpAndSettle();
