@@ -6,11 +6,6 @@ import java.security.MessageDigest
 
 // Opt-in instrumentation for the existing JVM test task. It does not change
 // test selection, classpath, JVM options, or failure handling.
-def outputPath = gradle.startParameter.projectProperties['phoneBenchmarkRuntimeFile']
-if (outputPath == null || outputPath.isBlank()) {
-    throw new GradleException('Supply -PphoneBenchmarkRuntimeFile=<metadata.json>')
-}
-def outputFile = new File(outputPath)
 def configuredGradleVersion = gradle.gradleVersion
 
 gradle.allprojects { project ->
@@ -21,6 +16,13 @@ gradle.allprojects { project ->
             // actual test-runtime metadata. Compilation tasks retain their caches.
             test.outputs.upToDateWhen { false }
             test.doFirst {
+                // Plugin included builds also load this init script. Require the
+                // opt-in path only when the actual benchmark Test starts.
+                def outputPath = project.gradle.startParameter.projectProperties['phoneBenchmarkRuntimeFile']
+                if (outputPath == null || outputPath.isBlank()) {
+                    throw new GradleException('Supply -PphoneBenchmarkRuntimeFile=<metadata.json>')
+                }
+                def outputFile = new File(outputPath)
                 def git = new ProcessBuilder('git', '-C', checkoutDirectory.absolutePath,
                     'rev-parse', 'HEAD', 'HEAD^{tree}').redirectErrorStream(true).start()
                 def identity = git.inputStream.getText('UTF-8').trim().readLines()
