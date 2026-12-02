@@ -500,7 +500,9 @@ internal object PhoneSkillScriptCompiler {
         val normalized = Normalizer.normalize(value, Normalizer.Form.NFKC)
         val plain = listOfNotNull(value, value.trim(), normalized, normalized.trim(),
             ScreenFormat.normalizeText(value), ScreenFormat.clean(value))
-            .filter(String::isNotEmpty).distinct()
+            .filter(String::isNotEmpty)
+            .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP)) }
+            .distinct()
         return (plain.map { fingerprint(fold(it)).copy(folded = true) } + plain.flatMap { input ->
             val encoded = URLEncoder.encode(input, Charsets.UTF_8.name())
             if (encoded == input) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
@@ -622,7 +624,9 @@ internal object PhoneSkillScriptCompiler {
             val normalized = Normalizer.normalize(source.value, Normalizer.Form.NFKC)
             listOfNotNull(source.value, source.value.trim(), normalized, normalized.trim(),
                 ScreenFormat.normalizeText(source.value), ScreenFormat.clean(source.value))
-        }.filter(String::isNotEmpty).distinct()
+        }.filter(String::isNotEmpty)
+            .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP)) }
+            .distinct()
         val encodedText = privateText.flatMap { value ->
             val encoded = URLEncoder.encode(value, Charsets.UTF_8.name())
             if (encoded == value) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
