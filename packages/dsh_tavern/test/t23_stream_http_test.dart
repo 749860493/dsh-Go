@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:sqlite3/sqlite3.dart';
 import 'package:test/test.dart';
 
+import 'p2_script_test_support.dart' show ScriptHost;
 import 'support/t24_engine_harness.dart' show t24Card, t24Preset;
 
 void main() {
@@ -26,6 +27,11 @@ void main() {
     final failure = events.whereType<TavernTurnFailed>().single;
     expect(failure.kind, TavernFailure.server);
     expect(failure.partial!.text, 'partial');
+    final ended = (await h.ended.future).args.single as Map<String, Object?>;
+    expect(ended['status'], 'failed');
+    expect(ended['modelFailure'], 'server');
+    expect(ended['cancelled'], isFalse);
+    expect(h.host.deliveries.where((event) => event.name == 'GENERATION_STOPPED'), isEmpty);
     await h.endpoint.barrier();
     expect(h.endpoint.finished.isCompleted, isFalse);
     expect(h.clients.single.aborted, isTrue);
@@ -56,22 +62,52 @@ void main() {
     final failure = events.whereType<TavernTurnFailed>().single;
     expect(failure.kind, TavernFailure.cancelled);
     expect(failure.partial!.text, 'partial');
+    final ended = (await h.ended.future).args.single as Map<String, Object?>;
+    expect(ended['status'], 'cancelled');
+    expect(ended['cancelled'], isTrue);
+    expect(h.host.deliveries.where((event) => event.name == 'GENERATION_STOPPED'), hasLength(1));
     expect(h.endpoint.finished.isCompleted, isFalse);
     expect(h.clients.single.aborted, isTrue);
     await h.clients.single.closed.future;
     await h.endpoint.peerClosed.future;
     expect(h.endpoint.requests, 1);
   });
+
+  test('a normal finish closes HTTP without aborting the request or reporting a stop', () async {
+    final h = await _Harness.open();
+    addTearDown(h.close);
+    final received = Completer<void>();
+    final events = <TavernEvent>[];
+    final done = h.engine.send(h.chat, 'question').forEach((event) {
+      events.add(event);
+      if (event is TavernTextDelta && !received.isCompleted) received.complete();
+    });
+    await received.future;
+    h.endpoint.finishNormally = true;
+    h.endpoint.finished.complete();
+    await done;
+    expect(events.whereType<TavernTurnFailed>(), isEmpty);
+    expect(events.whereType<TavernTurnDone>().single.message.text, 'partial');
+    final ended = (await h.ended.future).args.single as Map<String, Object?>;
+    expect(ended['status'], 'completed');
+    expect(ended['cancelled'], isFalse);
+    expect(h.host.deliveries.where((event) => event.name == 'GENERATION_STOPPED'), isEmpty);
+    await h.clients.single.closed.future;
+    expect(h.clients.single.aborted, isFalse);
+    expect(h.endpoint.requests, 1);
+  });
 }
 
 class _Harness {
-  _Harness(this.root, this.endpoint, this.clients, this.engine, this.chat);
+  _Harness(this.root, this.endpoint, this.clients, this.engine, this.chat, this.host, this.ended);
 
   final Directory root;
   final _Endpoint endpoint;
   final List<_Client> clients;
   TavernEngine engine;
   final String chat;
+  final ScriptHost host;
+  final Completer<TavernScriptDispatch> ended;
 
   static Future<_Harness> open() async {
     final root = await Directory.systemTemp.createTemp('dsh-stream-http-');
@@ -96,7 +132,17 @@ class _Harness {
     await engine.setPreset(t24Preset());
     final card = await engine.importCard(t24Card());
     final chat = await engine.createChat(card.id);
-    return _Harness(root, endpoint, clients, engine, chat);
+    await engine.scripts.openContext(
+      TavernScriptContextSpec(instanceId: 'stream-http', chatId: chat, characterId: card.id),
+    );
+    final ended = Completer<TavernScriptDispatch>();
+    final host = ScriptHost();
+    host.onDispatch = (event, cancellation) async {
+      if (event.name == 'GENERATION_ENDED' && !ended.isCompleted) ended.complete(event);
+      return TavernScriptDispatchAck(eventId: event.eventId);
+    };
+    engine.scripts.attachHost(host);
+    return _Harness(root, endpoint, clients, engine, chat, host, ended);
   }
 
   Future<void> close() async {
@@ -142,6 +188,7 @@ class _Endpoint {
   final finished = Completer<void>();
   final peerClosed = Completer<void>();
   int requests = 0;
+  bool finishNormally = false;
 
   Future<void> handle(HttpRequest request) async {
     await request.drain<void>();
@@ -180,6 +227,12 @@ class _Endpoint {
     await socket.flush();
     await finished.future;
     try {
+      if (finishNormally) {
+        final finish = utf8.encode('data: {"choices":[{"delta":{},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n');
+        socket.add(ascii.encode('${finish.length.toRadixString(16)}\r\n'));
+        socket.add(finish);
+        socket.add([13, 10]);
+      }
       socket.add(ascii.encode('0\r\n\r\n'));
       await socket.flush();
     } catch (_) {
