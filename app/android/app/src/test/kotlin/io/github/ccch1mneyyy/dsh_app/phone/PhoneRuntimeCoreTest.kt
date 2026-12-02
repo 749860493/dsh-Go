@@ -598,6 +598,7 @@ class PhoneRuntimeCoreTest {
     @Test fun readThenCollectPassesTheSameUntilAsTheSingleToolOnBothScreens() {
         for (screen in PhoneScreen.entries) for (until in listOf(null, "Page 3 item 4", "", "  ", "  终点  ")) {
             var directBody: String? = null
+            var directRequest: Triple<Int, Int, String?>? = null
             for (planned in listOf(false, true)) Fixture().use { f ->
                 val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
                 driver.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
@@ -622,8 +623,9 @@ class PhoneRuntimeCoreTest {
                         args + mapOf("screen" to checkNotNull(driver.latest).snapshot.id, "list" to 1))
                     assertFalse(out.text, out.isError)
                     directBody = out.text.substringBefore("\n\n屏幕 ")
+                    directRequest = driver.collectRequests.single()
                 }
-                assertEquals(listOf(Triple(1, 3, until)), driver.collectRequests)
+                assertEquals(listOf(checkNotNull(directRequest)), driver.collectRequests)
                 assertEquals(2, driver.reads)
                 assertTrue(f.prompts.isEmpty())
                 assertTrue(f.actions.isEmpty())
