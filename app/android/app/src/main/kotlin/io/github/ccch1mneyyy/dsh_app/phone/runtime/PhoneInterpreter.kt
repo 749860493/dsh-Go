@@ -161,10 +161,23 @@ internal class PhoneInterpreter(
                     if (original.action is PlanAction.Type) "text_$number" else null,
                     resolveMs, actMs = null, waitMs = null, completed = false)
                 checkpoint()
-                val dispatch = when (action) {
-                    PlanAction.Read -> if (condition == null) RuntimeDispatch(frame = frame, waitEventCount = 0, treeNodeVisits = 0) else host.await(frame!!, wait)
-                    is PlanAction.Wait -> host.await(frame!!, wait)
-                    else -> host.dispatch(action, dispatchFrame, target, wait)
+                // This step's fresh public capture may already contain the requested OCR fact.
+                // Private native polling cannot reproduce those visual elements; do not discard
+                // a positive or ambiguous observation before starting that narrower wait.
+                val publicOcrCheck = if ((action is PlanAction.Read || action is PlanAction.Wait) &&
+                    dispatchFrame?.formatted?.elements?.any { it.coordinate != null } == true)
+                    wait.condition?.invoke(dispatchFrame) else null
+                val dispatch = when (publicOcrCheck) {
+                    ConditionCheck.Met -> RuntimeDispatch(frame = dispatchFrame, waitedFor = WaitedFor.EXPECT,
+                        waitEventCount = 0, treeNodeVisits = 0)
+                    is ConditionCheck.Ambiguous -> RuntimeDispatch(outcome = PlanOutcome.AMBIGUOUS,
+                        frame = dispatchFrame, waitedFor = WaitedFor.EXPECT, candidates = publicOcrCheck.candidates,
+                        waitEventCount = 0, treeNodeVisits = 0)
+                    else -> when (action) {
+                        PlanAction.Read -> if (condition == null) RuntimeDispatch(frame = frame, waitEventCount = 0, treeNodeVisits = 0) else host.await(frame!!, wait)
+                        is PlanAction.Wait -> host.await(frame!!, wait)
+                        else -> host.dispatch(action, dispatchFrame, target, wait)
+                    }
                 }
                 frame = dispatch.frame ?: frame
                 frameCurrent = dispatch.frame != null
