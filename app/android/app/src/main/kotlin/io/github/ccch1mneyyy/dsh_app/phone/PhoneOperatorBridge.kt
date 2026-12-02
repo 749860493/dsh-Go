@@ -415,7 +415,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long) {
             for (c in goal) { update((c.code ushr 8).toByte()); update(c.code.toByte()) }
             digest()
         }
-        private val screenHeader = Regex("""(?:\A|\n\n)(屏幕 [sb]\d+ · )""") // l10n:keep native screen heading
+        private val screenHeader = Regex("""(?:\A|\n\n)(屏幕 (?:[sb]\d+ · |s\d+·))""") // l10n:keep native screen heading
         private val deltaMarker = Regex("""(?m)^（(?:与 |只列变化：其余 \d+ 项与 )[sb]\d+ 相同，编号不变）$""") // l10n:keep native digest
         private val runActions = setOf("read", "open", "tap", "type", "scroll", "key", "wait", "collect")
         private val stepNames = setOf("screen", "apps", "open", "tap", "type", "scroll", "key", "collect", "run")

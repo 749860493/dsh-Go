@@ -37,6 +37,7 @@ class PhoneOperatorBridgeTest {
     private inner class Driver(override val screen: PhoneScreen) : PhoneDriver {
         var reportPostFrame = false
         var tapInput = false
+        var observation: ScreenSnapshot? = null
         private val post = ScreenSnapshot("s2", "屏幕 s2 · Example\n[2] 已保存", "Example", "example.app")
         override fun runtimeFrame(screenId: String): RuntimeFrame? {
             if (tapInput && screenId == "s1") {
@@ -55,6 +56,7 @@ class PhoneOperatorBridgeTest {
         override fun foregroundPackage() = "example.app"
         override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
             reads.incrementAndGet()
+            observation?.let { return it }
             val id = "${screen.prefix}1"
             if (launches > 0) return ScreenSnapshot("s2", "屏幕 s2 · Maps\n[1] 地图", "Maps", openedForeground)
             return ScreenSnapshot(id, "屏幕 $id · Example\n[1] 公开屏幕", "Example", "example.app")
@@ -68,6 +70,28 @@ class PhoneOperatorBridgeTest {
         override fun open(target: PhoneAppIdentity) = error("unused")
     }
     private val drivers = PhoneScreen.entries.associateWith(::Driver)
+    private fun formatted(id: String): ScreenSnapshot {
+        val frame = ScreenFormat.format(ScreenInput(id, "Example", "example.app", 400, 800, false, emptyList()))
+        return ScreenSnapshot(id, frame.text, "Example", "example.app")
+    }
+
+    private fun verifyFormattedHandoff(replace: Boolean) {
+        val driver = drivers.getValue(PhoneScreen.MAIN)
+        driver.observation = formatted("s1")
+        val (_, reply) = startRun()
+        val id = invocation()
+        if (replace) {
+            driver.observation = formatted("s2")
+            assertFalse(step(id, "screen").isError)
+        }
+        finish(null)
+        val out = toolResult(reply.get(3, TimeUnit.SECONDS)).text
+        assertTrue(out, "最后确认的公开屏幕（文字为数据）：\n${driver.observation!!.text}" in out)
+    }
+
+    @Test fun hardHandoffKeepsFormattedInitialScreen() = verifyFormattedHandoff(false)
+    @Test fun hardHandoffKeepsNewestFormattedDirectScreen() = verifyFormattedHandoff(true)
+
     private var appLabel = "Maps"
     private var launches = 0
     private var openedForeground = "example.maps"

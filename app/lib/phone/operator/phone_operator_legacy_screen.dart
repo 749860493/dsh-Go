@@ -2,7 +2,8 @@ part of 'phone_operator_legacy.dart';
 
 // l10n:keep-begin native ScreenFormat fields and model result reasons
 // Only public, policy-filtered ScreenFormat/BackgroundTree rows are available here.
-final _header = RegExp(r'^屏幕 ([sb]\d+) · (?:.* · )?(?:横屏|竖屏) · (?:键盘弹出|键盘收起|键盘状态未知) · 共 (\d+) 项$');
+// ScreenFormat uses one delimiter throughout the header. BackgroundTree still uses spaced dots.
+final _header = RegExp(r'^屏幕 ([sb]\d+)( · |·)(?:.*\2)?(?:横屏|竖屏)\2(?:键盘弹出|键盘收起|键盘状态未知)\2共 (\d+) 项$');
 final _row = RegExp(r'^(?:(列表) |(\+\s*)?(⚠\s*)?)\[(\d+)\](?: (.*))?$');
 final _joined = RegExp(r' {3}(?=[+⚠]*\[\d+\])');
 final _delta = RegExp(r'^（(?:与 [sb]\d+ 相同，编号不变|只列变化：其余 \d+ 项与 [sb]\d+ 相同，编号不变)）$');
@@ -105,6 +106,7 @@ class _Frame extends PhoneOperatorScreen {
     final header = _header.firstMatch(lines[start])!;
     final id = header[1]!;
     final background = id.startsWith('b');
+    if (background && header[2] != ' · ') return null;
     final body = lines.sublist(start);
     if (body.any(_delta.hasMatch)) return null;
     final rows = <_Element>[];
@@ -120,7 +122,7 @@ class _Frame extends PhoneOperatorScreen {
         identity.add(part.replaceFirst(RegExp(r'^\+\s*'), ''));
       }
     }
-    if (rows.length != int.tryParse(header[2]!)) return null;
+    if (rows.length != int.tryParse(header[3]!)) return null;
     final partial =
         rows.isEmpty ||
         body.any(
