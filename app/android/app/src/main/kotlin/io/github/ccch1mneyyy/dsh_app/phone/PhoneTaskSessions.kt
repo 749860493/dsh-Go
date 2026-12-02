@@ -403,7 +403,8 @@ class PhoneTaskSessions(
                     try {
                         synchronized(lock) {
                             if (completedCall != null && completedCall.borrowedMainForBackgroundOpen &&
-                                completedCall.backgroundOpenConfirmed && live(admission) && !blocked(task) &&
+                                (completedCall.backgroundOpenConfirmed || completedCall.planPreflightRejected) &&
+                                live(admission) && !blocked(task) &&
                                 !task.closing && mainHolder === task) {
                                 task.tasks.runIfCurrent(completedCall.owner) { mainHolder = null }
                             }
