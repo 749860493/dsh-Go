@@ -17,6 +17,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundTree
 import io.github.ccch1mneyyy.dsh_app.phone.background.Element
 import io.github.ccch1mneyyy.dsh_app.phone.background.ElementBounds
 import io.github.ccch1mneyyy.dsh_app.phone.background.Region
+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillScriptCompiler
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -146,11 +147,101 @@ class PhoneInterpreterTest {
         assertEquals(diagnostic, listOf(0), host.referenceActionCounts)
         assertEquals(diagnostic, wanted, selected.fullText)
         assertEquals(diagnostic, 3, selected.id)
-        val serialized = checkNotNull(result.steps.last().resolved).toJson()
-        assertEquals(wanted, serialized["text"])
-        assertTrue(serialized.keys.all { it in setOf("text", "desc", "view_id", "role", "in", "index") })
-        val roundTrip = PhoneSelector.resolve(parsedLiteral(checkNotNull(result.steps.last().resolved)), before.formatted)
-        assertEquals(2, (roundTrip as SelectorResolution.Found).element.id)
+        result.steps.last().resolved?.let { recorded ->
+            val serialized = recorded.toJson()
+            assertEquals(wanted, serialized["text"])
+            assertTrue(serialized.keys.all { it in setOf("text", "desc", "view_id", "role", "in", "index") })
+            val roundTrip = PhoneSelector.resolve(parsedLiteral(recorded), before.formatted)
+            assertEquals(2, (roundTrip as SelectorResolution.Found).element.id)
+        }
+        assertBackgroundReplay(plan, result, before, after, wanted, allowMissingResolution = shortWireEqualsDisplay)
+    }
+
+
+    @Test fun equalWireAndPublicOrdinalsCannotHideAnAliasInARecordedTarget() {
+        val raw = "x".repeat(47) + "1234567890123"
+        val short = BackgroundTree.cap(BackgroundTree.label(raw, "", filled = false, password = false, secret = false))
+        val before = backgroundFrame("b1", listOf(short, raw, short))
+        val after = backgroundFrame("b2", listOf(raw, short, short))
+        val host = Host(before)
+        val plan = PhonePlan(listOf(PlanStep(PlanAction.Tap(PlanSelector.Id("b1", 2)))), PhoneScreen.BACKGROUND)
+        val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now })
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(listOf(2), host.targets)
+        assertEquals(1, host.observes)
+        assertEquals(short, before.formatted.element(2)!!.fullText)
+        assertEquals(before.formatted.element(2)!!.label, before.formatted.element(3)!!.label)
+        assertBackgroundReplay(plan, result, after, null, short, allowMissingResolution = true)
+    }
+
+    @Test fun ordinaryBackgroundOrdinalsRemainAvailableToTheRealCompiler() {
+        val before = backgroundFrame("b1", listOf("Same", "Other", "Same"))
+        val after = backgroundFrame("b2", listOf("Other", "Same", "Same"))
+        val host = Host(before)
+        val plan = PhonePlan(listOf(PlanStep(PlanAction.Tap(PlanSelector.Id("b1", 4)))), PhoneScreen.BACKGROUND)
+        val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now })
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(listOf(4), host.targets)
+        assertEquals(1, host.observes)
+        assertBackgroundReplay(plan, result, after, null, "Same", allowMissingResolution = false)
+    }
+
+    @Test fun anAliasOutsideTheBoundScopeDoesNotDiscardARecordedTarget() {
+        val raw = "x".repeat(47) + "1234567890123"
+        val wire = BackgroundTree.label(raw, "", filled = false, password = false, secret = false)
+        val short = BackgroundTree.cap(wire)
+        fun page(id: String, reversed: Boolean): RuntimeFrame {
+            val rows = listOf("Left" to short, "Right" to wire).let { if (reversed) it.reversed() else it }
+            val elements = rows.flatMapIndexed { index, row ->
+                val top = 80 + index * 240
+                listOf(Element(index * 2 + 1, "列表", row.first, Region.MIDDLE, isScrollable = true,
+                    bounds = ElementBounds(0, top, 400, top + 200), packageName = "example.app"),
+                    Element(index * 2 + 2, "按钮", row.second, Region.MIDDLE, indent = 1,
+                        viewId = "example.app:id/row", bounds = ElementBounds(0, top + 20, 400, top + 70),
+                        packageName = "example.app"))
+            } + listOf(Element(5, "文本", "Other 5", Region.MIDDLE,
+                bounds = ElementBounds(0, 600, 400, 650), packageName = "example.app"),
+                Element(6, "文本", "Other 6", Region.MIDDLE,
+                    bounds = ElementBounds(0, 700, 400, 750), packageName = "example.app"))
+            val text = BackgroundTree.render(id, "Example", true, false, elements,
+                background = true, poorTree = false, overflow = 0, detailed = true, treeComplete = true)
+            return BackgroundRuntime.frame(ScreenSnapshot(id, text, "Example", "example.app"), elements.map {
+                BackgroundRuntime.Fact(it, clickable = it.role == "按钮", longClickable = false, focused = false)
+            }, complete = true, hidden = 0, portrait = true, keyboardUp = false)
+        }
+        val before = page("b1", reversed = false)
+        val after = page("b2", reversed = true)
+        val host = Host(before)
+        val plan = PhonePlan(listOf(PlanStep(PlanAction.Tap(PlanSelector.Id("b1", 2)))), PhoneScreen.BACKGROUND)
+        val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now })
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(listOf(2), host.targets)
+        assertEquals(1, host.observes)
+        assertEquals(before.formatted.element(2)!!.label, before.formatted.element(4)!!.label)
+        assertBackgroundReplay(plan, result, after, null, short, allowMissingResolution = false)
+    }
+
+    private fun assertBackgroundReplay(plan: PhonePlan, recorded: PhonePlanResult,
+                                       initial: RuntimeFrame, afterFirstAction: RuntimeFrame?,
+                                       wantedWire: String, allowMissingResolution: Boolean) {
+        val prepared = PhoneSkillScriptCompiler.prepareRun(plan, recorded).record
+        val script = prepared.script
+        if (script == null) {
+            assertTrue("unexpected missing script: " + prepared.rejection, allowMissingResolution)
+            assertEquals(PhoneSkillScriptCompiler.Reason.MISSING_RESOLUTION, prepared.rejection)
+            assertNull(recorded.steps.last().resolved)
+            return
+        }
+        assertNull(prepared.rejection)
+        val host = Host(initial).apply { afterFirstAction?.let { nextFrames += it } }
+        val replay = PhoneInterpreter(host).run(script.bind(emptyMap()), { 1_000L - host.now })
+        val diagnostic = "recorded=" + recorded.steps.last().resolved + ", replay=" + replay.outcome +
+            ", targets=" + host.targets + ", wanted=" + wantedWire
+        assertEquals(diagnostic, PlanOutcome.DONE, replay.outcome)
+        assertEquals(diagnostic, plan.steps.size, host.actions.size)
+        assertEquals(diagnostic, 1, host.observes)
+        val selected = host.current.formatted.element(checkNotNull(host.targets.last()))!!
+        assertEquals(diagnostic, wantedWire, selected.fullText)
     }
 
     @Test fun anOldBackgroundWireLiteralStillFindsTheVisibleRowAndCannotProveGone() {
