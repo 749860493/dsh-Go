@@ -124,6 +124,7 @@ class _Rig {
   Future<void> remove(WidgetTester tester) async {
     final delete = find.text('删除这台主机');
     await tester.ensureVisible(delete);
+    await tester.pumpAndSettle();
     await tester.tap(delete);
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, '删除'));
