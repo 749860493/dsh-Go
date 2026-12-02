@@ -9,6 +9,8 @@ package io.github.ccch1mneyyy.dsh_app.phone.a11y
  * count grows, unique keys may prove that every old element still has its old id and new ids
  * only follow them. Deletions, moved ids, ambiguous matches or a longer digest send the full
  * screen, keeping the existing "ids unchanged" protocol meaningful to every consumer.
+ * The caller must know the previous screen reached the consumer; private plan captures need
+ * a full result even when the element alignment itself is valid.
  */
 internal object ScreenDigest {
     // l10n:keep agent screen format
