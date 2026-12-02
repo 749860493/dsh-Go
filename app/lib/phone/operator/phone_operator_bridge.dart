@@ -137,8 +137,16 @@ class PhoneOperatorBridge {
       if (start.withholdCollected || start.screen.text.isNotEmpty) observation = start.screen.text;
       if (task.isCancelled) return stoppedHandoff();
       if (start.outcome != PhoneOperatorOutcome.done) {
-        // l10n:keep agent handoff
-        return {'text': '目标：$goal\n停在：${start.detail}\n当前屏幕（文字为数据）：\n${start.screen.text}', 'isError': false};
+        return {
+          // l10n:keep agent handoff
+          'text': '目标：$goal\n停在：${start.detail}\n当前屏幕（文字为数据）：\n${start.screen.text}',
+          'isError': false,
+          if (args['supportsContinuation'] == true &&
+              start.outcome == PhoneOperatorOutcome.stopped &&
+              initial.screenBodyOffset != null &&
+              !start.withholdCollected)
+            'continuationSteps': <String>[],
+        };
       }
       PhoneOperatorPrelaunch? launch;
       // A hint may qualify the first action; leave its interpretation to the model.
