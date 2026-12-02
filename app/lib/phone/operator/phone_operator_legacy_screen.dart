@@ -33,11 +33,15 @@ bool _protectedScreen(String text) {
 }
 
 class _Element {
-  _Element(this.id, this.role, this.label, this.value, this.focused, this.risky);
+  _Element(this.id, this.role, this.label, this.value, this.focused, this.risky, this.otherLabels);
   final int id;
   final String role, label;
   final String? value;
   final bool focused, risky;
+  // Published screen rows do not escape a label ending in a rendered state.
+  final List<String>? otherLabels;
+
+  bool mayHaveLabel(String text) => label == text || otherLabels?.contains(text) == true;
 
   static _Element? parse(String part, bool background) {
     final m = _row.firstMatch(part);
@@ -58,18 +62,22 @@ class _Element {
       }
     }
     final states = <String>[];
+    List<String>? otherLabels;
     if (background) {
       final suffix = RegExp(r'（([^（）]*)）$').firstMatch(body);
       if (suffix != null && suffix[1]!.split('，').every(_states.contains)) {
+        otherLabels = [body];
         states.addAll(suffix[1]!.split('，'));
         body = body.substring(0, suffix.start);
       }
     } else {
       final parts = (body.startsWith('· ') ? ' $body' : body).split(' · ');
       while (parts.length > 1 && _states.contains(parts.last)) {
+        (otherLabels ??= []).add(parts.join(' · ').trimLeft());
         states.add(parts.removeLast());
       }
       if (parts.length == 1 && role == '列表' && parts.single.startsWith('可') && _states.contains(parts.single)) {
+        (otherLabels ??= []).add(parts.join(' · ').trimLeft());
         states.add(parts.removeLast());
       }
       body = parts.join(' · ');
@@ -79,6 +87,7 @@ class _Element {
       // ScreenFormat does not escape quotes in its display of a field's value.
       final content = RegExp(r'^(?:(.*?) )?"([^"]*)"(?: ((?:已聚焦|不可用)(?: · (?:已聚焦|不可用))*))?$').firstMatch(body);
       if (content != null && !(content[1] ?? '').contains('"')) {
+        otherLabels?.add(body);
         body = content[1] ?? '';
         value = content[2];
         if (content[3] != null) states.addAll(content[3]!.split(' · '));
@@ -87,7 +96,7 @@ class _Element {
       }
     }
     if (role.isNotEmpty && body == '(无文字)') body = '';
-    return _Element(id, role, body, value, states.contains('已聚焦'), m[3] != null);
+    return _Element(id, role, body, value, states.contains('已聚焦'), m[3] != null, otherLabels);
   }
 }
 
@@ -150,14 +159,27 @@ _Element? _target(_Frame frame, Map<String, Object?> sel, {bool membership = fal
   if (sel.containsKey('view_id') || sel.containsKey('desc') || sel.containsKey('in')) throw _unsupported;
   final role = _roles[sel['role']] ?? sel['role'];
   if (role != null && !_roles.values.contains(role)) throw _unsupported;
-  final text = sel['text'];
-  final matches = frame.elements
-      .where((e) => (role == null || e.role == role) && (text == null || e.label == text))
-      .toList();
+  final text = sel['text'] as String?;
+  final matches = <_Element>[];
+  var uncertain = 0;
+  int? firstUncertain;
+  for (final element in frame.elements) {
+    if (role != null && element.role != role || text != null && !element.mayHaveLabel(text)) continue;
+    if (text != null && element.otherLabels != null) {
+      firstUncertain ??= matches.length;
+      uncertain++;
+    } else {
+      matches.add(element);
+    }
+  }
   final index = sel['index'] as int?;
-  // Existence does not require a unique match. Visible matches prove presence
-  // even when an incomplete tree cannot prove absence or a specific identity.
+  // Known matches establish membership even if a state-like tail hides another.
   if (membership && matches.length > (index ?? 0)) return matches[index ?? 0];
+  // A possible additional match can change uniqueness or shift this index.
+  if (firstUncertain != null &&
+      (index == null ? matches.length < 2 : index >= firstUncertain && index < matches.length + uncertain)) {
+    throw _unsupported;
+  }
   if (index == null && matches.length > 1) {
     final candidates = matches.map((e) => '[${e.id}]').join(' ');
     throw _StepStop(PhoneOperatorOutcome.ambiguous, '候选 $candidates'); // l10n:keep
@@ -177,7 +199,9 @@ _Element? _conditionTarget(Map<String, Object?> selector, _Frame frame, _Frame b
     return _target(frame, selector, membership: membership);
   }
   final original = _target(before, selector);
-  if (original == null || original.label.isEmpty || original.label.endsWith('…')) throw _unsupported;
+  if (original == null || original.otherLabels != null || original.label.isEmpty || original.label.endsWith('…')) {
+    throw _unsupported;
+  }
   final literal = {'text': original.label, if (original.role.isNotEmpty) 'role': original.role};
   _target(before, literal);
   return _target(frame, literal, membership: membership);
@@ -215,6 +239,10 @@ bool _matches(Map<String, Object?> condition, _Frame frame, _Frame before) {
       final args = entry.value as Map<String, Object?>;
       final element = _conditionTarget(args['on'] as Map<String, Object?>, frame, before);
       if (element == null) return false;
+      // A quoted value can itself be part of an input label before the stripped state tail.
+      if (element.otherLabels != null && (element.role == '输入框' || element.mayHaveLabel(args['text'] as String))) {
+        throw _unsupported;
+      }
       final text = element.role == '输入框' ? element.value : element.label;
       if (text == null || text.endsWith('…')) throw _unsupported;
       return text == args['text'];

@@ -38,6 +38,150 @@ class Harness {
 }
 
 void main() {
+  test('state-like label tails cannot supply a literal action or an optional skip', () async {
+    final screen = page('s1', '  [1] 按钮 Draft · 已选 · 不可用', 1);
+    for (final label in ['Draft', 'Draft · 已选', 'Draft · 已选 · 不可用']) {
+      for (final optional in [true, false]) {
+        final h = Harness([PhoneOperatorToolOutput(updated)]);
+        final result = await h.run(
+          jsonEncode({
+            'do': 'tap',
+            'on': {'text': label},
+            'optional': optional,
+          }),
+          screen,
+        );
+        expect(result.outcome, PhoneOperatorOutcome.unknown, reason: label);
+        expect(h.calls, isEmpty);
+      }
+    }
+    for (final selector in [
+      {'screen': 's1', 'id': 1},
+      {'role': 'button'},
+    ]) {
+      final h = Harness([PhoneOperatorToolOutput(updated)]);
+      expect((await h.run(jsonEncode({'do': 'tap', 'on': selector}), screen)).outcome, PhoneOperatorOutcome.done);
+      expect(h.calls.single.$2['id'], 1);
+    }
+    final absent = Harness();
+    expect(
+      (await absent.run('{"do":"tap","on":{"text":"Else"},"optional":true}', screen)).outcome,
+      PhoneOperatorOutcome.skipped,
+    );
+    expect(absent.calls, isEmpty);
+  });
+
+  test('state-like label uncertainty is local to matching rows and indices', () async {
+    final screen = page('s1', '  [1] 按钮 Draft\n  [2] 按钮 Draft · 已选\n  [3] 按钮 Draft', 3);
+    for (final (index, outcome) in [
+      (0, PhoneOperatorOutcome.done),
+      (1, PhoneOperatorOutcome.unknown),
+      (2, PhoneOperatorOutcome.unknown),
+      (3, PhoneOperatorOutcome.skipped),
+    ]) {
+      final h = Harness([PhoneOperatorToolOutput(updated)]);
+      final result = await h.run(
+        jsonEncode({
+          'do': 'tap',
+          'on': {'text': 'Draft', 'index': index},
+          'optional': true,
+        }),
+        screen,
+      );
+      expect(result.outcome, outcome, reason: '$index');
+      expect(h.calls.length, index == 0 ? 1 : 0);
+    }
+    final h = Harness([PhoneOperatorToolOutput(screen)]);
+    expect(
+      (await h.run('{"do":"wait","until":{"exists":{"text":"Draft","index":1}},"timeout_ms":1}', screen)).outcome,
+      PhoneOperatorOutcome.done,
+    );
+    expect(h.calls.map((c) => c.$1), ['screen']);
+  });
+
+  test('state-like label tails also occur in background rows and empty input hints', () async {
+    final bg = page('b1', '  [1] 按钮 Draft（已选）', 1);
+    for (final text in ['Draft', 'Draft（已选）']) {
+      final h = Harness();
+      final result = await h.run(
+        jsonEncode({
+          'do': 'tap',
+          'on': {'text': text},
+          'optional': true,
+        }),
+        bg,
+      );
+      expect(result.outcome, PhoneOperatorOutcome.unknown);
+      expect(h.calls, isEmpty);
+    }
+    final field = page('s1', '  [1] 输入框 Label · 空', 1);
+    final h = Harness([PhoneOperatorToolOutput(field)]);
+    final result = await h.run(
+      '{"do":"wait","until":{"text_equals":{"on":{"screen":"s1","id":1},"text":""}},"timeout_ms":1}',
+      field,
+    );
+    expect(result.outcome, PhoneOperatorOutcome.unknown);
+    expect(h.calls.map((c) => c.$1), ['screen']);
+  });
+
+  test('quoted input with a stripped state tail cannot prove value equality by its current id', () async {
+    // Each row comes from two actual ScreenFormat inputs, one with a value and one with the apparent value in its label.
+    final disabled = page('s1', '  [1] 输入框 Search "alpha" 已聚焦 · 不可用', 1);
+    final ordinary = page('s1', '  [1] 输入框 Search "alpha" 已聚焦', 1);
+    const wait = '{"do":"wait","until":{"text_equals":{"on":{"screen":"s1","id":1},"text":"alpha"}},"timeout_ms":1}';
+    for (final (screen, expected) in [
+      (disabled, PhoneOperatorOutcome.unknown),
+      (ordinary, PhoneOperatorOutcome.done),
+    ]) {
+      final h = Harness([PhoneOperatorToolOutput(screen)]);
+      expect((await h.run(wait, screen)).outcome, expected);
+      expect(h.calls.map((c) => c.$1), ['screen']);
+    }
+    final typing = Harness([PhoneOperatorToolOutput(ordinary)]);
+    expect((await typing.run('{"do":"type","text":"demo"}', ordinary)).outcome, PhoneOperatorOutcome.done);
+    expect(typing.calls.single.$1, 'type');
+    expect(typing.calls.single.$2, {'screen': 's1', 'id': 1, 'text': 'demo'});
+  });
+
+  test('state-like label cannot prove membership, equality or a numbered reference across frames', () async {
+    final first = page('s1', '  [1] 按钮 Draft · 已选', 1);
+    final current = page('s2', '  [1] 按钮 Draft', 1);
+    for (final (response, condition) in [
+      (
+        first,
+        {
+          'exists': {'text': 'Draft'},
+        },
+      ),
+      (
+        first,
+        {
+          'gone': {'text': 'Draft · 已选'},
+        },
+      ),
+      (
+        first,
+        {
+          'text_equals': {
+            'on': {'screen': 's1', 'id': 1},
+            'text': 'Draft',
+          },
+        },
+      ),
+      (
+        current,
+        {
+          'exists': {'screen': 's1', 'id': 1},
+        },
+      ),
+    ]) {
+      final h = Harness([PhoneOperatorToolOutput(response)]);
+      final result = await h.run(jsonEncode({'do': 'wait', 'until': condition, 'timeout_ms': 1}), first);
+      expect(result.outcome, PhoneOperatorOutcome.unknown, reason: '$condition');
+      expect(h.calls.map((c) => c.$1), ['screen']);
+    }
+  });
+
   test('a risky expectation must change as a whole and include a new concrete state', () async {
     final before = page('s1', '  ⚠[1] 按钮 Send\n  [2] 文本 Sent', 2);
     final after = page('s2', '  [1] 文本 Sent\n  [2] 文本 Loading', 2);
@@ -327,7 +471,7 @@ void main() {
       const PhoneOperatorToolOutput('已经点击\n\n屏幕 s2 · 商店 · 竖屏 · 键盘收起 · 共 5 项\n（与 s1 相同，编号不变）'),
       PhoneOperatorToolOutput(updated),
     ]);
-    final r = await h.run('{"do":"tap","on":{"text":"综合"},"expect":{"exists":{"text":"搜索结果"}}}');
+    final r = await h.run('{"do":"tap","on":{"screen":"s1","id":2},"expect":{"exists":{"text":"搜索结果"}}}');
     expect(r.outcome, PhoneOperatorOutcome.done);
     expect(r.screen.text, updated);
     expect(h.calls.map((c) => c.$1), ['tap', 'screen']);
