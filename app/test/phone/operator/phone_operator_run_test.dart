@@ -180,7 +180,7 @@ void main() {
           'expect':
               expectation ??
               {
-                  'gone': {'text': 'Draft', 'index': ?index},
+                'gone': {'text': 'Draft', 'index': ?index},
               },
         }),
         PhoneOperatorScreen(source),
@@ -226,20 +226,63 @@ void main() {
         (before, 0, '$after\n$ocr\nV1 "Draft" [只读文字，未提供点击点]'),
         (before, 0, '$after\n$ocr\n$truncated'),
       ]) {
-        final observed = await execute(source, index: index, post: post);
+        final observed = await execute(source, index: index, post: post, expectMetAtDispatch: false);
         expect(observed.outcome, PhoneOperatorOutcome.unknown, reason: '$source\nindex=$index\n$post');
       }
     });
 
     test('a prior native index does not replace a new effect or the dispatch-time expectation fact', () async {
-      expect((await execute(before, post: before.replaceFirst('s1', 's2'))).outcome, PhoneOperatorOutcome.unknown);
+      expect(
+        (await execute(before, post: before.replaceFirst('s1', 's2'), expectMetAtDispatch: false)).outcome,
+        PhoneOperatorOutcome.unknown,
+      );
       expect((await execute(before, expectMetAtDispatch: true)).outcome, PhoneOperatorOutcome.unknown);
     });
 
-    test('compound expectations retain the native-index proof without accepting an unrelated marker', () async {
+    test('an indexed disappearance without a false dispatch fact keeps the acknowledgement and stops', () async {
+      for (final fact in [true, null]) {
+        final calls = <String>[];
+        final adapter = PhoneOperatorLegacy(
+          supportsRun: true,
+          call: (_, args) async {
+            final command = (args['steps'] as List).single as Map;
+            calls.add(command['do'] as String);
+            return result(command['do'] as String, after, expectMetAtDispatch: fact);
+          },
+        );
+        PhoneOperatorStepResult? observed;
+        final finish = await runPhoneOperator(
+          goal: 'Send once',
+          initialScreen: PhoneOperatorScreen(before),
+          cancellation: PhoneOperatorCancellation(),
+          maxSteps: 3,
+          timeBudget: const Duration(seconds: 2),
+          request: (_, _, _) => Stream.value(
+            '{"do":"tap","on":{"text":"Send"},"expect":{"gone":{"text":"Draft","index":0}}}\n'
+            '{"do":"key","key":"home"}\n',
+          ),
+          execute: (step, current, task) async {
+            final result = await adapter.execute(step, current, task);
+            observed ??= result;
+            return result;
+          },
+        );
+        expect(observed!.outcome, PhoneOperatorOutcome.unknown, reason: 'dispatch fact=$fact');
+        expect(observed!.actionConfirmed, isTrue);
+        expect(observed!.effectUnverified, isTrue);
+        expect(finish.completed, isFalse);
+        expect(finish.confirmedActions, ['tap']);
+        expect(finish.steps.single, contains('acknowledged'));
+        expect(finish.message, contains('效果未核实，勿重试'));
+        expect(calls, ['tap']);
+      }
+    });
+
+    test('a composite dispatch fact cannot establish the indexed gone branch', () async {
       for (final combination in ['all', 'any']) {
         final observed = await execute(
           before,
+          expectMetAtDispatch: false,
           expectation: {
             combination: [
               {
@@ -251,7 +294,9 @@ void main() {
             ],
           },
         );
-        expect(observed.outcome, PhoneOperatorOutcome.done);
+        expect(observed.outcome, PhoneOperatorOutcome.unknown);
+        expect(observed.actionConfirmed, isTrue);
+        expect(observed.effectUnverified, isTrue);
       }
     });
   });
