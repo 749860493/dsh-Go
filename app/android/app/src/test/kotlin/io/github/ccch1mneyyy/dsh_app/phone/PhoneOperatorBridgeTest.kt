@@ -231,6 +231,13 @@ class PhoneOperatorBridgeTest {
     private val server = McpServer(PhoneToolCatalog.listJson(), { _, _, _ -> error("unexpected path") })
     private fun admit(from: PhoneCaller? = caller) = bridge.admit(McpServer.Dispatch.Call(1, "task",
         mapOf("goal" to "goal", "hint" to "hint"), from, server), sessions)
+    private fun taskCall(auxiliary: Map<String, Any?>): McpServer.Dispatch.Call {
+        val context = mapOf("v" to 1, "sessionId" to caller.sessionId, "runId" to caller.runId,
+            "callId" to caller.callId, "runLifecycle" to 1) + auxiliary
+        return server.dispatch(Json.write(mapOf("jsonrpc" to "2.0", "id" to 1, "method" to "tools/call",
+            "params" to mapOf("name" to "task", "arguments" to mapOf("goal" to "goal", "hint" to "hint"),
+                "_meta" to mapOf(PhoneCaller.META_KEY to context))))) as McpServer.Dispatch.Call
+    }
     private fun startRun(): Pair<PhoneCallWork, java.util.concurrent.Future<String?>> {
         bridge.attach(host)
         val work = admit()
@@ -704,6 +711,64 @@ class PhoneOperatorBridgeTest {
         assertEquals(0, actions.get())
     }
 
+    @Test fun eachPrivateStartKeepsItsDispatchSequenceWhenEqualCallersRunInReverseOrder() {
+        val starts = mutableListOf<Map<String, Any?>>()
+        val client = object : PhoneOperatorBridge.Client {
+            override fun start(arguments: Map<String, Any?>, complete: (Any?) -> Unit) {
+                starts += arguments
+                complete(mapOf("text" to "done", "isError" to false))
+            }
+            override fun cancel(invocation: String) {}
+        }
+        val first = taskCall(mapOf("dispatchSeq" to 0L))
+        val second = taskCall(mapOf("dispatchSeq" to 2L))
+        val largest = taskCall(mapOf("dispatchSeq" to 9_007_199_254_740_991L))
+        assertEquals(first.caller, second.caller)
+        bridge.attach(client)
+        try {
+            for (call in listOf(second, first, largest)) {
+                val result = toolResult(bridge.admit(call, sessions).run())
+                assertFalse(result.text, result.isError)
+                assertEquals("done", result.text)
+            }
+            assertEquals(listOf(2L, 0L, 9_007_199_254_740_991L), starts.map { it["dispatchSeq"] })
+            assertEquals(3, starts.map { it["invocation"] }.toSet().size)
+            assertTrue(starts.all { it["sessionId"] == caller.sessionId && it["runId"] == caller.runId &&
+                it["callId"] == caller.callId && it["goal"] == "goal" && it["hint"] == "hint" })
+            assertEquals(3, reads.get())
+            assertEquals(0, actions.get())
+            assertEquals(0, confirms.get())
+        } finally { bridge.detach(client) }
+    }
+
+    @Test fun missingOrInvalidDispatchSequenceDoesNotPreventAnOtherwiseValidTask() {
+        val starts = mutableListOf<Map<String, Any?>>()
+        val client = object : PhoneOperatorBridge.Client {
+            override fun start(arguments: Map<String, Any?>, complete: (Any?) -> Unit) {
+                starts += arguments
+                complete(mapOf("text" to "done", "isError" to false))
+            }
+            override fun cancel(invocation: String) {}
+        }
+        val metadata = listOf(emptyMap<String, Any?>()) + listOf(null, -1L, "0", 0.5, true, 9_007_199_254_740_992L, Long.MAX_VALUE)
+            .map { mapOf("dispatchSeq" to it) }
+        bridge.attach(client)
+        try {
+            for (auxiliary in metadata) {
+                val call = taskCall(auxiliary)
+                assertEquals(caller, call.caller)
+                val result = toolResult(bridge.admit(call, sessions).run())
+                assertFalse(result.text, result.isError)
+                assertEquals("done", result.text)
+            }
+            assertEquals(metadata.size, starts.size)
+            assertTrue(starts.all { !it.containsKey("dispatchSeq") })
+            assertEquals(metadata.size, reads.get())
+            assertEquals(0, actions.get())
+            assertEquals(0, confirms.get())
+        } finally { bridge.detach(client) }
+    }
+
     @Test fun allowedAndDeniedStepsUseTheSameManagedOwnerAndExistingConfirmation() {
         val (_, reply) = startRun()
         val id = invocation()
@@ -961,13 +1026,26 @@ class PhoneOperatorBridgeTest {
         assertTrue(toolResult(reply.get(3, TimeUnit.SECONDS)).text.contains(result.text))
     }
 
+    @Test fun queuedStartUsesTheBudgetRemainingAtDelivery() {
+        val (_, reply) = startRun()
+        val id = invocation()
+        val budget = start.get().getValue("deadlineRemainingMs") as Long
+        clock.addAndGet(budget - 190)
+        assertEquals(190L, bridge.startBudgetMs(host, id))
+        clock.addAndGet(190)
+        assertNull(bridge.startBudgetMs(host, id))
+        finish(ToolOutput("stale"))
+        assertTrue(toolResult(reply.get(3, TimeUnit.SECONDS)).isError)
+        assertEquals(0, actions.get())
+    }
+
     @Test fun pendingMainStartCannotReachAReRegisteredClientForTheSameEngine() {
         val (_, reply) = startRun()
         val id = invocation()
-        assertTrue(bridge.canDeliverStart(host, id))
+        assertNotNull(bridge.startBudgetMs(host, id))
         bridge.detach(host)
         bridge.attach(host)
-        assertFalse(bridge.canDeliverStart(host, id))
+        assertNull(bridge.startBudgetMs(host, id))
         finish(ToolOutput("stale"))
         val out = toolResult(reply.get(3, TimeUnit.SECONDS))
         assertTrue(out.isError)
@@ -990,7 +1068,7 @@ class PhoneOperatorBridgeTest {
         assertTrue(out.text.contains("tap → ok"))
         assertTrue(out.text.contains("[2] 已保存"))
         assertFalse(out.text.contains("[1] 公开屏幕"))
-        assertFalse(bridge.canDeliverStart(host, id))
+        assertNull(bridge.startBudgetMs(host, id))
         assertEquals(1, actions.get())
     }
 
@@ -1017,7 +1095,7 @@ class PhoneOperatorBridgeTest {
         assertTrue(tasks.finish(original))
         val successor = tasks.begin() as PhoneTasks.Begin.Go
         assertNotEquals(original, successor.taskId)
-        assertFalse(bridge.canDeliverStart(host, id))
+        assertNull(bridge.startBudgetMs(host, id))
         assertTrue(step(id, "screen").isError)
         assertTrue(toolResult(reply.get(3, TimeUnit.SECONDS)).isError)
         assertTrue(tasks.isCurrent(successor.owner))

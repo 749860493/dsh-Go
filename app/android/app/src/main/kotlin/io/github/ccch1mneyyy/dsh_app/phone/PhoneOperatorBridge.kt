@@ -80,7 +80,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
         val scope = caller.sessionId to caller.runId
         val slot = Slot()
         val previous = continuations.put(scope, slot)?.history
-        val run = Run(host, caller, sessions, first, goal, previous, slot)
+        val run = Run(host, caller, sessions, first, goal, previous, slot, call.dispatchSeq)
         runs[run.id] = run
         return PhoneCallWork(
             invoke = { call.run { _, _, _ ->
@@ -99,7 +99,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
         runs[id]?.takeIf { client === host && it.client === host }
 
     /** Recheck the exact invocation on main when a previously posted start is about to be delivered. */
-    fun canDeliverStart(host: Client, id: String) = current(host, id)?.canDeliverStart() == true
+    fun startBudgetMs(host: Client, id: String) = current(host, id)?.startBudgetMs()
 
     fun abort(host: Client, id: String) = current(host, id)?.cancel(
         ToolOutput("本次快档调用已中止。请先核对在途动作的结果。", true)) == true // l10n:keep agent tool result
@@ -116,7 +116,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
 
     private inner class Run(val client: Client, val caller: PhoneCaller, val sessions: PhoneTaskSessions,
                             val first: PhoneTaskSessions.Admission, val goal: String,
-                            val previous: Continuation?, val slot: Slot) {
+                            val previous: Continuation?, val slot: Slot, val dispatchSeq: Long?) {
         val id = UUID.randomUUID().toString()
         private val record = checkNotNull(first.task)
         private val task = record.tasks
@@ -139,10 +139,11 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
 
         fun remaining() = (deadline - clock()).coerceAtLeast(0)
 
-        fun canDeliverStart(): Boolean = synchronized(lock) {
-            val owner = initialOwner ?: return false
-            started && terminal == null && remaining() > 0 && task.isCurrent(owner) &&
-                task.admissionEpoch() == first.scopeEpoch && !task.isPaused
+        fun startBudgetMs(): Long? = synchronized(lock) {
+            val owner = initialOwner ?: return null
+            if (!started || terminal != null || !task.isCurrent(owner) ||
+                task.admissionEpoch() != first.scopeEpoch || task.isPaused) return null
+            remaining().takeIf { it > 0 }
         }
 
         fun offer(step: Step): Boolean = synchronized(lock) {
@@ -348,6 +349,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
                         "supportsRun" to (PhoneToolCatalog.RUN in PhoneToolCatalog.names), "runResultVersion" to 1,
                         "supportsTargetSensitivity" to true, "supportsPrelaunch" to true)
                     request["supportsContinuation"] = true
+                    if (dispatchSeq != null) request["dispatchSeq"] = dispatchSeq
                     if (resumed != null) {
                         request["previousCompletedSteps"] = resumed.actions
                         if (resumed.truncated) request["previousStepsTruncated"] = true
