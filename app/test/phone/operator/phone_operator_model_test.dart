@@ -305,6 +305,28 @@ void main() {
     );
   });
 
+  test('Completions rejects a different or malformed choice before emitting its delta', () async {
+    Map<String, Object?> chunk(Object? index, String content) => {
+      'choices': [
+        {
+          'index': index,
+          'delta': {'content': content},
+        },
+      ],
+    };
+    for (final index in <Object?>[1, -1, 0.0, '0', null]) {
+      final client = _Client(Future.value(_events([chunk(0, 'first'), chunk(index, 'other'), '[DONE]'])));
+      await expectLater(
+        _stream(client, ProviderApi.openaiCompletions),
+        emitsInOrder([
+          'first',
+          emitsError(isA<PhoneOperatorModelError>().having((error) => error.code, 'code', 'invalid_response')),
+          emitsDone,
+        ]),
+      );
+    }
+  });
+
   test('Responses only completes at a completed response event', () async {
     final client = _Client(
       Future.value(

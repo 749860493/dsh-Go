@@ -401,6 +401,10 @@ final class _PhoneOperatorWire {
     if (choices.isEmpty) return null; // An optional usage-only trailer.
     if (choices.length != 1 || choices.first is! Map) throw const PhoneOperatorModelError('invalid_response');
     final choice = choices.first as Map;
+    final index = choice['index'];
+    if (choice.containsKey('index') && (index is! int || index != 0)) {
+      throw const PhoneOperatorModelError('invalid_response');
+    }
     final delta = choice['delta'];
     if (delta is! Map) throw const PhoneOperatorModelError('invalid_response');
     if (delta['tool_calls'] != null || delta['function_call'] != null) {
