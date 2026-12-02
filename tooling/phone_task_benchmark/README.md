@@ -116,3 +116,11 @@ python3 tooling/phone_task_benchmark/run.py \
 `--native-classpath` 接收 `ci-runtime.init.gradle` 从实际 Gradle Test 导出的 JSON。
 它与独立 `benchmark.jar` 是两种明确构建入口；CI 使用本次编译的完整原生生产类，
 Dart 端仍使用上述 JSON 行传输和 Flutter 服务边界替身，不宣称执行 Android/Flutter codec。
+
+## 技能回放 B 组
+
+`replay.py --native-classpath <本次Gradle运行时JSON> --out <新目录>` 使用同一24题，
+先真实执行read-plan训练，经现有编译器编译，再以fresh设备调用`run {skill,params}`。
+拒编原因、偏离、恢复请求及六段账全部保留。它要求真实Gradle classpath，不使用
+standalone jar。独立手动工作流默认选择`measurement=replay`；旧57点选择`delay-matrix`。
+测法、边界与固定来源结果见[技能回放对照](../../docs/phone-eval/skill-replay.md)。
