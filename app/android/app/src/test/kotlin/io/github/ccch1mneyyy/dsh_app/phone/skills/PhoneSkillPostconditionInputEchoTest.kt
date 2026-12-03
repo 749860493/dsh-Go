@@ -1,0 +1,122 @@
+package io.github.ccch1mneyyy.dsh_app.phone.skills
+
+import io.github.ccch1mneyyy.dsh_app.phone.Json
+import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Pure formatter/observed-fact/compiler boundary; no Core, driver, approval or Store execution. */
+class PhoneSkillPostconditionInputEchoTest {
+    private val pkg = "example.observed"
+    private val value = "x".repeat(400)
+    private val expected = PlanCondition.App(pkg)
+    private val bounds = Box(0, 0, 500, 2000)
+
+    private fun frame(id: String, saved: Boolean): RuntimeFrame {
+        val nodes = mutableListOf(
+            UiNode(className = "android.widget.EditText", text = value, hint = "Query", editable = true,
+                viewId = "$pkg:id/query", bounds = Box(20, 40, 400, 100)),
+            UiNode(className = "android.widget.Button", text = "Search", clickable = true,
+                bounds = Box(20, 140, 400, 200)),
+        )
+        for (index in 0..3) nodes += UiNode(text = "Detail $index", bounds = Box(20, 240 + index * 100, 400, 300 + index * 100))
+        if (saved) nodes += UiNode(text = "Saved: $value", bounds = Box(20, 740, 400, 800))
+        val windows = listOf(UiWindow(1, WindowKind.APP, pkg, null, bounds,
+            UiNode(bounds = bounds, children = nodes)))
+        val formatted = ScreenFormat.format(ScreenInput(id, "Observed", pkg, 500, 2000, false, windows))
+        return RuntimeFrame(ScreenSnapshot(id, formatted.text, "Observed", pkg), formatted,
+            ScreenFormat.observationKeys(windows), complete = true)
+    }
+
+    private data class Scenario(val plan: PhonePlan, val result: PhonePlanResult, val display: String)
+
+    private fun scenario(): Scenario {
+        val before = frame("s1", saved = false)
+        val after = frame("s2", saved = true)
+        val search = before.formatted.elements.single { it.label == "Search" }
+        val target = checkNotNull(PhoneSelector.bind(PlanSelector.Id(before.snapshot.id, search.id),
+            before.snapshot.id, before.formatted))
+        assertFalse(PhoneSkillSelectorProjection.mayBeClipped(target))
+        assertNull(search.unclippedLabel)
+        val dispatchFacts = PhoneSkillClippedSources.observe(target, search, before)
+        assertTrue(dispatchFacts.isEmpty())
+
+        val saved = after.formatted.elements.single { it.label.startsWith("Saved: ") }
+        val display = "Saved: " + "x".repeat(52) + "…"
+        assertEquals(ScreenFormat.LABEL_CAP, saved.label.length)
+        assertEquals(display, saved.label)
+        assertEquals(ScreenFormat.FULL_CAP, saved.fullText.length)
+        assertNull(saved.viewId)
+        val found = checkNotNull(PhoneSelector.bind(PlanSelector.Id(after.snapshot.id, saved.id),
+            after.snapshot.id, after.formatted))
+        assertEquals(display, found.text)
+        val concrete = PlanCondition.Exists(found)
+        assertEquals(ConditionCheck.Met, RuntimeConditions.check(PlanCondition.Gone(found), before, null,
+            listOf(before, after)))
+        assertEquals(ConditionCheck.Met, RuntimeConditions.check(concrete, after, before))
+        assertEquals(before.observationMetadataKeys, after.observationMetadataKeys)
+        assertEquals(ConditionCheck.Met, RuntimeConditions.check(PlanCondition.Changed, after, before))
+        val action = PlanAction.Tap(target)
+        val candidates = PhoneSkillPostconditions.observe(action, target, null, before, after)
+        assertEquals(listOf(concrete, PlanCondition.Changed), candidates)
+
+        val field = PlanSelector.Literal(viewId = "$pkg:id/query", role = "input")
+        val plan = PhonePlanParser.parse(mapOf("steps" to listOf(
+            mapOf("do" to "type", "text" to value, "on" to field.toJson(), "expect" to mapOf("app" to pkg)),
+            mapOf("do" to "tap", "on" to target.toJson(), "expect" to mapOf("app" to pkg)),
+        )))
+        // Typed native receipts are the same compiler boundary used by existing Unicode fixtures.
+        val result = PhonePlanResult(PlanOutcome.DONE, steps = listOf(
+            PlanStepResult(1, "type", field, textParameter = "text_1", packageAfter = pkg,
+                satisfiedExpect = expected, inputLabel = "Query"),
+            PlanStepResult(2, "tap", target, packageAfter = pkg, satisfiedExpect = expected,
+                observedPostconditions = candidates, clippedSources = dispatchFacts),
+        ))
+        assertTrue(result.steps.all { it.clippedSources.isEmpty() })
+        return Scenario(plan, result, display)
+    }
+
+    private fun trace(scenario: Scenario) = PhoneTaskTrace.Snapshot(PhoneTaskTrace.OwnerKey(1, 1),
+        scenario.plan.steps.map { step ->
+            val typing = step.action is PlanAction.Type
+            PhoneTaskTrace.Step(if (typing) PhoneTaskTrace.Action.TYPE else PhoneTaskTrace.Action.TAP,
+                scenario.plan.screen, if (typing) PhoneTaskTrace.Role.INPUT else PhoneTaskTrace.Role.BUTTON,
+                null, PhoneTaskTrace.Receipt.RETURNED_OK, postObservationAvailable = true, packageName = pkg)
+        }, ended = true, eligible = true, gap = null)
+
+    private fun assertSafeObservedCondition(script: PhoneSkillScript, display: String) {
+        assertEquals(1, script.parameters.size)
+        val rebound = script.bind(mapOf(script.parameters.single().name to "replacement"))
+        assertEquals("replacement", (rebound.steps.first().action as PlanAction.Type).text)
+        val requiredAndChanged = PlanCondition.AllOf(listOf(expected, PlanCondition.Changed))
+        assertEquals(Json.write(script.toMap()), requiredAndChanged, rebound.steps.last().expect)
+        assertFalse(Json.write(script.toMap()).contains(display))
+    }
+
+    @Test fun theFormatterAndActualPoststateSupplyTheClippedCandidateAndChanged() {
+        val observed = scenario()
+        println("POSTCONDITION_ECHO input_chars=${value.length} label_chars=${observed.display.length} " +
+            "dispatch_facts=${observed.result.steps.last().clippedSources.size} " +
+            "candidates=${observed.result.steps.last().observedPostconditions}")
+    }
+
+    @Test fun preparedCompilationKeepsSafeAppAndChangedWithoutThePoststateInputEcho() {
+        val observed = scenario()
+        val prepared = PhoneSkillScriptCompiler.prepareRun(observed.plan, observed.result)
+        assertNull(prepared.record.rejection)
+        val admitted = PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepared)
+        val result = PhoneSkillScriptCompiler.compilePrepared(trace(observed), admitted.map { it.record })
+        assertTrue(result.toString(), result is PhoneSkillScriptCompiler.Result.Ready)
+        assertSafeObservedCondition((result as PhoneSkillScriptCompiler.Result.Ready).script, observed.display)
+    }
+
+    @Test fun directCompilationKeepsSafeAppAndChangedWithoutThePoststateInputEcho() {
+        val observed = scenario()
+        val result = PhoneSkillScriptCompiler.compile(trace(observed),
+            listOf(PhoneSkillScriptCompiler.Run(observed.plan, observed.result)))
+        assertTrue(result.toString(), result is PhoneSkillScriptCompiler.Result.Ready)
+        assertSafeObservedCondition((result as PhoneSkillScriptCompiler.Result.Ready).script, observed.display)
+    }
+}
