@@ -1136,7 +1136,7 @@ class PhoneCore(
                             originalRegion.takeIf { declared != null && bound != null && actual != null && target != null &&
                                 declared.element.coordinate == null && bound.element.coordinate == null &&
                                 actual.element.coordinate == null && target.coordinate == null &&
-                                declared.element.id == bound.element.id && actual.element.fingerprint == target.fingerprint }
+                                declared.element.id == bound.element.id && sameRepairDispatchTarget(plan.screen, target, actual.element) }
                         }
                     })
                 val detected = localWait(observedWait, attempted)
@@ -2432,6 +2432,13 @@ class PhoneCore(
         summary = summary, decision = "stopped")
 
     companion object {
+        /** Identity evidence for skill repair only; action admission uses the existing driver path. */
+        internal fun sameRepairDispatchTarget(screen: PhoneScreen, target: ScreenElement, current: ScreenElement): Boolean =
+            when (screen) {
+                PhoneScreen.MAIN -> current.fingerprint == target.fingerprint
+                PhoneScreen.BACKGROUND -> current.fingerprint == target.fingerprint
+            }
+
         internal const val REPLAY = "replay"
         internal const val FOCUS_TEXT = "focus_text"
 
