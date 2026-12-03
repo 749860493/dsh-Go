@@ -1086,7 +1086,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         return Resolved(snap, el, cap, node, hit)
     }
 
-    private fun refuseWrite(r: Resolved, permission: RuntimePermissionRequest? = null): ActionResult? {
+    private fun refuseWrite(r: Resolved, permission: RuntimePermissionRequest? = null,
+                            nativeSecret: Boolean = false): ActionResult? {
         refuseRuntimeSensitive(r.cap)?.let { return it }
         if (permission != null && runtimePermission(r.cap, r.found) != permission)
             return ActionResult(false, "权限请求已变化，没有点击。请重新查看并确认当前应用和权限。") // l10n:keep agent result
@@ -1097,7 +1098,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             // l10n:keep agent screen result
             (r.snap.protectedPage || protectedPage(r.cap, r.found.windowId)) && !lifted.systemPages && permission == null -> ActionResult(false, "这是系统权限 / 安全相关页面，DSH 不在这里点击或输入。需要的话请用 handoff 交给用户。")
             // l10n:keep agent screen result
-            (r.el.password || r.el.secret) && !lifted.secretFields -> ActionResult(false, "这是密码 / 验证码一类的输入框，DSH 不替用户点或填。请用 handoff 让用户自己来。")
+            (r.el.password || r.el.secret || nativeSecret) && !lifted.secretFields -> ActionResult(false, "这是密码 / 验证码一类的输入框，DSH 不替用户点或填。请用 handoff 让用户自己来。")
             else -> null
         }
     }
@@ -1107,7 +1108,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val res = resolve(a.screenId, a.elementId, typedNavigation = !a.long)
         val r = res as? Resolved ?: return res as ActionResult
         try {
-            refuseWrite(r, a.runtimePermission.takeUnless { a.long })?.let { return it }
+            refuseWrite(r, permission = a.runtimePermission.takeUnless { a.long },
+                nativeSecret = r.node.isPassword || r.node.isEditable && isSecretField(r.node))?.let { return it }
             if (r.el.kind == ElementKind.LIST) {
                 // l10n:keep agent screen result
                 return ActionResult(false, "[${a.elementId}] 是列表本身，不能点。看更多用 scroll，整理全部条目用 collect。")
@@ -1658,7 +1660,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         cap.hiddenWindowTitle == null &&
             (cap.windows.isEmpty() || (ScreenFormat.textCount(cap.windows) < ScreenFormat.POOR_TREE && !previousPoorTree))
 
-    /** Classifies metadata from the caller's successful refresh, without another platform read. */
+    /** Classifies the current native node's metadata without another platform read. */
     private fun isSecretField(node: AccessibilityNodeInfo): Boolean {
         val hint = ScreenFormat.clean(node.hintText?.toString())
             ?: if (node.isShowingHintTextCompat()) ScreenFormat.clean(node.text?.toString()) else null
