@@ -27,6 +27,7 @@ import 'package:dsh_app/companion/companion_state.dart';
 import 'package:dsh_app/companion/companion_voice.dart' show CompanionPhoneLines;
 import 'package:dsh_app/companion/companion_widget.dart';
 import 'package:dsh_app/state/android_features.dart';
+import 'package:dsh_app/state/chat_state.dart' show chatProvider;
 import 'package:dsh_app/notify/chat_alerts.dart';
 import 'package:dsh_app/pets/pet_signals.dart';
 import 'package:dsh_app/runtime/runtime_state.dart';
@@ -302,13 +303,14 @@ class _FirstScreenBinding extends CompanionSessions {
 }
 
 class _FirstScreenVisit {
-  _FirstScreenVisit(this.visit, this.peer, this.bindings, this.writes, this.preparations, this.order);
+  _FirstScreenVisit(this.visit, this.peer, this.bindings, this.writes, this.preparations, this.order, this.historyReads);
   final _Visit visit;
   final CompanionSessionPeer peer;
   final _FirstScreenBinding bindings;
   final List<Map<String, Object?>> writes;
   final List<Map<String, Object?>> preparations;
   final List<String> order;
+  final List<Map<String, Object?>> historyReads;
 
   static Future<_FirstScreenVisit> open({
     Future<int> Function()? receipt,
@@ -316,10 +318,13 @@ class _FirstScreenVisit {
     bool contextSupported = true,
     bool commitScreenLines = false,
     String? Function()? screenStatus,
+    int? snapshotLimit,
+    Future<void> Function()? beforeHistory,
   }) async {
     final writes = <Map<String, Object?>>[];
     final preparations = <Map<String, Object?>>[];
     final order = <String>[];
+    final historyReads = <Map<String, Object?>>[];
     final preparedSessions = <String>{};
     final dirtySessions = <String>{};
     late final CompanionSessionPeer peer;
@@ -327,7 +332,25 @@ class _FirstScreenVisit {
     addTearDown(() => server.close(force: true));
     server.listen((request) async {
       request.response.headers.contentType = ContentType.json;
-      if (contextSupported && request.uri.path == '$dshGoCompanionPath/prompt-context') {
+      if (request.uri.path == '/api/session/page') {
+        final envelope = jsonDecode(await utf8.decoder.bind(request).join()) as Map;
+        final args = (envelope['payload']! as Map)['args']! as Map;
+        final query = Map<String, Object?>.from(args['request']! as Map);
+        historyReads.add(query);
+        await beforeHistory?.call();
+        final session = (query['address']! as Map)['sessionId']! as String;
+        final through = query['throughSeq']! as int;
+        final before = query['beforeSeq'] as int? ?? through + 1;
+        final older = (peer.records[session] ?? []).where((row) =>
+            (row['seq']! as int) <= through && (row['seq']! as int) < before).toList();
+        final start = older.length > 2 ? older.length - 2 : 0;
+        request.response.write(jsonEncode({
+          'type': 'server-response', 'rpcId': envelope['rpcId'],
+          'result': {'ok': true, 'value': {
+            'records': [for (final event in older.skip(start)) {'event': event}], 'hasMore': start > 0,
+          }},
+        }));
+      } else if (contextSupported && request.uri.path == '$dshGoCompanionPath/prompt-context') {
         final body = request.method == 'POST'
             ? Map<String, Object?>.from(jsonDecode(await utf8.decoder.bind(request).join()) as Map)
             : null;
@@ -382,7 +405,7 @@ class _FirstScreenVisit {
       }
       await request.response.close();
     });
-    peer = CompanionSessionPeer(DshConnection(Uri.parse('http://127.0.0.1:${server.port}')));
+    peer = CompanionSessionPeer(DshConnection(Uri.parse('http://127.0.0.1:${server.port}')), snapshotLimit: snapshotLimit);
     addTearDown(peer.closeAll);
     final bindings = _FirstScreenBinding();
     final visit = await _Visit.open([], connection: HostConnection(client: peer, isLocal: true), sessions: bindings);
@@ -392,7 +415,7 @@ class _FirstScreenVisit {
       sourceKey: companionBundledCharacterKey,
     );
     await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
-    return _FirstScreenVisit(visit, peer, bindings, writes, preparations, order);
+    return _FirstScreenVisit(visit, peer, bindings, writes, preparations, order, historyReads);
   }
 
   MemoryRow screen(int serial, int at, {String? phone, String? role, String? host}) => visit.memory.store.submitMessage(
@@ -4435,6 +4458,82 @@ void main() {
         expect(fixture.visit.ui.failures, isEmpty);
       } finally {
         if (!receipt.isCompleted) receipt.complete(503);
+        await pending;
+      }
+    }, _Loopback()),
+  );
+
+  test(
+    'screen replay reads older host receipt pages without loading them into the chat window',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      const session = 'first-screen-session';
+      final historyReady = Completer<void>();
+      final fixture = await _FirstScreenVisit.open(
+        commitScreenLines: true, snapshotLimit: 2, beforeHistory: () => historyReady.future,
+      );
+      fixture.bindings.binding = const CompanionBinding(session);
+      final seen = [fixture.screen(1, _now - 3000, host: session), fixture.screen(2, _now - 2000, host: session)];
+      final missing = fixture.screen(3, _now - 1000, host: session);
+      void committed(String id, String text, int at) => fixture.peer.journal(session, 'assistant/message', {
+        'turn': 0, 'step': 0, 'saidAtUtc': at,
+        'message': {'id': id, 'role': 'assistant', 'content': [{'type': 'text', 'text': text}], 'source': {'kind': 'model'}},
+      });
+      committed(seen.first['id']! as String, seen.first['text']! as String, seen.first['said_at_utc']! as int);
+      const laterId = 'screen:$session:00000000-0000-4000-8000-000000000007';
+      committed(laterId, '屏幕里的第 7 句。', _now - 2500);
+      committed(seen.last['id']! as String, seen.last['text']! as String, seen.last['said_at_utc']! as int);
+      for (var i = 0; i < 3; i++) fixture.peer.journal(session, 'session/title', {'title': 'Later conversation $i'});
+      Future<void>? pending;
+      try {
+        pending = fixture.visit.attachment.submit('接着聊之前的屏幕。');
+        await _until(() => fixture.historyReads.isNotEmpty || fixture.writes.isNotEmpty || fixture.peer.prompts.isNotEmpty);
+        expect(fixture.historyReads, hasLength(1), reason: 'a bounded snapshot is not proof of a missing old id');
+        expect(fixture.writes, isEmpty);
+        expect(fixture.peer.prompts, isEmpty);
+        historyReady.complete();
+        await pending;
+        expect(fixture.historyReads.map((query) => query['beforeSeq']), [4, 2]);
+        expect(fixture.historyReads.map((query) => query['throughSeq']), everyElement(5));
+        expect(fixture.writes.map((row) => row['id']), [missing['id']]);
+        final chat = fixture.visit.container.read(chatProvider(session));
+        expect(chat.hasMoreHistory, isTrue, reason: 'receipt lookup must not expand the UI transcript');
+        fixture.screen(7, _now - 2500, host: session);
+        final laterMissing = fixture.screen(8, _now, host: session);
+        await fixture.visit.attachment.submit('还有后来那句。');
+        expect(fixture.writes.map((row) => row['id']), [missing['id'], laterMissing['id']],
+            reason: 'cache every durable id on a read page, including a later phone-copy candidate');
+        expect(fixture.historyReads, hasLength(2), reason: 'already read older pages are not scanned on every send');
+        expect(fixture.peer.prompts, hasLength(2));
+        expect(fixture.visit.ui.failures, isEmpty);
+      } finally {
+        if (!historyReady.isCompleted) historyReady.complete();
+        await pending;
+      }
+    }, _Loopback()),
+  );
+
+  test(
+    'cancelling an older screen receipt lookup never starts the replay or waiting prompt',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      const session = 'first-screen-session';
+      final historyReady = Completer<void>();
+      final fixture = await _FirstScreenVisit.open(snapshotLimit: 2, beforeHistory: () => historyReady.future);
+      fixture.bindings.binding = const CompanionBinding(session);
+      fixture.screen(1, _now - 1000, host: session);
+      for (var i = 0; i < 4; i++) fixture.peer.journal(session, 'session/title', {'title': 'Older conversation $i'});
+      Future<void>? pending;
+      try {
+        pending = fixture.visit.attachment.submit('等我一下。');
+        await _until(() => fixture.historyReads.isNotEmpty || fixture.writes.isNotEmpty || fixture.peer.prompts.isNotEmpty);
+        expect(fixture.historyReads, hasLength(1));
+        expect(fixture.writes, isEmpty);
+        fixture.visit.attachment.stop();
+        historyReady.complete();
+        await pending;
+        expect(fixture.writes, isEmpty);
+        expect(fixture.peer.prompts, isEmpty);
+      } finally {
+        if (!historyReady.isCompleted) historyReady.complete();
         await pending;
       }
     }, _Loopback()),
