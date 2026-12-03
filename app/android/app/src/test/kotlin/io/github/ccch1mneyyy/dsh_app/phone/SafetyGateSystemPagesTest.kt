@@ -5,6 +5,23 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SafetyGateSystemPagesTest {
+    @Test fun unrecognizedDeviceLanguageUsesTheExistingSystemUnlockOnBothScreens() {
+        val pkg = "com.android.settings"
+        val tasks = PhoneTasks().apply { begin(); approve(pkg) }
+        var policy = PhonePolicies(confirmMode = ConfirmMode.ALWAYS)
+        val gate = SafetyGate({ policy }, tasks, { null })
+        val protected = ProtectedPages.isProtected(pkg, listOf("Options pour les développeurs"), "fr")
+        for (screen in PhoneScreen.entries) {
+            assertEquals("system-page", (gate.checkWrite(WriteKind.TAP, target(pkg, "Wi-Fi"), pkg, null,
+                screen = screen, protectedPage = protected) as SafetyGate.Verdict.Refuse).rule)
+        }
+        policy = policy.copy(unlocks = PhoneUnlocks(systemPages = true))
+        for (screen in PhoneScreen.entries) {
+            assertSame(SafetyGate.Verdict.Allow, gate.checkWrite(WriteKind.TAP, target(pkg, "Wi-Fi"), pkg, null,
+                screen = screen, protectedPage = protected))
+        }
+    }
+
     private fun target(pkg: String, label: String) =
         TargetInfo("s1", 1, "开关", label, pkg, null, false, false, false)
 

@@ -103,10 +103,11 @@ object ProtectedPages {
     /**
      * [titles]: the window title and [titleTexts] — where Settings names the page it shows.
      */
-    fun isProtected(packageName: String?, titles: List<String>): Boolean {
+    fun isProtected(packageName: String?, titles: List<String>, systemLanguage: String? = null): Boolean {
         if (packageName == null) return false
         if (packageName in packages) return true
         if (packageName !in settingsPackages) return false
+        if (systemLanguage != null && systemLanguage != "zh" && systemLanguage != "en") return true
         return titles.any { t -> titleWords.any { t.contains(it, ignoreCase = true) } }
     }
 

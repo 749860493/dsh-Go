@@ -4,6 +4,32 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class ProtectedPagesTest {
+    @Test fun otherDeviceLanguagesKeepAllSettingsPagesReadOnly() {
+        for (language in listOf("fr", "de", "ja", "")) {
+            for (pkg in ProtectedPages.settingsPackages) {
+                assertTrue(ProtectedPages.isProtected(pkg, listOf("Options pour les développeurs"), language))
+                assertTrue(ProtectedPages.isProtected(pkg, listOf("Wi-Fi"), language))
+                assertTrue(ProtectedPages.isProtected(pkg, emptyList(), language))
+            }
+        }
+    }
+
+    @Test fun chineseAndEnglishSettingsStillUsePageTitles() {
+        for (language in listOf("zh", "en")) {
+            assertFalse(ProtectedPages.isProtected("com.android.settings", listOf("Wi-Fi"), language))
+            assertFalse(ProtectedPages.isProtected("com.android.settings", listOf("显示"), language))
+            assertTrue(ProtectedPages.isProtected("com.android.settings", listOf("Developer options"), language))
+            assertTrue(ProtectedPages.isProtected("com.android.settings", listOf("安全与隐私"), language))
+        }
+    }
+
+    @Test fun deviceLanguageFallbackDoesNotProtectOrdinaryAppsOrSystemUi() {
+        assertFalse(ProtectedPages.isProtected("com.android.systemui", listOf("Notifications"), "fr"))
+        assertFalse(ProtectedPages.isProtected("weather.app", listOf("Security"), "fr"))
+        assertFalse(ProtectedPages.isProtected(null, emptyList(), "fr"))
+        assertTrue(ProtectedPages.isProtected("com.android.packageinstaller", emptyList(), "en"))
+    }
+
     private val controller = "com.android.permissioncontroller"
     private val bounds = Box(0, 0, 800, 1200)
     private fun window(message: String, pkg: String = controller,

@@ -497,7 +497,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val titles = cap.windows.mapNotNull { it.title } +
             ProtectedPages.titleTexts(cap.windows.firstOrNull()?.root, cap.screen.height)
         if ((cap.ownAppInFront || cap.packageName == ownPackage) && !lifted.ownApp ||
-            ProtectedPages.isProtected(cap.packageName, titles) && !lifted.systemPages) return null
+            isProtectedPage(service, cap.packageName, titles) && !lifted.systemPages) return null
         val matching = ScreenFormat.index(cap.windows).filter { it.kind == ElementKind.INPUT &&
             it.windowId == candidate.element.windowId && it.fingerprint == candidate.element.fingerprint }
             .singleOrNull() ?: return null
@@ -1753,7 +1753,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 val known = fresh && published() && cap.visualComplete && window?.kind == WindowKind.APP &&
                     !cap.ownAppInFront && !cap.systemInFront && cap.keyboardShown == false &&
                     !unavailable(cap) && secretFieldBounds(cap.windows).isEmpty() &&
-                    !ProtectedPages.isProtected(cap.packageName, titles)
+                    !isProtectedPage(service, cap.packageName, titles)
                 visual.observed(if (known) cap.visualWindowId else null, if (known) cap.packageName else null)
             }
         } catch (e: Throwable) { visual.observed(null, null); throw e }
@@ -1781,7 +1781,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
 
     private fun protectedPage(cap: Capture, windowId: Int? = null): Boolean {
         val window = if (windowId == null) cap.windows.firstOrNull() else cap.windows.firstOrNull { it.id == windowId }
-        return ProtectedPages.isProtected(window?.packageName ?: cap.packageName,
+        return isProtectedPage(service, window?.packageName ?: cap.packageName,
             listOfNotNull(window?.title) + ProtectedPages.titleTexts(window?.root, cap.screen.height))
     }
 

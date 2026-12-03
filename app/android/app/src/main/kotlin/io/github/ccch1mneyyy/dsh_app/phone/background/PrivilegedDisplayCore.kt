@@ -22,6 +22,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.ImageObservation
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.VisualFrame
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenFormat
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ProtectedPages
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.isProtectedPage
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -1615,7 +1616,7 @@ class PrivilegedDisplayCore internal constructor(
             if (!scanOtherWindows && roots.size > 1) tree.complete = false
             try {
                 walk(roots[selected.index]!!, tree, 0, 600, navigation = navigation)
-                tree.protectedPage = ProtectedPages.isProtected(pkg,
+                tree.protectedPage = isProtectedPage(context, pkg,
                     listOfNotNull(windows[selected.index].title?.toString()) + tree.titleTexts)
                 if (ProtectedPages.isPermissionController(pkg)) {
                     val labels = roots.mapNotNull { it?.packageName?.toString() }.distinct()
