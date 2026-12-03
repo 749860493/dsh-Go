@@ -897,7 +897,8 @@ class PhoneCore(
                     out.error || out.screen?.secure == true -> readFailure(out)
                     sensitive(observed) -> RuntimeDispatch(PlanOutcome.SENSITIVE, observed,
                         "当前页面含密码或验证码输入，请交回用户完成后再继续计划。") // l10n:keep
-                    observed != null -> RuntimeDispatch(frame = observed)
+                    observed != null -> interrupted()?.let { RuntimeDispatch(it.outcome, observed, it.message) }
+                        ?: RuntimeDispatch(frame = observed)
                     else -> RuntimeDispatch(PlanOutcome.STOPPED,
                         message = "当前驱动未提供可定位的页面观察，请使用单步工具或交回用户。") // l10n:keep
                 }.copy(waitEventCount = observation.waitEventCount, treeNodeVisits = observation.treeNodeVisits)
@@ -1097,7 +1098,7 @@ class PhoneCore(
                     }
                     actions[actions.lastIndex] = LocalActionResult(target.label, dispatched.outcome, closed,
                         resolved = if (closed == true) PhoneSelector.bind(PlanSelector.Id(frame.snapshot.id, target.id),
-                            frame.snapshot.id, frame.formatted) else null,
+                            frame.snapshot.id, frame.formatted)?.publicLiteral() else null,
                         packageName = observed.value.targetPackage.takeIf { closed == true },
                         traceIndex = observed.value.traceIndex.takeIf { closed == true })
                     localCheckpoint(actions)
@@ -1174,7 +1175,8 @@ class PhoneCore(
                                 request.onBeforeDispatch?.let { accept -> {
                                     val fresh = driver?.runtimeBaseline()
                                     accept(fresh)
-                                    if (request.stopOnSensitive && sensitive(fresh)) {
+                                    if (env.isLocked()) locked("open")
+                                    else if (request.stopOnSensitive && sensitive(fresh)) {
                                         val shown = screen(Args(mapOf("background" to false, "image" to false)), owner).screen
                                         Out("当前页面含密码、验证码或受保护内容，请交回用户完成后再继续计划。", // l10n:keep
                                             error = true, screen = shown, decision = "refused:secret-field")
@@ -1242,13 +1244,15 @@ class PhoneCore(
                 val message = if (retainReceipt || mainOpenReceipt && stop?.outcome == PlanOutcome.STOPPED)
                     joinReceipts(listOfNotNull(out.text, stop?.message).filter { it.isNotEmpty() }.distinct())
                 else stop?.message ?: readRefused?.message ?: out.text
-                val initial = RuntimeDispatch(stop?.outcome ?: when {
+                val outcome = stop?.outcome ?: when {
                     readRefused != null -> PlanOutcome.DENIED
                     observed.candidates.isNotEmpty() -> PlanOutcome.AMBIGUOUS
                     sensitiveResult -> PlanOutcome.SENSITIVE
                     else -> runtimeOutcome(out)
-                }, actual, message, observed.waitMs, observed.waitedFor,
-                    if (action is PlanAction.Collect && readRefused == null && !sensitiveResult && !out.error) out.text else null,
+                }
+                val initial = RuntimeDispatch(outcome, actual, message, observed.waitMs, observed.waitedFor,
+                    if (action is PlanAction.Collect && readRefused == null && !sensitiveResult &&
+                        (!out.error || out.decision == "timeout" && outcome == PlanOutcome.TIMEOUT)) out.text else null,
                     candidates,
                     observed.waitEventCount, observed.treeNodeVisits,
                     targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null && inputReadable && !sensitiveResult },
