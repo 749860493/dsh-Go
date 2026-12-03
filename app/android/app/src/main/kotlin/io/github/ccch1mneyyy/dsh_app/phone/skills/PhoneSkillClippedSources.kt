@@ -9,13 +9,15 @@ import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.security.MessageDigest
 import java.text.Normalizer
+import java.util.Locale
 
 /** Complete suffix commitments from an actual masked source, never a short input-prefix guess. */
 object PhoneSkillClippedSources {
     internal const val MAX_WORK = 2_000_000
     internal class Budget { internal var remaining = MAX_WORK }
+    internal data class DisplayDigest(val length: Int, val digest: String, val suffix: String?)
     class Fact internal constructor(
-        internal val displays: List<PhoneSkillScriptCompiler.ValueFingerprint>, hashes: ByteArray,
+        internal val displays: List<DisplayDigest>, hashes: ByteArray,
         val work: Int, val limited: Boolean = false,
     ) {
         private val suffixes = hashes.copyOf()
@@ -38,8 +40,17 @@ object PhoneSkillClippedSources {
         for (char in value) { digest.update((char.code ushr 8).toByte()); digest.update(char.code.toByte()) }
         return digest.digest()
     }
+    // Keep simple-case pairs together before full string casing expands characters.
+    internal fun fold(value: String) = buildString(value.length) {
+        var index = 0
+        while (index < value.length) {
+            val point = value.codePointAt(index)
+            appendCodePoint(Character.toLowerCase(Character.toUpperCase(point)))
+            index += Character.charCount(point)
+        }
+    }.uppercase(Locale.ROOT)
     private fun forms(value: String) = listOf(value, Normalizer.normalize(value, Normalizer.Form.NFKC))
-        .map(PhoneSkillScriptCompiler::fold).distinct()
+        .map(::fold).distinct()
 
     /** Null is unknown. A work overflow is learning evidence of LIMIT, never a dispatch failure. */
     internal fun capture(displayed: String, source: String, cap: Int, budget: Budget): Fact? {
@@ -51,10 +62,10 @@ object PhoneSkillClippedSources {
             budget.remaining -= maxOf(1, value.length)
             return if (budget.remaining < 0) null else digest(value)
         }
-        val displays = mutableListOf<PhoneSkillScriptCompiler.ValueFingerprint>()
+        val displays = mutableListOf<DisplayDigest>()
         for (form in forms(displayed)) {
             val hashed = hash(form) ?: return limited()
-            displays += PhoneSkillScriptCompiler.ValueFingerprint(form.length, hex(hashed), true,
+            displays += DisplayDigest(form.length, hex(hashed),
                 if (form.endsWith("…")) "…" else null)
         }
         val packed = ByteArrayOutputStream()
@@ -120,7 +131,7 @@ object PhoneSkillClippedSources {
                     val length = input.readInt(); val hash = input.readUTF(); val suffix = input.readUTF()
                     require(length in 1..MAX_WORK && hash.matches(Regex("[0-9a-f]{64}")))
                     require(suffix.isEmpty() || suffix == "…")
-                    PhoneSkillScriptCompiler.ValueFingerprint(length, hash, true, suffix.takeIf(String::isNotEmpty))
+                    DisplayDigest(length, hash, suffix.takeIf(String::isNotEmpty))
                 }
                 val sizeBytes = input.readInt(); require(sizeBytes in 0..PhoneTaskTrace.MAX_BYTES && sizeBytes % 32 == 0)
                 val packed = ByteArray(sizeBytes); input.readFully(packed)

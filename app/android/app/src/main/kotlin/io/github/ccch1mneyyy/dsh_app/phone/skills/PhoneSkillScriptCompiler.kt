@@ -18,7 +18,6 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Collections
-import java.util.Locale
 
 /** The request plan is transient input context, never a source of observed postconditions. */
 internal object PhoneSkillScriptCompiler {
@@ -528,15 +527,7 @@ internal object PhoneSkillScriptCompiler {
         }).distinct()
     }
     private fun fingerprint(value: String) = ValueFingerprint(value.length, hash(MessageDigest.getInstance("SHA-256"), value, 0, value.length))
-    // Keep simple-case pairs together before full string casing expands characters.
-    internal fun fold(value: String) = buildString(value.length) {
-        var index = 0
-        while (index < value.length) {
-            val point = value.codePointAt(index)
-            appendCodePoint(Character.toLowerCase(Character.toUpperCase(point)))
-            index += Character.charCount(point)
-        }
-    }.uppercase(Locale.ROOT)
+    internal fun fold(value: String) = PhoneSkillClippedSources.fold(value)
     // Comparison only: exact input identities and retained literals keep their original strings.
     private fun comparisonForms(value: String) = listOf(value, Normalizer.normalize(value, Normalizer.Form.NFKC)).distinct()
     private fun hash(digest: MessageDigest, value: String, start: Int, length: Int): String {
@@ -565,7 +556,8 @@ internal object PhoneSkillScriptCompiler {
         private val inputValues = inputs.flatMap { it.privateValues }
         private val inputHashes = inputValues.map { it.digest }.toSet()
         private val values = (inputValues.takeIf { includeInputs }.orEmpty() +
-            evidence.filter { it.matches(inputHashes) }.flatMap { it.displays }).groupBy { Triple(it.length, it.folded, it.suffix) }
+            evidence.filter { it.matches(inputHashes) }.flatMap { it.displays }.map {
+                ValueFingerprint(it.length, it.digest, true, it.suffix) }).groupBy { Triple(it.length, it.folded, it.suffix) }
             .mapValues { it.value.map { value -> value.digest }.toSet() }
         private val digest = MessageDigest.getInstance("SHA-256")
         private fun digest(value: String, start: Int, length: Int): String {
