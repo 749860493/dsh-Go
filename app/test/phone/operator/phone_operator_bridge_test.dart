@@ -166,6 +166,61 @@ void main() {
     expect(responseMap['text'], contains('tap'));
   });
 
+  test('an unsupported public effect keeps the native action in continuation history', () async {
+    final actions = <String>[];
+    final command = {
+      'do': 'tap',
+      'on': {'text': 'Send'},
+      'expect': {
+        'exists': {'view_id': 'sample:id/completed'},
+      },
+    };
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'operatorStep') return true;
+      final step = (call.arguments['arguments']['steps'] as List).single as Map;
+      actions.add(step['do'] as String);
+      return {
+        'text': '完成 1 步',
+        'isError': false,
+        'postScreenConfirmed': true,
+        'targetSensitive': true,
+        'planResult': {
+          'outcome': 'done',
+          'stopped_at': null,
+          'candidates': [],
+          'screen': page('s2', 'Completed'),
+          'steps': [
+            {
+              'step': 1,
+              'do': 'tap',
+              'resolved': {'text': 'Send'},
+              'skipped': false,
+              'completed': true,
+            },
+          ],
+        },
+      };
+    });
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () => MockClient((_) async => response('${jsonEncode(command)}\n{"do":"key","key":"home"}\n')),
+    )..attach();
+    final output = await push('operatorStart', {
+      ...start('unsupported-effect'),
+      'supportsRun': true,
+      'runResultVersion': 1,
+      'supportsTargetSensitivity': true,
+      'supportsContinuation': true,
+    }) as Map;
+    expect(actions, ['tap']);
+    expect(output['isError'], isFalse);
+    expect(output['continuationSteps'], ['tap']);
+    expect(output['text'], contains('acknowledged'));
+    expect(output['text'], contains('效果未核实，勿重试'));
+    expect(output['text'], isNot(startsWith('已完成：')));
+  });
+
   test('completed rounds reuse one client only within their operator invocation', () async {
     var clients = 0, closes = 0, posts = 0, reads = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -295,6 +350,79 @@ void main() {
     expect(calls.where((c) => c.method == 'operatorStep'), hasLength(3));
     expect(progress.active, isEmpty);
     expect(events, isEmpty);
+  });
+
+  test('only the native acknowledgement retains a sensitive write and never runs the buffered suffix', () async {
+    const protected = '提示：这是系统权限 / 安全相关页面，DSH 只看不操作；需要的话用 handoff 交给用户。';
+    var action = 'key';
+    final post = page('s2', 'Secret field');
+    var screen = post;
+    Object? fact;
+    var restricted = false;
+    final executed = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method != 'operatorStep') return true;
+      final step = (call.arguments['arguments']['steps'] as List).single as Map;
+      executed.add(step['do'] as String);
+      return {
+        'text': 'opaque',
+        'isError': true,
+        'sensitiveWriteAcknowledged': ?fact,
+        'readRestricted': restricted,
+        'planResult': {
+          'outcome': 'sensitive',
+          'stopped_at': 1,
+          'candidates': [],
+          'screen': screen,
+          'steps': [
+            {'step': 1, 'do': action, 'resolved': null, 'skipped': false},
+          ],
+        },
+      };
+    });
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () => MockClient((_) async {
+        final first = switch (action) {
+          'open' => '{"do":"open","app":"example.app"}',
+          'key' => '{"do":"key","key":"back"}',
+          _ => '{"do":"tap","on":{"text":"Next"}}',
+        };
+        return response('$first\n{"do":"read"}\n');
+      }),
+    )..attach();
+    for (final (command, value, hasNotice, denied, confirmed) in [
+      ('open', null, true, false, false),
+      ('open', false, false, false, false),
+      ('open', true, true, false, true),
+      ('open', true, false, false, true),
+      ('key', null, true, false, false),
+      ('key', false, false, false, false),
+      ('key', 'true', true, false, false),
+      ('key', true, true, false, true),
+      ('key', true, false, false, true),
+      ('tap', true, true, false, true),
+      ('tap', true, false, false, true),
+      ('tap', true, false, true, false),
+    ]) {
+      action = command;
+      fact = value;
+      restricted = denied;
+      screen = hasNotice ? '$post\n$protected' : post;
+      executed.clear();
+      final out = await push('operatorStart', {
+        ...start('sensitive'),
+        'supportsRun': true,
+        'runResultVersion': 1,
+        'supportsContinuation': true,
+      }) as Map;
+      final stop = (out['text'] as String).split('\n').singleWhere((line) => line.startsWith('停在：'));
+      expect(stop, contains('sensitive'));
+      expect(executed, [command]);
+      expect(out['continuationSteps'], confirmed ? [command] : isEmpty);
+      expect((out['text'] as String).contains('效果未核实'), confirmed && command == 'tap');
+    }
   });
 
   test('only the current native ordinary tap can release the next buffered action without an expectation', () async {
