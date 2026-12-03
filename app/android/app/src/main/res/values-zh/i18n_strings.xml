@@ -197,6 +197,7 @@
     <string name="phone_key_recents">最近任务</string>
     <string name="phone_key_notifications">通知栏</string>
     <string name="phone_confirm_first_app">允许 DSH 在本任务中操作「%1$s」？第一步：%2$s</string>
+    <string name="phone_confirm_runtime_permission">给「%1$s」开启这项权限？\n%2$s</string>
     <string name="phone_confirm_element">元素</string>
     <string name="phone_confirm_tap">在「%1$s」点「%2$s」</string>
     <string name="phone_confirm_long_tap">在「%1$s」长按「%2$s」</string>

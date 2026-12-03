@@ -202,6 +202,7 @@
     <string name="phone_key_recents">Recents</string>
     <string name="phone_key_notifications">Notifications</string>
     <string name="phone_confirm_first_app">Allow DSH to control “%1$s” for this task? First step: %2$s</string>
+    <string name="phone_confirm_runtime_permission">Grant “%1$s” this permission?\n%2$s</string>
     <string name="phone_confirm_element">element</string>
     <string name="phone_confirm_tap">Tap “%2$s” in “%1$s”</string>
     <string name="phone_confirm_long_tap">Press and hold “%2$s” in “%1$s”</string>
