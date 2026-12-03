@@ -10,7 +10,7 @@ class BackgroundTargetMatchTest {
     private val third = ElementBounds(30, 180, 110, 220)
     private fun element(id: Int = 1, label: String = "目标", bounds: ElementBounds = left,
                         window: Int = 41, checked: Boolean? = null, viewId: String? = "example:id/target") =
-        Element(id, "按钮", label, Region.MIDDLE, viewId = viewId,
+        Element(id, "按钮", BackgroundTree.label(label, "", false, false, false), Region.MIDDLE, viewId = viewId,
             nativeWindowId = window, nativeBounds = bounds, nativeChecked = checked)
     private fun match(old: Element, current: List<Element>) =
         BackgroundTargetMatch.resolve(BackgroundTargetMatch.request(old)::get, current)
@@ -52,6 +52,21 @@ class BackgroundTargetMatchTest {
         val result = match(element(), listOf(element(label = "别的", bounds = right)))
         assertEquals(DispatchTargetMatch.Result.Missing, result)
         assertTrue(DispatchTargetMatch.refusal(result, "目标").contains("已不在当前屏幕"))
+    }
+
+    @Test fun aClippedLabelCannotAliasAnotherNativeTarget() {
+        val prefix = "shared-prefix-".repeat(8)
+        val old = element(label = prefix + "original")
+        val replacement = element(label = prefix + "replacement", bounds = right)
+        assertEquals(old.label, replacement.label)
+        assertEquals(DispatchTargetMatch.Result.Missing, match(old, listOf(replacement)))
+    }
+
+    @Test fun theSameFullLabelCanStillMoveAfterDisplayClipping() {
+        val name = "shared-prefix-".repeat(8) + "original"
+        val old = element(label = name)
+        val moved = element(label = name, bounds = right)
+        assertSame(moved, (match(old, listOf(moved)) as DispatchTargetMatch.Result.Found<Element>).target)
     }
 
     @Test fun nativeIdentitySurvivesTheActualRequestCodecWithoutChangingPublicText() {

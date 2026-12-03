@@ -26,6 +26,8 @@ class PhoneTargetMatchingBenchmarkTest {
 
     @Test fun identicalRowsMovingTogetherDoNotSelectAnArbitraryCopy() = refused("duplicates-moved")
 
+    @Test fun aRemainingDuplicateCannotReplaceTheRowThatLeftTheScreen() = refused("duplicate-left-screen")
+
     @Test fun aMissingTargetReturnsTheNewScreenWithoutDispatch() = refused("missing")
 
     private fun refused(name: String) {
@@ -92,7 +94,7 @@ class PhoneTargetMatchingBenchmarkTest {
 
 /** Invoked explicitly for before/after counts; no Android, model service, or wall-clock measurement. */
 internal object PhoneTargetMatchingBenchmark {
-    val cases = listOf("translated", "replaced", "duplicates-moved", "missing", "exact-before-duplicates", "literal-refreshed")
+    val cases = listOf("translated", "replaced", "duplicates-moved", "duplicate-left-screen", "missing", "exact-before-duplicates", "literal-refreshed")
 
     data class Result(val name: String, val output: ToolOutput, val actions: Int, val reads: Int,
                       val targetChangeRefusals: Int, val targetRefreshReads: Int,
@@ -131,7 +133,7 @@ internal object PhoneTargetMatchingBenchmark {
 
     fun run(name: String): Result {
         require(name in cases)
-        val duplicate = name == "duplicates-moved" || name == "exact-before-duplicates"
+        val duplicate = name == "duplicates-moved" || name == "duplicate-left-screen" || name == "exact-before-duplicates"
         val original = when {
             duplicate -> frame(button(1, "Details", "target", first), button(2, "Details", "target", second))
             name == "replaced" -> frame(button(1, "Continue", "target", first), button(2, "Cancel", "other", second))
@@ -141,6 +143,7 @@ internal object PhoneTargetMatchingBenchmark {
             "translated" -> frame(button(1, "Continue", "target", shifted))
             "replaced" -> frame(button(2, "Cancel", "other", first), button(1, "Continue", "target", second))
             "duplicates-moved" -> frame(button(1, "Details", "target", shifted), button(2, "Details", "target", shiftedSecond))
+            "duplicate-left-screen" -> frame(button(2, "Details", "target", shifted))
             "exact-before-duplicates" -> frame(button(1, "Details", "target", first), button(2, "Details", "target", shiftedSecond))
             "literal-refreshed" -> frame(button(3, "Continue", "new-target", shifted))
             else -> frame(button(2, "Cancel", "other", second))
