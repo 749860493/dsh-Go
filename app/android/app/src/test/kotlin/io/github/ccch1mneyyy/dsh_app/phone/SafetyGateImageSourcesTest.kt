@@ -38,6 +38,7 @@ class SafetyGateImageSourcesTest {
         assertNull(result.image)
         assertNull(result.imageMime)
         assertEquals(original.readPackages, result.readPackages)
+        assertEquals(result.text, gate.filterScreen(result).text)
     }
 
     @Test fun wholeScreenRefusalsStillTakePriorityOverImageOnlyRefusal() {
@@ -46,7 +47,7 @@ class SafetyGateImageSourcesTest {
             screen().copy(packageName = "example.b"),
             screen().copy(packageName = SafetyRules.OWN_PACKAGE),
             screen().copy(readPackages = setOf("example.b")),
-            screen().copy(secure = true),
+            screen().copy(hidden = true),
         )) {
             val result = gate.filterScreen(original)
             assertFalse(result.text.contains("合法正文"))

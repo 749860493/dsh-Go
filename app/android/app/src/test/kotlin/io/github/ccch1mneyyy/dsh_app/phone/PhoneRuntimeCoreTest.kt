@@ -57,6 +57,7 @@ class PhoneRuntimeCoreTest {
             var counter = 0
             var reportReadCounters = true
             var secureRead = false
+            var hiddenRead = false
             var exposeRuntimeFrame = true
             val observationCounters = mutableListOf<Pair<Long?, Long?>>()
             var latest: RuntimeFrame? = null
@@ -64,6 +65,7 @@ class PhoneRuntimeCoreTest {
             var collectDeadlineReached = false
             var collectScreen = true
             var secureCollect = false
+            var hiddenCollect = false
             var collectPackage: String? = null
             var collectSources: Set<String> = emptySet()
             var collectItems = listOf("row one", "row two")
@@ -98,7 +100,7 @@ class PhoneRuntimeCoreTest {
                 val ocr = localOcr?.numbered((native.elements.maxOfOrNull { it.id } ?: 0) + 1, 1, packageName)
                 val formatted = ocr?.appendTo(native) ?: native
                 val snapshot = ScreenSnapshot(id, formatted.text, "Sample", packageName,
-                    secure = secureRead, readPackages = setOf(packageName) + additionalReadPackages)
+                    secure = secureRead, hidden = hiddenRead, readPackages = setOf(packageName) + additionalReadPackages)
                 return RuntimeFrame(snapshot, formatted, formatted.elements.map { it.observationKey }, true,
                     hasSecretFields = formatted.elements.any { it.password || it.secret }, treeNodeVisits = count)
             }
@@ -187,7 +189,7 @@ class PhoneRuntimeCoreTest {
                 val deadlineReached = collectDeadlineReached
                 collectStop?.let { waiting.current()?.recordStop(it) }
                 collectPackage?.let { packageName = it }
-                val snapshot = publish().copy(secure = secureCollect)
+                val snapshot = publish().copy(secure = secureCollect, hidden = hiddenCollect)
                 afterCollect()
                 return CollectResult(items, 1, "end", snapshot.takeIf { collectScreen },
                     readPackages = collectSources, deadlineReached = deadlineReached)
@@ -238,8 +240,10 @@ class PhoneRuntimeCoreTest {
                 override fun clipboardGet() = error("unused")
             }
         }, tasks, ActionLog(), worker)
-        fun run(vararg steps: Map<String, Any?>): Map<*, *> = core.call(PhoneToolCatalog.RUN,
-            mapOf("steps" to steps.toList())).also { lastOutput = it }.nativePlanResult!!.toJson()
+        fun run(vararg steps: Map<String, Any?>): Map<*, *> = runOn(PhoneScreen.MAIN, *steps)
+        fun runOn(screen: PhoneScreen, vararg steps: Map<String, Any?>): Map<*, *> = core.call(PhoneToolCatalog.RUN,
+            mapOf("screen" to screen.name.lowercase(), "steps" to steps.toList()))
+            .also { lastOutput = it }.nativePlanResult!!.toJson()
         override fun close() = worker.shutdown()
     }
 
@@ -254,7 +258,7 @@ class PhoneRuntimeCoreTest {
                 mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to screenshotRefused))
             assertTrue("$screen screenshotRefused=$screenshotRefused: ${read.text}", read.text.contains("继续"))
             assertNull(read.image)
-            val result = f.run(tap("继续"))
+            val result = f.runOn(screen, tap("继续"))
             assertEquals("$screen reads=${driver.reads} actions=${f.actions.size}", "done", result["outcome"])
             assertEquals(1, f.actions.size)
             assertTrue(checkNotNull(result["screen"] as? String).contains("继续"))
@@ -268,12 +272,12 @@ class PhoneRuntimeCoreTest {
             driver.secureRead = true
             f.policies = f.policies.copy(unlocks = PhoneUnlocks(secretFields = unlocked))
             f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND)))
-            val ordinary = f.run(tap("继续"))
+            val ordinary = f.runOn(screen, tap("继续"))
             assertEquals("$screen unlocked=$unlocked reads=${driver.reads} actions=${f.actions.size}",
                 "done", ordinary["outcome"])
             assertEquals(1, f.actions.size)
             assertFalse(checkNotNull(ordinary["screen"] as? String).contains("old"))
-            val secret = f.run(tap("密码"))
+            val secret = f.runOn(screen, tap("密码"))
             assertEquals(if (unlocked) "done" else "sensitive", secret["outcome"])
             assertEquals(if (unlocked) 2 else 1, f.actions.size)
             if (!unlocked) assertTrue(checkNotNull(f.lastOutput).text.contains("交给用户") ||
@@ -289,7 +293,7 @@ class PhoneRuntimeCoreTest {
             driver.secureRead = true
             driver.secureCollect = true
             f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND)))
-            val result = f.run(mapOf("do" to "collect", "on" to mapOf("role" to "列表"), "max_pages" to 1))
+            val result = f.runOn(screen, mapOf("do" to "collect", "on" to mapOf("role" to "列表"), "max_pages" to 1))
             assertEquals("$screen reads=${driver.reads} collections=${driver.collectRequests.size}",
                 "done", result["outcome"])
             assertEquals(1, driver.collectRequests.size)
@@ -298,13 +302,27 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun hiddenContentStillStopsThePlanWithOrWithoutAScreenshotRefusal() {
+        for (screen in PhoneScreen.entries) for (screenshotRefused in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.hiddenRead = true
+            driver.secureRead = screenshotRefused
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND)))
+            val result = f.runOn(screen, tap("继续"))
+            assertEquals("sensitive", result["outcome"])
+            assertTrue(f.actions.isEmpty())
+            assertFalse(checkNotNull(f.lastOutput).text.contains("继续"))
+        }
+    }
 
-    @Test fun sensitiveSingletonDistinguishesObservationFromAnAcknowledgedKey() {
+
+    @Test fun hiddenSingletonDistinguishesObservationFromAnAcknowledgedKey() {
         for (dispatchFirst in listOf(false, true)) Fixture().use { f ->
             val ordinary = listOf(button("Continue"))
             val sensitive = listOf(input(secret = true))
             f.main.nodes = if (dispatchFirst) ordinary else sensitive
-            f.afterAction = { f.main.nodes = sensitive }
+            f.main.hiddenRead = !dispatchFirst
+            f.afterAction = { f.main.nodes = sensitive; f.main.hiddenRead = true }
 
             val result = f.run(mapOf("do" to "key", "key" to "back", "expect" to mapOf("changed" to true)))
             val output = checkNotNull(f.lastOutput)
@@ -329,18 +347,19 @@ class PhoneRuntimeCoreTest {
         }
     }
 
-    @Test fun sensitiveSingletonOpenRecordsLaunchAcceptanceEvenAfterRedirection() {
+    @Test fun hiddenSingletonOpenRecordsLaunchAcceptanceEvenAfterRedirection() {
         val target = "target.app"
         val redirect = "different.foreground"
         for (after in listOf(null, target, redirect)) Fixture().use { f ->
             f.installedApps = listOf(AppEntry("Target", PhoneAppIdentity(target, 10124)))
             val sensitive = listOf(input(secret = true))
             if (after == null) {
-                f.beforeObserve = { f.main.nodes = sensitive }
+                f.beforeObserve = { f.main.nodes = sensitive; f.main.hiddenRead = true }
             } else {
                 f.afterLaunch = {
                     f.main.packageName = after
                     f.main.nodes = sensitive
+                    f.main.hiddenRead = true
                 }
             }
 
@@ -1129,10 +1148,10 @@ class PhoneRuntimeCoreTest {
         }
     }
 
-    @Test fun sensitiveReadKeepsCountersFromTheSameObservation() {
+    @Test fun passwordReadKeepsCountersFromTheSameObservation() {
         Fixture().use { f ->
             f.main.nodes = listOf(input(secret = true)) + List(28) { UiNode(text = "row $it", bounds = bounds) }
-            assertReadCounters(f, PlanOutcome.SENSITIVE, 0L, 30L)
+            assertReadCounters(f, PlanOutcome.DONE, 0L, 30L)
             assertTrue(f.main.latest!!.hasSecretFields)
         }
     }
@@ -1145,9 +1164,9 @@ class PhoneRuntimeCoreTest {
         }
     }
 
-    @Test fun protectedScreenReadKeepsCountersWhileWithholdingContent() {
+    @Test fun hiddenScreenReadKeepsCountersWhileWithholdingContent() {
         Fixture().use { f ->
-            f.main.secureRead = true
+            f.main.hiddenRead = true
             assertReadCounters(f, PlanOutcome.SENSITIVE, 0L, 2L)
             assertFalse(f.lastOutput!!.text.contains("继续"))
         }
@@ -1165,7 +1184,7 @@ class PhoneRuntimeCoreTest {
         for (secret in listOf(false, true)) Fixture().use { f ->
             f.main.reportReadCounters = false
             f.main.nodes = listOf(input(secret = secret))
-            assertReadCounters(f, if (secret) PlanOutcome.SENSITIVE else PlanOutcome.DONE, null, null)
+            assertReadCounters(f, PlanOutcome.DONE, null, null)
             assertEquals(2L, f.main.latest!!.treeNodeVisits)
         }
     }
@@ -1496,14 +1515,15 @@ class PhoneRuntimeCoreTest {
         }
     }
 
-    @Test fun mainOpenStopsBeforeLaunchWhenItsFreshBaselineHasSecretFields() {
+    @Test fun mainOpenContinuesWhenItsFreshBaselineHasAnUnrelatedPassword() {
         Fixture().use { f ->
             f.unknownLaunch = true
             f.answer = { f.main.nodes = listOf(button("继续"), input(secret = true)); Decision.ALLOW_ONCE }
+            f.afterLaunch = { f.main.nodes = listOf(button("已打开"), input(secret = true)) }
             val result = f.run(mapOf("do" to "open", "app" to "sample.app", "expect" to mapOf("changed" to true)))
             assertEquals(1, f.prompts.size)
-            assertEquals(0, f.launchCount)
-            assertEquals("sensitive", result["outcome"])
+            assertEquals(1, f.launchCount)
+            assertEquals("done", result["outcome"])
             assertTrue((result["screen"] as String).contains("不可代填"))
         }
     }
@@ -1675,16 +1695,16 @@ class PhoneRuntimeCoreTest {
         }
     }
 
-    @Test fun knownPasswordPageStopsThePlanBeforeAnOrdinaryButtonButLegacyKeepsItsGate() {
+    @Test fun passwordPageLetsThePlanUseTheSameOrdinaryButtonAsLegacy() {
         Fixture().use { f ->
             f.main.nodes = listOf(button("继续"), input(secret = true))
             val result = f.run(tap("继续"))
-            assertEquals("sensitive", result["outcome"])
-            assertTrue(f.actions.isEmpty())
+            assertEquals("done", result["outcome"])
+            assertEquals(1, f.actions.size)
             val snapshot = checkNotNull(f.main.latest)
             val id = snapshot.formatted.elements.single { it.label == "继续" }.id
             assertFalse(f.core.call(PhoneToolCatalog.TAP, mapOf("screen" to snapshot.snapshot.id, "id" to id)).isError)
-            assertEquals(1, f.actions.size)
+            assertEquals(2, f.actions.size)
         }
     }
 
@@ -1918,17 +1938,17 @@ class PhoneRuntimeCoreTest {
     }
 
     @Test fun runtimeCollectKeepsItsSensitiveFinalScreenAndDropsCollectedBody() {
-        for (secure in listOf(false, true)) Fixture().use { f ->
+        for (hidden in listOf(false, true)) Fixture().use { f ->
             f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
                 scrollable = true, bounds = bounds, children = listOf(button("条目"))))
-            f.main.secureCollect = secure
-            if (!secure) f.main.collectStop = RuntimeStop(PlanOutcome.SENSITIVE, "known secret field")
+            f.main.hiddenCollect = hidden
+            if (!hidden) f.main.collectStop = RuntimeStop(PlanOutcome.SENSITIVE, "content hidden during collection")
             val result = f.run(mapOf("do" to "collect", "on" to mapOf("role" to "列表"), "max_pages" to 1))
             assertEquals("sensitive", result["outcome"])
             assertNotNull(result["screen"])
             assertNull(steps(result).single()["output"])
             assertFalse(mcpText(checkNotNull(f.lastOutput)).contains("row one"))
-            if (secure) assertFalse((result["screen"] as String).contains("条目"))
+            if (hidden) assertFalse((result["screen"] as String).contains("条目"))
         }
     }
 

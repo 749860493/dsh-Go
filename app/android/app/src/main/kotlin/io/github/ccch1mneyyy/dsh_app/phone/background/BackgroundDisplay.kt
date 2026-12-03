@@ -891,8 +891,8 @@ class BackgroundDisplay internal constructor(
         if (response.getBoolean(Proto.SECURE)) {
             lastScreenId = id; lastElements = emptyList(); previousLabels = emptySet()
             // l10n:keep agent screen protocol
-            val text = "屏幕 $id · 后台屏 · 受保护页面（支付或密码），已交还用户" + switched
-            return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, secure = true, readPackages = setOf(pkg))
+            val text = "屏幕 $id · 后台屏 · 应用隐藏了无障碍内容，已交还用户" + switched
+            return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, hidden = true, readPackages = setOf(pkg))
                 .also { rememberRuntime(it, response, emptyList()) }
         }
         if (response.getBoolean(Proto.FRAME_NOT_READY)) {
@@ -1027,7 +1027,7 @@ class BackgroundDisplay internal constructor(
         val elements = if (reply.getBoolean(Proto.SECURE) || reply.getBoolean(Proto.FRAME_NOT_READY)) emptyList()
             else buildElements(reply, false)
         val snapshot = ScreenSnapshot("b0", "", reply.getString(Proto.APP_LABEL), target?.packageName,
-            secure = reply.getBoolean(Proto.SECURE), poorTree = reply.getBoolean(Proto.POOR),
+            hidden = reply.getBoolean(Proto.SECURE), poorTree = reply.getBoolean(Proto.POOR),
             readPackages = setOfNotNull(target?.packageName))
         return runtimeMetadata(snapshot, reply, elements)
     }
