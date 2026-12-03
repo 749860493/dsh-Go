@@ -505,7 +505,8 @@ internal object PhoneSkillScriptCompiler {
         val plain = listOfNotNull(value, value.trim(), normalized, normalized.trim(),
             ScreenFormat.normalizeText(value), ScreenFormat.clean(value))
             .filter(String::isNotEmpty)
-            .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP)) }
+            .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP),
+                ScreenFormat.clip(fold(it), ScreenFormat.LABEL_CAP), ScreenFormat.clip(fold(it), ScreenFormat.FULL_CAP)) }
             .distinct()
         fun privateValue(value: String): ValueFingerprint {
             val folded = fold(value)
@@ -644,7 +645,8 @@ internal object PhoneSkillScriptCompiler {
             listOfNotNull(source.value, source.value.trim(), normalized, normalized.trim(),
                 ScreenFormat.normalizeText(source.value), ScreenFormat.clean(source.value))
         }.filter(String::isNotEmpty)
-            .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP)) }
+            .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP),
+                ScreenFormat.clip(fold(it), ScreenFormat.LABEL_CAP), ScreenFormat.clip(fold(it), ScreenFormat.FULL_CAP)) }
             .distinct()
         val encodedText = privateText.flatMap { value ->
             val encoded = URLEncoder.encode(value, Charsets.UTF_8.name())
