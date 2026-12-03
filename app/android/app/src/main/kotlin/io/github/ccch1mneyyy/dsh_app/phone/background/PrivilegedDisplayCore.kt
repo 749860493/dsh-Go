@@ -1098,7 +1098,7 @@ class PrivilegedDisplayCore internal constructor(
         // A read must report its failure; observation after an already-dispatched write
         // must not turn that write into a failed action that a caller might replay.
         val tree = if (requireTree) treeResult.getOrThrow() else treeResult.getOrNull()
-        if (captureResult.isSuccess && shot == null) {
+        if (captureResult.isSuccess && shot == null && tree?.elements.isNullOrEmpty()) {
             if (requireTree) throw Fault("frameNotReady")
             // The action already happened. Never make the caller replay it for an absent frame.
             response.putBoolean(Proto.FRAME_NOT_READY, true)
@@ -1106,6 +1106,9 @@ class PrivilegedDisplayCore internal constructor(
             response.putInt(Proto.COUNT, 0)
             return
         }
+        // A fresh native tree remains usable without pixels, including a bounded null capture.
+        // This is not evidence of FLAG_SECURE and grants no image-based action.
+        if (shot == null && !tree?.elements.isNullOrEmpty()) response.putBoolean(Proto.IMAGE_UNAVAILABLE, true)
         // The screenshot contains the whole viewport, including nodes beyond the emitted
         // text prefix. Never attach it when secrets were found or the scan was incomplete.
         // The typing unlock changes permission to write, never permission to reveal a secret.
@@ -1546,6 +1549,7 @@ class PrivilegedDisplayCore internal constructor(
         val targetNodes: ArrayList<AccessibilityNodeInfo>? = if (retainTargets) ArrayList() else null
         var dispatchTargetId = targetId
         var dispatchTarget: TargetInfo? = null
+        var dispatchSelectorRecordable: Boolean? = null
     }
 
     private fun requireTreeReady() {
@@ -1887,6 +1891,7 @@ class PrivilegedDisplayCore internal constructor(
                 literal?.text ?: request.getString(Proto.EXPECT_LABEL).orEmpty().ifEmpty { request.getString(Proto.EXPECT_ROLE).orEmpty() }),
             targetFrame(pkg, request, tree))
         tree.dispatchTargetId = selected.id
+        tree.dispatchSelectorRecordable = selected.selectorRecordable
         return selected.id
     }
 
@@ -1912,7 +1917,8 @@ class PrivilegedDisplayCore internal constructor(
         val node = tree.elements[tree.dispatchTargetId - 1]
         val actual = TargetInfo(previous.target.screenId, tree.dispatchTargetId, node.role, node.label,
             node.packageName ?: pkg, null, node.flags and Proto.FLAG_PASSWORD != 0,
-            node.flags and Proto.FLAG_SECRET != 0, node.flags and Proto.FLAG_EDITABLE != 0, node.viewId, node.inputLabel)
+            node.flags and Proto.FLAG_SECRET != 0, node.flags and Proto.FLAG_EDITABLE != 0, node.viewId, node.inputLabel,
+            selectorRecordable = tree.dispatchSelectorRecordable)
         tree.dispatchTarget = actual
         if (BackgroundDispatchTarget.needsPolicy(kind, actual, previous, request.getBoolean(Proto.ALLOW_SECRET),
                 request.getString(Proto.TEXT))) {

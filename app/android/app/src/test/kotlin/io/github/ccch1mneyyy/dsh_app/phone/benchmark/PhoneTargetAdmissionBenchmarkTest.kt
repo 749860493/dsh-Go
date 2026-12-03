@@ -78,6 +78,73 @@ class PhoneTargetAdmissionBenchmarkTest {
             assertEquals(2, fixture.finish(2, output.text.length.toLong()).confirmations)
         }
     }
+    @Test fun aScreenshotOnlyRestrictionKeepsTheMatchingReasonAndReadableScreen() = matchingRefusalVisibility(hidden = false)
+
+    @Test fun hiddenAccessibilityContentDoesNotSupplyTheReplacementLabel() = matchingRefusalVisibility(hidden = true)
+
+    @Test fun aFreshSecretHintRefusesTheTapWithTheExistingLock() = freshSecretHint(unlocked = false)
+
+    @Test fun aFreshSecretHintStillAllowsTheTapWhenSecretFieldsAreUnlocked() = freshSecretHint(unlocked = true)
+
+    private fun freshSecretHint(unlocked: Boolean) {
+        fun input(hint: String) = DeviceFrame(listOf(UiWindow(1, WindowKind.APP,
+            DeviceFrame.PACKAGE, null, DeviceFrame.DISPLAY, UiNode(bounds = DeviceFrame.DISPLAY, children = listOf(
+                UiNode(ref = 1, className = "android.widget.EditText", desc = "Account field", hint = hint,
+                    editable = true, clickable = true, viewId = "account", bounds = Box(20, 40, 120, 80)))))))
+        val before = input("Account")
+        val fresh = input("密码")
+        val oldElement = ScreenFormat.format(ScreenInput("s1", "Example", DeviceFrame.PACKAGE,
+            400, 800, false, before.windows)).elements.single()
+        val newElement = ScreenFormat.format(ScreenInput("s2", "Example", DeviceFrame.PACKAGE,
+            400, 800, false, fresh.windows)).elements.single()
+        assertEquals(oldElement.label, newElement.label)
+        assertEquals(oldElement.viewId, newElement.viewId)
+        assertEquals(oldElement.bounds, newElement.bounds)
+        assertFalse(oldElement.secret)
+        assertTrue(newElement.secret)
+        val transitions = if (unlocked) listOf(DeviceTransition("tap", "account", fresh,
+            readyMs = 0, eventsMs = listOf(0), dispatchMs = 0)) else emptyList()
+        val scenario = BenchmarkScenario("literal-fresh-secret-hint", before, transitions, emptyList())
+        PhoneBenchmarkFixture(scenario, BenchmarkWaitPolicy.RUNTIME).use { fixture ->
+            val env = object : PhoneEnv by fixture.env {
+                override fun policies() = PhonePolicies(autoDismissEnabled = false,
+                    unlocks = PhoneUnlocks(secretFields = unlocked))
+            }
+            val core = PhoneCore(env, fixture.tasks, ActionLog(clock = { fixture.clock.now }), fixture.worker)
+            assertFalse(core.call("screen", mapOf("image" to false)).isError)
+            fixture.clock.schedule(11, accessibility = false) { fixture.driver.afterUser(fresh) }
+            val output = core.call("run", mapOf("steps" to listOf(mapOf("do" to "tap",
+                "on" to mapOf("view_id" to "account")))))
+            assertEquals(output.text, !unlocked, output.isError)
+            assertEquals(output.text, if (unlocked) PlanOutcome.DONE else PlanOutcome.SENSITIVE,
+                output.nativePlanResult!!.outcome)
+            assertEquals(if (unlocked) 1 else 0, fixture.driver.actions)
+            assertEquals(0, fixture.driver.targetRefreshReads)
+            if (unlocked) assertTrue(fixture.driver.dispatchedTargets.single().secret)
+            else assertTrue(fixture.driver.dispatchedTargets.isEmpty())
+            assertEquals(1, fixture.finish(2, output.text.length.toLong()).confirmations)
+        }
+    }
+
+    private fun matchingRefusalVisibility(hidden: Boolean) {
+        val replacement = "Replacement"
+        val scenario = BenchmarkScenario("replacement-visibility", frame("Continue", "original"), emptyList(), emptyList())
+        PhoneBenchmarkFixture(scenario, BenchmarkWaitPolicy.RUNTIME).use { fixture ->
+            assertFalse(fixture.core.call("screen", mapOf("image" to false)).isError)
+            fixture.driver.afterUser(frame(replacement, "replacement").copy(secure = !hidden, hidden = hidden))
+            val output = fixture.core.call("tap", mapOf("screen" to "s1", "id" to 1))
+            assertTrue(output.text, output.isError)
+            assertEquals(1, fixture.driver.targetChangeRefusals)
+            assertEquals(2, fixture.driver.screenReads)
+            assertEquals(0, fixture.driver.targetRefreshReads)
+            assertEquals(0, fixture.driver.actions)
+            assertEquals(output.text, if (hidden) PlanOutcome.SENSITIVE else PlanOutcome.NOT_FOUND,
+                output.nativePlanResult!!.outcome)
+            if (hidden) assertFalse(output.text, replacement in output.text)
+            else assertTrue(output.text, output.text.startsWith("原位置现在是「$replacement」"))
+        }
+    }
+
     @Test fun aReplacementDiagnosticDoesNotPublishANewLabelAfterReadPermissionChanges() {
         val privateLabel = "PRIVATE_NEW_LABEL"
         val outputs = listOf(1L, 6L).map { changeAfterMs ->

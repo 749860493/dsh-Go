@@ -4,6 +4,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.PhoneAction
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
+import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.DispatchTargetMatch
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.Box
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.FormattedScreen
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
@@ -13,6 +15,10 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.UiNode
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.UiWindow
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.WindowKind
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundRuntime
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundDispatchObservation
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundDispatchTarget
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundTargetMatch
+import io.github.ccch1mneyyy.dsh_app.phone.background.Proto
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundTree
 import io.github.ccch1mneyyy.dsh_app.phone.background.Element
 import io.github.ccch1mneyyy.dsh_app.phone.background.ElementBounds
@@ -1134,6 +1140,74 @@ class PhoneInterpreterTest {
             assertNull(typed.on)
             assertEquals("replacement", typed.text)
         }
+    }
+
+    @Test fun aSubmittedInputKeepsTheActualUnrecordableScopeWithoutADispatchObservation() {
+        data class Page(val frame: RuntimeFrame, val facts: List<BackgroundRuntime.Fact>)
+        fun page(id: String, duplicate: Boolean): Page {
+            val raw = "甲".repeat(47) + "1234567890123"
+            val longWire = BackgroundTree.label(raw, "", false, false, false)
+            val short = BackgroundTree.cap(longWire)
+            val parents = if (duplicate) listOf(short, raw) else listOf(short)
+            val elements = parents.flatMapIndexed { index, parent -> listOf(
+                Element(index * 2 + 1, "列表", BackgroundTree.label(parent, "", false, false, false), Region.MIDDLE,
+                    isScrollable = true, packageName = "example.app"),
+                Element(index * 2 + 2, "输入框", BackgroundTree.label("Query", "Query", false, false, false), Region.MIDDLE,
+                    indent = 1, isEditable = true, viewId = "example.app:id/query", inputLabel = "Query",
+                    packageName = "example.app"))
+            } + (1..3).map { Element(parents.size * 2 + it, "文本", "Other $it", Region.BOTTOM, packageName = "example.app") }
+            val text = BackgroundTree.render(id, "Example", true, false, elements, true, false)
+            val facts = elements.map { BackgroundRuntime.Fact(it, it.isEditable, false, it.isEditable) }
+            return Page(BackgroundRuntime.frame(ScreenSnapshot(id, text, "Example", "example.app"), facts,
+                true, 0, true, false), facts)
+        }
+        val before = page("b1", duplicate = false)
+        val fresh = page("b2", duplicate = true)
+        var reads = 0
+        var actions = 0
+        var selected: SelectorResolution.Found? = null
+        var acknowledged: TargetInfo? = null
+        val plan = PhonePlanParser.parse(mapOf("screen" to "background", "steps" to listOf(mapOf(
+            "do" to "type", "text" to "typed value", "submit" to true,
+            "on" to mapOf("view_id" to "example.app:id/query", "in" to mapOf("screen" to "b1", "id" to 1))))))
+        val host = object : RuntimeHost {
+            override fun nowMs() = 0L
+            override fun check(): RuntimeStop? = null
+            override fun reference(screenId: String) = before.frame.takeIf { it.snapshot.id == screenId }
+            override fun observe(): RuntimeDispatch { reads++; return RuntimeDispatch(frame = before.frame) }
+            override fun dispatch(action: PlanAction, frame: RuntimeFrame?, target: ScreenElement?, wait: RuntimeWait): RuntimeDispatch {
+                assertTrue(action is PlanAction.Type && action.submit)
+                val selector = checkNotNull(BackgroundDispatchTarget.selector(
+                    BackgroundDispatchTarget.selector(checkNotNull(wait.dispatchSelector))))
+                selected = PhoneSelector.resolve(selector, fresh.frame.formatted) as SelectorResolution.Found
+                val native = (BackgroundTargetMatch.literal(selector, fresh.facts, "example.app", true, 0)
+                    as DispatchTargetMatch.Result.Found).target
+                assertEquals(2, native.id)
+                assertFalse(BackgroundDispatchObservation.requested(Proto.OP_TEXT, true, true, submit = true))
+                val actual = TargetInfo("b1", native.id, native.role, native.label, native.packageName, "Example",
+                    native.isPassword, native.isSecretField, native.isEditable, native.viewId, native.inputLabel,
+                    selectorRecordable = native.selectorRecordable)
+                acknowledged = checkNotNull(BackgroundDispatchTarget.target(BackgroundDispatchTarget.target(actual)))
+                actions++
+                wait.onDispatchTargetObserved?.invoke(checkNotNull(acknowledged))
+                return RuntimeDispatch(frame = fresh.frame, inputLabel = "Query", targetSensitive = false, message = "Type done")
+            }
+            override fun await(frame: RuntimeFrame, wait: RuntimeWait) = RuntimeDispatch(frame = frame)
+        }
+        val result = PhoneInterpreter(host).run(plan, { 1_000L })
+        val (prepared, direct) = compileTypedRun(plan, result)
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(1, reads)
+        assertEquals(1, actions)
+        assertFalse(checkNotNull(selected).recordable)
+        assertEquals(false, checkNotNull(acknowledged).selectorRecordable)
+        val diagnostic = "receipt=" + result.steps.single().resolved + ", prepared=" + prepared.rejection + ", direct=" + direct
+        assertEquals(diagnostic, listOf(PhoneSkillScriptCompiler.Reason.MISSING_RESOLUTION,
+            PhoneSkillScriptCompiler.Reason.MISSING_RESOLUTION), listOf(prepared.rejection,
+            (direct as? PhoneSkillScriptCompiler.Result.Rejected)?.reason))
+        assertFalse(result.steps.single().targetRecordable)
+        assertNull(result.steps.single().resolved)
+        assertNull(prepared.script)
     }
 
     private fun focusedBackgroundInputs(id: String, aliasParents: Boolean, focusedInput: Int): RuntimeFrame {

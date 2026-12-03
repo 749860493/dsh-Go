@@ -12,9 +12,11 @@ internal object BackgroundDispatchTarget {
     data class Authorization(val target: TargetInfo, val confirmation: Confirmation?)
 
     private fun targetFields(value: TargetInfo): Map<String, Any?> = with(value) {
-        mapOf("screen" to screenId, "id" to elementId, "role" to role, "label" to label,
+        linkedMapOf<String, Any?>("screen" to screenId, "id" to elementId, "role" to role, "label" to label,
             "package" to packageName, "app" to appLabel, "password" to isPassword,
-            "secret" to isSecretField, "editable" to isEditable, "viewId" to viewId, "inputLabel" to inputLabel)
+            "secret" to isSecretField, "editable" to isEditable, "viewId" to viewId, "inputLabel" to inputLabel).apply {
+            value.selectorRecordable?.let { put("selectorRecordable", it) }
+        }
     }
 
     private fun targetFields(raw: Any?): TargetInfo? {
@@ -24,7 +26,8 @@ internal object BackgroundDispatchTarget {
             value["role"] as? String ?: return null, value["label"] as? String ?: return null,
             value["package"] as? String, value["app"] as? String,
             value["password"] as? Boolean ?: return null, value["secret"] as? Boolean ?: return null,
-            value["editable"] as? Boolean ?: return null, value["viewId"] as? String, value["inputLabel"] as? String)
+            value["editable"] as? Boolean ?: return null, value["viewId"] as? String, value["inputLabel"] as? String,
+            selectorRecordable = value["selectorRecordable"] as? Boolean)
     }
 
     fun target(value: TargetInfo): String = Json.write(targetFields(value))

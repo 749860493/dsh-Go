@@ -80,7 +80,8 @@ internal object BackgroundTargetMatch {
                 complete: Boolean, omitted: Int): DispatchTargetMatch.Result<Element> {
         val frame = BackgroundRuntime.frame(ScreenSnapshot("b0", "", null, packageName), facts, complete, omitted, null, null)
         return when (val selected = PhoneSelector.resolve(selector, frame.formatted)) {
-            is SelectorResolution.Found -> DispatchTargetMatch.Result.Found(facts[selected.element.id - 1].element)
+            is SelectorResolution.Found -> DispatchTargetMatch.Result.Found(
+                facts[selected.element.id - 1].element.copy(selectorRecordable = selected.recordable))
             is SelectorResolution.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(selected.candidates.size)
             SelectorResolution.NotFound -> DispatchTargetMatch.Result.Missing
         }

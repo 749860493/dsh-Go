@@ -7,7 +7,8 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 internal enum class BenchmarkWaitPolicy { BASELINE, RUNTIME }
 
 internal data class DeviceFrame(val windows: List<UiWindow>, val keyboard: Boolean = false,
-                               val localText: LocalOcrResult? = null) {
+                               val localText: LocalOcrResult? = null, val secure: Boolean = false,
+                               val hidden: Boolean = false) {
     fun observation() = ScreenObservation(PACKAGE, windows, DISPLAY, keyboard, false, false,
         ScreenFormat.observationKeys(windows))
 
@@ -134,7 +135,7 @@ internal class ScriptedPhoneDriver(
 
     private fun snapshot(published: Published, text: String = published.formatted.text) = ScreenSnapshot(
         published.id, text, DeviceFrame.LABEL, DeviceFrame.PACKAGE, poorTree = published.formatted.poorTree,
-        readPackages = setOf(DeviceFrame.PACKAGE),
+        readPackages = setOf(DeviceFrame.PACKAGE), secure = published.frame.secure, hidden = published.frame.hidden,
     )
 
     private fun runtimeFrame(published: Published): RuntimeFrame {

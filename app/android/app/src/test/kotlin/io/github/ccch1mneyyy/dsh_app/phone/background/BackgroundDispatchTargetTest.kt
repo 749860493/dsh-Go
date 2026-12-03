@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone.background
 
 import io.github.ccch1mneyyy.dsh_app.phone.SafetyRules
+import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
 import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
 import io.github.ccch1mneyyy.dsh_app.phone.WriteKind
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.DispatchTargetMatch
@@ -23,7 +24,8 @@ class BackgroundDispatchTargetTest {
         val decoded = checkNotNull(BackgroundDispatchTarget.selector(encoded))
         val current = facts(item(1, "删除"), item(2, "打开").copy(viewId = "example:id/new_open"))
         val result = BackgroundTargetMatch.literal(decoded, current, "example.app", true, 0)
-        assertSame(current[1].element, (result as DispatchTargetMatch.Result.Found<Element>).target)
+        assertEquals(current[1].element.copy(selectorRecordable = true),
+            (result as DispatchTargetMatch.Result.Found<Element>).target)
     }
 
     @Test fun literalKeepsItsExplicitOrdinalAndRealWithinScope() {
@@ -61,6 +63,36 @@ class BackgroundDispatchTargetTest {
         assertEquals(actual, previous.target)
         assertEquals("搜索", previous.target.inputLabel)
         assertEquals(confirmation.targetProjection, previous.confirmation?.targetProjection)
+    }
+
+    @Test fun aFreshPrivateScopeKeepsItsNonrecordableFactThroughTheActualTargetReceipt() {
+        val raw = "甲".repeat(47) + "1234567890123"
+        val longWire = BackgroundTree.label(raw, "", false, false, false)
+        val short = BackgroundTree.cap(longWire)
+        fun page(duplicate: Boolean): List<BackgroundRuntime.Fact> {
+            val parents = if (duplicate) listOf(short, raw) else listOf(short)
+            return parents.flatMapIndexed { index, parent -> facts(
+                item(2 * index + 1, BackgroundTree.label(parent, "", false, false, false), list = true),
+                item(2 * index + 2, "Query", 1).copy(role = "输入框", isEditable = true,
+                    viewId = "example:id/query", inputLabel = "Query")) }
+        }
+        val before = BackgroundRuntime.frame(ScreenSnapshot("b1", "", null, "example.app"),
+            page(false), true, 0, true, false)
+        val literal = checkNotNull(PhoneSelector.bind(PlanSelector.Literal(viewId = "example:id/query",
+            within = PlanSelector.Id("b1", 1)), "b1", before.formatted))
+        val decoded = checkNotNull(BackgroundDispatchTarget.selector(BackgroundDispatchTarget.selector(literal)))
+        val native = (BackgroundTargetMatch.literal(decoded, page(true), "example.app", true, 0)
+            as DispatchTargetMatch.Result.Found<Element>).target
+        assertEquals(2, native.id)
+        assertEquals(false, native.selectorRecordable)
+        val info = target(native.label, native.viewId).copy(elementId = native.id, role = native.role,
+            isEditable = true, inputLabel = native.inputLabel, selectorRecordable = native.selectorRecordable)
+        val observed = checkNotNull(BackgroundDispatchTarget.target(BackgroundDispatchTarget.target(info)))
+        assertEquals(false, observed.selectorRecordable)
+        assertEquals("Query", observed.inputLabel)
+        assertNull(BackgroundDispatchTarget.target(BackgroundDispatchTarget.target(info.copy(selectorRecordable = null)))
+            ?.selectorRecordable)
+        assertFalse(BackgroundDispatchTarget.target(info.copy(selectorRecordable = null)).contains("selectorRecordable"))
     }
 
     @Test fun ordinarySameAppTargetChangesDoNotRequestAnotherPolicyRoundTrip() {

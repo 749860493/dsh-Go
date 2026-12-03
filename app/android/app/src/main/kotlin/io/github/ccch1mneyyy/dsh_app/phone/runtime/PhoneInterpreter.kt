@@ -195,6 +195,7 @@ internal class PhoneInterpreter(
                 }
                 var projectionConflicts = emptyList<Int>()
                 var clippedSources = emptyList<PhoneSkillClippedSources.Fact>()
+                var dispatchRecordable: Boolean? = null
                 val wait = RuntimeWait(remainingMs, step.timeoutMs,
                     condition?.let { expected -> { current: RuntimeFrame ->
                         rememberOcr(current)
@@ -227,6 +228,10 @@ internal class PhoneInterpreter(
                                 }
                             }
                         }
+                        if (dispatchRecordable == false) {
+                            resolved = null
+                            targetRecordable = false
+                        }
                         val projected = projectedTarget()
                         if (dispatchExpectation != null || projected != null) rememberOcr(fresh)
                         if (projected != null && target != null)
@@ -248,7 +253,16 @@ internal class PhoneInterpreter(
                         } }
                     } else null,
                     onExistingDispatchCapture = if (!legacy) { fresh -> observedBefore = fresh } else null,
-                    dispatchSelector = dispatchSelector)
+                    dispatchSelector = dispatchSelector,
+                    onDispatchTargetObserved = if (dispatchSelector != null) { actual ->
+                        actual.selectorRecordable?.let { recordable ->
+                            dispatchRecordable = recordable
+                            if (!recordable) {
+                                resolved = null
+                                targetRecordable = false
+                            }
+                        }
+                    } else null)
                 val resolveMs = item.bindMs + host.nowMs() - started
                 check()?.let {
                     record(resolveMs)

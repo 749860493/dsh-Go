@@ -49,6 +49,8 @@ data class Element(
     val nativeWindowId: Int? = null,
     val nativeBounds: ElementBounds? = null,
     val nativeChecked: Boolean? = null,
+    /** Same-dispatch literal projection only; never part of ordinary screen arrays or identity. */
+    internal val selectorRecordable: Boolean? = null,
 )
 
 object BackgroundTree {
