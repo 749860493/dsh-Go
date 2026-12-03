@@ -18,6 +18,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.background.Element
 import io.github.ccch1mneyyy.dsh_app.phone.background.ElementBounds
 import io.github.ccch1mneyyy.dsh_app.phone.background.Region
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillScriptCompiler
+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneTaskTrace
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -971,6 +972,119 @@ class PhoneInterpreterTest {
         assertEquals("Search", result.steps.single().resolved?.text)
         assertNotNull(host.targets.single())
         assertEquals(result.steps.single().resolved, (host.actions.single() as PlanAction.Type).on)
+    }
+
+    @Test fun aFocusedInputWithAnUnrecordableParentDoesNotBecomeATargetlessScript() {
+        val current = focusedBackgroundInputs("b1", aliasParents = true, focusedInput = 2)
+        assertEquals(current.formatted.element(1)!!.label, current.formatted.element(3)!!.label)
+        assertNotEquals(current.formatted.element(1)!!.fullText, current.formatted.element(3)!!.fullText)
+        val inputs = current.formatted.elements.filter { it.editable }
+        assertEquals(listOf("Query", "Query"), inputs.map { it.label })
+        assertEquals(listOf("Query", "Query"), inputs.map { it.fullText })
+        assertEquals(listOf(1, 3), inputs.map { it.listId })
+        val host = Host(current)
+        val plan = PhonePlan(listOf(PlanStep(PlanAction.Type("typed value"))), PhoneScreen.BACKGROUND)
+        val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now })
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(listOf(2), host.targets)
+        assertEquals(1, host.actions.size)
+        assertEquals(1, host.observes)
+        assertNotNull((host.actions.single() as PlanAction.Type).on)
+        assertNull(result.steps.single().resolved)
+        // Evaluate both real compiler entries before asserting either result.
+        val (prepared, direct) = compileTypedRun(plan, result)
+        val diagnostic = "prepared=" + prepared.script?.steps + ", rejection=" + prepared.rejection +
+            ", direct=" + (direct as? PhoneSkillScriptCompiler.Result.Ready)?.script?.steps
+        assertEquals(diagnostic, listOf(PhoneSkillScriptCompiler.Reason.MISSING_RESOLUTION,
+            PhoneSkillScriptCompiler.Reason.MISSING_RESOLUTION), listOf(prepared.rejection,
+            (direct as? PhoneSkillScriptCompiler.Result.Rejected)?.reason))
+        assertNull(prepared.script)
+    }
+
+    @Test fun aRecordableFocusedInputKeepsItsTargetWhenFocusMoves() {
+        val host = Host(focusedBackgroundInputs("b1", aliasParents = false, focusedInput = 2))
+        val plan = PhonePlan(listOf(PlanStep(PlanAction.Type("typed value"))), PhoneScreen.BACKGROUND)
+        val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now })
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(listOf(2), host.targets)
+        assertNotNull(result.steps.single().resolved)
+        val (prepared, direct) = compileTypedRun(plan, result)
+        assertNull(prepared.rejection)
+        assertTrue(direct.toString(), direct is PhoneSkillScriptCompiler.Result.Ready)
+        val scripts = listOf(checkNotNull(prepared.script), (direct as PhoneSkillScriptCompiler.Result.Ready).script)
+        for (script in scripts) {
+            val replayPlan = script.bind(script.parameters.associate { it.name to "replacement" })
+            assertNotNull((replayPlan.steps.single().action as PlanAction.Type).on)
+            val replayHost = Host(focusedBackgroundInputs("b2", aliasParents = false, focusedInput = 4))
+            val replay = PhoneInterpreter(replayHost).run(replayPlan, { 1_000L - replayHost.now })
+            assertEquals(PlanOutcome.DONE, replay.outcome)
+            assertEquals(listOf(2), replayHost.targets)
+            assertEquals("replacement", (replayHost.actions.single() as PlanAction.Type).text)
+        }
+    }
+
+    @Test fun legacyTargetlessInputKeepsTheExistingCompilerContract() {
+        val host = Host(frame(nodes = listOf(UiNode(editable = true, hint = "Query", focused = true,
+            bounds = Box(20, 20, 380, 80)))))
+        val action = PlanAction.Type("typed value")
+        val plan = PhonePlan(listOf(PlanStep(action)))
+        val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now }, legacy = true)
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(listOf(action), host.actions)
+        assertEquals(listOf<Int?>(null), host.targets)
+        assertEquals(0, host.observes)
+        assertNull(result.steps.single().resolved)
+        val (prepared, direct) = compileTypedRun(plan, result)
+        assertNull(prepared.rejection)
+        assertTrue(direct.toString(), direct is PhoneSkillScriptCompiler.Result.Ready)
+        for (script in listOf(checkNotNull(prepared.script), (direct as PhoneSkillScriptCompiler.Result.Ready).script)) {
+            assertFalse(script.steps.single().containsKey("on"))
+            val replay = script.bind(script.parameters.associate { it.name to "replacement" })
+            val typed = replay.steps.single().action as PlanAction.Type
+            assertNull(typed.on)
+            assertEquals("replacement", typed.text)
+        }
+    }
+
+    private fun focusedBackgroundInputs(id: String, aliasParents: Boolean, focusedInput: Int): RuntimeFrame {
+        val raw = "x".repeat(47) + "1234567890123"
+        val wire = BackgroundTree.label(raw, "", filled = false, password = false, secret = false)
+        val parents = if (aliasParents) listOf(BackgroundTree.cap(wire), raw) else listOf("Left", "Right")
+        val inputId = "example.app:id/query"
+        val inputName = checkNotNull(BackgroundTree.inputLabel("Query", null, null, false, inputId))
+        val elements = parents.flatMapIndexed { index, parent ->
+            val parentId = index * 2 + 1
+            val top = 80 + index * 240
+            val region = if (index == 0) Region.TOP else Region.MIDDLE
+            listOf(Element(parentId, "列表", BackgroundTree.label(parent, "", filled = false,
+                password = false, secret = false), region, states = listOf("可滚动"), isScrollable = true,
+                viewId = "example.app:id/group", bounds = ElementBounds(0, top, 400, top + 200), packageName = "example.app"),
+                Element(parentId + 1, "输入框", BackgroundTree.label(inputName, inputName, filled = false,
+                    password = false, secret = false), region, indent = 1,
+                    states = if (parentId + 1 == focusedInput) listOf("已聚焦") else emptyList(),
+                    isEditable = true, viewId = inputId, inputLabel = inputName,
+                    bounds = ElementBounds(20, top + 20, 380, top + 70), packageName = "example.app"))
+        }
+        val text = BackgroundTree.render(id, "Example", true, false, elements,
+            background = true, poorTree = false, overflow = 0, detailed = true, treeComplete = true)
+        return BackgroundRuntime.frame(ScreenSnapshot(id, text, "Example", "example.app"), elements.map {
+            BackgroundRuntime.Fact(it, clickable = it.isEditable, longClickable = false, focused = it.id == focusedInput)
+        }, complete = true, hidden = 0, portrait = true, keyboardUp = false)
+    }
+
+    private fun compileTypedRun(plan: PhonePlan, result: PhonePlanResult):
+        Pair<PhoneSkillScriptCompiler.RunRecord, PhoneSkillScriptCompiler.Result> {
+        val prepared = PhoneSkillScriptCompiler.prepareRun(plan, result).record
+        val actual = result.steps.single()
+        val trace = PhoneTaskTrace.Snapshot(PhoneTaskTrace.OwnerKey(1, 1), listOf(
+            PhoneTaskTrace.Step(PhoneTaskTrace.Action.TYPE, plan.screen, PhoneTaskTrace.Role.INPUT, null,
+                PhoneTaskTrace.Receipt.RETURNED_OK, postObservationAvailable = actual.packageAfter != null)),
+            ended = true, eligible = true, gap = null)
+        val observations = mapOf(1 to PhoneSkillScriptCompiler.Observation(actual.packageAfter,
+            actual.satisfiedExpect, inputLabel = actual.inputLabel))
+        val direct = PhoneSkillScriptCompiler.compile(trace,
+            listOf(PhoneSkillScriptCompiler.Run(plan, result, observations)))
+        return prepared to direct
     }
 
     @Test fun missingFocusIsOnlySkippedForAnOptionalType() {
