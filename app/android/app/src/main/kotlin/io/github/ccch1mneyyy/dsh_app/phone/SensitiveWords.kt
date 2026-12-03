@@ -26,6 +26,32 @@ object SensitiveWords {
         "post", "call", "log out", "sign out", "place order",
     )).map { word -> word to wholeWords(word) }
 
+    // Automatic taps have no model decision or user question; retain their original broad rules.
+    private val autoConfirm = listOf(
+        "发送", "发布", "提交", "支付", "付款", "购买", "下单", "转账", "红包", // l10n:keep external UI matcher
+        "删除", "清空", "卸载", "注销", "退出登录", "授权", "同意", "拨打", // l10n:keep external UI matcher
+    )
+    private val autoConfirmIdWords = setOf(
+        "send", "publish", "submit", "pay", "payment", "checkout", "purchase", "buy",
+        "transfer", "redpacket", "hongbao", "delete", "uninstall", "logout", "signout",
+        "unregister", "authorize", "agree", "clear", "dial",
+    )
+    private val autoConfirmEnglish = (autoConfirmIdWords + setOf(
+        "post", "call", "log out", "sign out", "place order", "red packet",
+    )).map { wholeWords(it) }
+
+    fun autoTapBlocked(label: String?, viewId: String?): Boolean {
+        val text = label?.trim().orEmpty()
+        if (text.isNotEmpty()) {
+            if (autoConfirm.any { text.contains(it) &&
+                    (text.length <= 24 || text.startsWith(it) || text.endsWith(it)) }) return true
+            if (autoConfirmEnglish.any { pattern -> pattern.findAll(text).any {
+                    text.length <= 24 || it.range.first == 0 || it.range.last == text.lastIndex
+                } }) return true
+        }
+        return idWords(viewId).any { it in autoConfirmIdWords }
+    }
+
     /** Navigation, local history and receiving a code or gift are not outgoing actions. */
     private val nonActionLabels = setOf(
         // l10n:keep external UI matcher

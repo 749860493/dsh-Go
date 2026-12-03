@@ -73,4 +73,21 @@ class SensitiveWordsRegressionTest {
         }
         assertNull(SensitiveWords.secretHit(null, null, "example.app:id/hotpotSearch"))
     }
+
+    @Test fun automaticTapsKeepTheBroadRulesWithoutChangingExplicitActionConfirmation() {
+        for (label in listOf("同意", "清空搜索历史", "领红包", "支付宝", "查看支付明细", "Your call history")) {
+            assertNull(label, SensitiveWords.confirmHit(label, null))
+            assertTrue(label, SensitiveWords.autoTapBlocked(label, null))
+        }
+        for (id in listOf("iv_delete", "cb_agree", "btnClear", "receiveRedpacket")) {
+            assertNull(id, SensitiveWords.confirmHit("", "example.app:id/$id"))
+            assertTrue(id, SensitiveWords.autoTapBlocked("", "example.app:id/$id"))
+        }
+        for (label in listOf("发送", "支付", "授权", "确认删除")) {
+            assertNotNull(label, SensitiveWords.confirmHit(label, null))
+            assertTrue(label, SensitiveWords.autoTapBlocked(label, null))
+        }
+        for (label in listOf("Skip", "跳过", "以后再说", "A guide showing how to buy supplies from local shops"))
+            assertFalse(label, SensitiveWords.autoTapBlocked(label, null))
+    }
 }
