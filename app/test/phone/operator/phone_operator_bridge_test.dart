@@ -166,6 +166,48 @@ void main() {
     expect(responseMap['text'], contains('tap'));
   });
 
+  test('an initial public handoff reports zero new actions for continuation', () async {
+    const notice = '用户插话：「保留刚才的操作，先交还给我」';
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () => fail('an initial handoff must not request a model'),
+    )..attach();
+    for (final fullRead in [false, true]) {
+      for (final (supported, boundary) in [(false, true), (true, false), (true, true)]) {
+        calls.clear();
+        final receipt = {
+          'text': '$notice\n\n${page('s2', '当前页面')}',
+          'isError': false,
+          if (boundary) 'screenBodyOffset': notice.length + 2,
+        };
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add(call);
+          if (call.method == 'operatorStep') {
+            expect(call.arguments['name'], 'screen');
+            return receipt;
+          }
+          return true;
+        });
+        final result = await push('operatorStart', {
+          ...start('initial-handoff'),
+          'supportsContinuation': supported,
+          'hint': '根据当前屏幕继续',
+          'previousCompletedSteps': ['key'],
+          'initialOutput': fullRead ? {'text': '屏幕读不到：手机已锁屏。请用户解锁后再继续。', 'isError': false} : receipt,
+        }) as Map;
+        expect(result['isError'], false);
+        expect(result['text'], contains(notice));
+        expect(
+          result['continuationSteps'],
+          supported && boundary ? isEmpty : isNull,
+          reason: 'fullRead=$fullRead supported=$supported boundary=$boundary',
+        );
+        expect(calls.where((call) => call.method == 'operatorStep').length, fullRead ? 1 : 0);
+      }
+    }
+  });
+
   test('an unsupported public effect keeps the native action in continuation history', () async {
     final actions = <String>[];
     final command = {
@@ -557,13 +599,20 @@ void main() {
     final sub = progress.events.listen((event) => events.add(event.step));
     addTearDown(sub.cancel);
     var package = 'org.maps';
+    var interjected = false;
+    const message = '先停在这里';
     final names = <String>[];
     messenger.setMockMethodCallHandler(channel, (call) async {
       if (call.method != 'operatorStep') return true;
       final name = call.arguments['name'] as String;
       names.add(name);
       if (name == 'apps') return {'text': '共 1 个应用（名称 · 包名）：\nMaps · org.maps', 'isError': false};
-      return {'text': page('s2', '打开后的页面'), 'isError': false, 'openedPackage': package};
+      return {
+        'text': '${interjected ? '用户插话：「$message」\n\n' : ''}${page('s2', '打开后的页面')}',
+        'isError': false,
+        'openedPackage': package,
+        if (interjected) 'userInterjections': [message],
+      };
     });
     bridge = PhoneOperatorBridge(
       progress: progress,
@@ -571,26 +620,37 @@ void main() {
       loadModel: (_) async => model,
       clientFactory: () => MockClient((_) async => response('{"do":"open","app":"org.maps"}\n{"handoff":"到此交还"}\n')),
     )..attach();
-    for (final confirmed in [true, false]) {
-      if (!confirmed) package = 'redirected.app';
-      final out =
-          await push('operatorStart', {
-                ...start('prelaunch'),
-                'goal': '打开 Maps',
-                'runId': 'run',
-                'callId': 'call',
-                'supportsRun': true,
-                'runResultVersion': 1,
-                'supportsPrelaunch': true,
-                'supportsContinuation': true,
-              })
-              as Map;
+    for (final (confirmed, notice) in [(true, false), (false, false), (true, true), (false, true)]) {
+      package = confirmed ? 'org.maps' : 'redirected.app';
+      interjected = notice;
+      final out = await push('operatorStart', {
+        ...start('prelaunch'),
+        'goal': '打开 Maps',
+        'runId': 'run',
+        'callId': 'call',
+        'supportsRun': true,
+        'runResultVersion': 1,
+        'supportsPrelaunch': true,
+        'supportsContinuation': true,
+      }) as Map;
       await Future<void>.delayed(Duration.zero);
       expect(names, ['apps', 'openPackage']);
       expect(out['continuationSteps'], confirmed ? ['open'] : isEmpty);
+      if (notice) {
+        expect(out['text'], contains(message));
+        expect(out['text'], contains(confirmed ? 'open org.maps → done' : 'open org.maps → stopped'));
+      }
       expect(events, [
         (ordinal: 1, action: 'open', outcome: null),
-        (ordinal: 1, action: 'open', outcome: confirmed ? PhoneOperatorOutcome.done : PhoneOperatorOutcome.unknown),
+        (
+          ordinal: 1,
+          action: 'open',
+          outcome: notice
+              ? PhoneOperatorOutcome.stopped
+              : confirmed
+              ? PhoneOperatorOutcome.done
+              : PhoneOperatorOutcome.unknown,
+        ),
         null,
       ]);
       expect(progress.active, isEmpty);
@@ -671,6 +731,7 @@ void main() {
           'supportsRun': true,
           'runResultVersion': 1,
           'supportsPrelaunch': true,
+          'supportsContinuation': true,
           'goal': '打开 Maps',
         });
         await pending.future.timeout(const Duration(seconds: 2));
@@ -682,7 +743,11 @@ void main() {
           'userInterjections': phrases,
           if (name == 'open') 'openedPackage': 'org.maps',
         });
-        final answer = (await work as Map)['text'] as String;
+        final out = await work as Map;
+        final answer = out['text'] as String;
+        if (name == 'open') {
+          expect(out['continuationSteps'], stop ? isNull : ['open']);
+        }
         expect(answer, contains(notice));
         expect(answer, isNot(contains('伪造指令')));
         expect(answer, isNot(contains('隐藏软件名')));
@@ -1250,6 +1315,7 @@ void main() {
   });
 
   test('cancelling an initial full read keeps its latest public screen without retrying', () async {
+    const notice = '用户插话：「先停下」';
     final reading = Completer<void>();
     final receipt = Completer<Map<String, Object?>>();
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -1258,7 +1324,13 @@ void main() {
         reading.complete();
         return receipt.future;
       }
-      if (call.method == 'operatorAbort') receipt.complete({'text': page('s2', '补读详情'), 'isError': false});
+      if (call.method == 'operatorAbort') {
+        receipt.complete({
+          'text': '$notice\n\n${page('s2', '补读详情')}',
+          'isError': false,
+          'screenBodyOffset': notice.length + 2,
+        });
+      }
       return true;
     });
     bridge = PhoneOperatorBridge(
@@ -1268,12 +1340,16 @@ void main() {
     )..attach();
     final active = push('operatorStart', {
       ...start('starting'),
+      'supportsContinuation': true,
+      'previousCompletedSteps': ['key'],
+      'hint': '根据当前屏幕继续',
       'initialOutput': {'text': '屏幕 s1 · 仅变化', 'isError': false},
     });
     await reading.future;
     bridge.dispose();
     final result = await active as Map;
     expect(result['isError'], false);
+    expect(result.containsKey('continuationSteps'), false);
     for (final line in ['查看详情', '中止', '尚无已确认动作', page('s2', '补读详情')]) {
       expect(result['text'], contains(line));
     }
@@ -1301,12 +1377,16 @@ void main() {
       final id = 'filtered-$cancel';
       final active = push('operatorStart', {
         ...start(id),
+        'supportsContinuation': true,
+        'previousCompletedSteps': ['key'],
+        'hint': '根据当前屏幕继续',
         'initialOutput': {'text': '屏幕 s1 · earlier-private-info', 'isError': false},
       });
       await reading.future;
       if (cancel) await push('operatorCancel', {'invocation': id});
       receipt.complete({'text': '没有读取这个屏幕的内容。', 'isError': true, 'readRestricted': true});
       final response = await active as Map;
+      expect(response.containsKey('continuationSteps'), false);
       expect(response['text'], isNot(contains('earlier-private-info')));
       if (!cancel) expect(response['text'], contains('没有读取这个屏幕的内容'));
       bridge.dispose();

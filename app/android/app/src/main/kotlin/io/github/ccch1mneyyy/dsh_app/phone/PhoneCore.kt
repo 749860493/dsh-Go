@@ -893,7 +893,8 @@ class PhoneCore(
                 return when {
                     refusal != null -> RuntimeDispatch(PlanOutcome.DENIED, message = refusal.message)
                     out.error || out.screen?.hidden == true -> readFailure(out)
-                    observed != null -> RuntimeDispatch(frame = observed)
+                    observed != null -> interrupted()?.let { RuntimeDispatch(it.outcome, observed, it.message) }
+                        ?: RuntimeDispatch(frame = observed)
                     else -> RuntimeDispatch(PlanOutcome.STOPPED,
                         message = "当前驱动未提供可定位的页面观察，请使用单步工具或交回用户。") // l10n:keep
                 }.copy(waitEventCount = observation.waitEventCount, treeNodeVisits = observation.treeNodeVisits)
@@ -1170,7 +1171,8 @@ class PhoneCore(
                                 request.onBeforeDispatch?.let { accept -> {
                                     val fresh = driver?.runtimeBaseline()
                                     accept(fresh)
-                                    if (request.stopOnSensitive && fresh?.snapshot?.hidden == true) {
+                                    if (env.isLocked()) locked("open")
+                                    else if (request.stopOnSensitive && fresh?.snapshot?.hidden == true) {
                                         val shown = screen(Args(mapOf("background" to false, "image" to false)), owner).screen
                                         Out("当前应用隐藏了无障碍内容，请交回用户完成后再继续计划。", // l10n:keep
                                             error = true, screen = shown, decision = "refused:secure")
