@@ -95,7 +95,7 @@ extension on _CompanionAgentVisit {
     HostRef host,
     String session,
     bool Function() current,
-    Set<String> Function() received,
+    Future<Set<String>> Function() received,
   ) async {
     final scope = (epoch: epoch, host: host, client: client, session: session);
     if (screenLineScope != scope) {
@@ -103,7 +103,8 @@ extension on _CompanionAgentVisit {
       screenLineTail = Future.value();
     }
     final delivery = screenLineTail.then((_) async {
-      final present = received();
+      if (!current()) return;
+      final present = await received();
       for (final row in lines) {
         final id = row['id']! as String;
         if (present.contains(id)) continue;
@@ -174,9 +175,63 @@ class _CompanionFullSession {
   int? profileRevision;
   CompanionFullContextPlan? prepared;
   MemorySelection? selectedCards;
+  final _screenReceipts = <String>{};
+  int? _screenHistoryBefore;
+  bool _screenHistoryComplete = false;
 
   ChatController get chat => visit.ref.read(chatProvider(id).notifier);
   void close() => follow.close();
+
+  void _rememberScreenReceipts(Iterable<SessionLogEvent> events) {
+    for (final event in events.whereType<AssistantMessageEvent>()) {
+      if (event.message.id.startsWith('screen:')) _screenReceipts.add(event.message.id);
+    }
+  }
+
+  Future<Set<String>> _receivedScreenLines(
+    ChatController controller,
+    List<MemoryRow> lines,
+    bool Function() current,
+  ) async {
+    final events = controller.events;
+    _rememberScreenReceipts(events);
+    if (!visit.ref.read(chatProvider(id)).hasMoreHistory) _screenHistoryComplete = true;
+    if (events.isNotEmpty) {
+      _screenHistoryBefore = math.min(_screenHistoryBefore ?? events.first.seq, events.first.seq);
+    }
+    final wanted = {for (final row in lines) row['id']! as String};
+    // The follow snapshot is a tail window. Read receipts without expanding
+    // the UI transcript, and keep every screen id from each visited page.
+    final through = events.lastOrNull?.seq;
+    while (current() &&
+        through != null &&
+        !_screenHistoryComplete &&
+        !wanted.every(_screenReceipts.contains)) {
+      final before = _screenHistoryBefore!;
+      try {
+        final page = await client.history(id, throughSeq: through, beforeSeq: before, maxMessages: 500);
+        if (!current()) return {..._screenReceipts};
+        _rememberScreenReceipts(page.events);
+        if (!page.hasMore) {
+          _screenHistoryComplete = true;
+          break;
+        }
+        final oldest = page.events.firstOrNull?.seq;
+        if (oldest == null || oldest >= before) {
+          debugPrint('Companion screen line history for $id did not advance before $before');
+          break;
+        }
+        _screenHistoryBefore = oldest;
+      } on Object catch (error) {
+        debugPrint('Companion screen line history for $id could not be read: $error');
+        break;
+      }
+    }
+    _rememberScreenReceipts(controller.events);
+    // An accepted/queued append is not a durable receipt. The caller may
+    // deduplicate its batch, but only observed log events enter this cache.
+    return {..._screenReceipts};
+  }
 
   Future<void> send(
     _CompanionAgentRun run,
@@ -205,6 +260,9 @@ class _CompanionFullSession {
       if (instance != cap?.instanceId) {
         prepared = null;
         selectedCards = null;
+        _screenReceipts.clear();
+        _screenHistoryBefore = null;
+        _screenHistoryComplete = false;
       }
     }
     instance = cap?.instanceId;
@@ -378,9 +436,10 @@ class _CompanionFullSession {
             ))
               if (row['role'] == 'assistant' && !(row['id']! as String).substring(prefix.length).contains(':')) row,
           ];
-          await visit._appendScreenLines(lines, client, visit.boundHost, id, current, () => {
-            for (final event in controller.events.whereType<AssistantMessageEvent>()) event.message.id,
-          });
+          await visit._appendScreenLines(
+            lines, client, visit.boundHost, id, current,
+            () => _receivedScreenLines(controller, lines, current),
+          );
           if (!current()) return false;
           devices = await CompanionSessionTools.open(
             client,
