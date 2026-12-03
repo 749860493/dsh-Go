@@ -82,7 +82,7 @@ class PhoneOperatorStepResult {
   /// This native receipt restricted disclosure before cancellation or an interjection took precedence.
   final bool withholdCollected;
 
-  /// This RUN revoked disclosure from a previously observed source.
+  /// A native RUN withdrew source data or a SCREEN refused disclosure. Omit old details from this handoff or replan.
   final bool sourceReadDenied;
 
   /// The model must see this post-open frame before choosing another action.
@@ -200,8 +200,11 @@ Future<PhoneOperatorResult> runPhoneOperator({
           final observation = await observeForRequest(before, task);
           if (observation != null) {
             // The capture has its own numbered targets. Its pixels never enter screen history.
-            context.replaceCurrent(observation.screen);
-            if (observation.withholdCollected) context.withholdCollections();
+            context.replaceCurrent(
+              observation.screen,
+              sourceReadDenied: observation.sourceReadDenied,
+              withholdCollected: observation.withholdCollected,
+            );
             if (observation.outcome != PhoneOperatorOutcome.done) {
               final reason = interrupted();
               return handoff([?reason, if (observation.detail.isNotEmpty) observation.detail].join('\n'));
@@ -243,8 +246,10 @@ Future<PhoneOperatorResult> runPhoneOperator({
         while (!task.isCancelled && await commands.moveNext()) {
           if (interrupted() case final reason?) return handoff(reason);
           switch (commands.current) {
-            case PhoneOperatorFinish(:final evidence):
-              final verified = context.current.verifyEvidence(evidence);
+            case PhoneOperatorFinish(:final evidence, :final ignoreRowNumber):
+              final verified = ignoreRowNumber
+                  ? context.current.verifyEvidenceRows(evidence)
+                  : context.current.verifyEvidence(evidence);
               if (verified == null) return handoff('当前屏幕缺少完成证据'); // l10n:keep
               return PhoneOperatorResult._(true, '', verified, context);
             case PhoneOperatorHandoff(:final reason):
@@ -306,6 +311,9 @@ Future<PhoneOperatorResult> runPhoneOperator({
                 case PhoneOperatorOutcome.skipped:
                   break;
                 default:
+                  if (result.outcome == PhoneOperatorOutcome.sensitive && result.actionConfirmed) {
+                    return handoff('${result.outcome.name} · $summary');
+                  }
                   return handoff(summary);
               }
               // A missing optional target or cached lookup is not another observation.

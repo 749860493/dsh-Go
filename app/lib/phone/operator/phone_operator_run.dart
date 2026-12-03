@@ -84,15 +84,19 @@ Future<PhoneOperatorStepResult> _runOne(
       data = row['output'] as String;
     }
     final actionConfirmed =
-        outcome == PhoneOperatorOutcome.done &&
-        !reply.isError &&
         !reply.readRestricted &&
         acknowledged &&
         row['skipped'] == false &&
         plan!.containsKey('screen') &&
         plan.containsKey('stopped_at') &&
-        plan['stopped_at'] == null &&
-        plan['candidates'] is List;
+        plan['candidates'] is List &&
+        (outcome == PhoneOperatorOutcome.done && !reply.isError && plan['stopped_at'] == null ||
+            outcome == PhoneOperatorOutcome.sensitive &&
+                reply.isError &&
+                reply.sensitiveWriteAcknowledged &&
+                plan['stopped_at'] is int &&
+                plan['stopped_at'] == 1 &&
+                const {'open', 'key', 'tap', 'type', 'scroll'}.contains(step.action));
     final risk =
         step.json['submit'] == true ||
         step.action == 'tap' && (outcome != PhoneOperatorOutcome.done || reply.targetSensitive != false);
@@ -139,9 +143,11 @@ Future<PhoneOperatorStepResult> _runOne(
       return PhoneOperatorStepResult(
         PhoneOperatorOutcome.sensitive,
         PhoneOperatorScreen(''),
-        detail: handoffText,
+        detail: [if (handoffText.isNotEmpty) handoffText, if (actionConfirmed && risk) effectNotice].join('\n'),
         data: data,
         withholdCollected: withholdCollected,
+        actionConfirmed: actionConfirmed,
+        effectUnverified: actionConfirmed && risk,
       );
     }
     final done = outcome == PhoneOperatorOutcome.done;
@@ -189,9 +195,12 @@ Future<PhoneOperatorStepResult> _runOne(
         detail: [
           if (step.action != 'type' && message is String) message,
           if (after == null && handoffText.isNotEmpty) handoffText,
+          if (actionConfirmed && risk) effectNotice,
         ].join('\n'),
         data: data,
         withholdCollected: withholdCollected,
+        actionConfirmed: actionConfirmed,
+        effectUnverified: actionConfirmed && risk,
       );
     }
     // ScreenDigest has no complete rows for unchanged elements. A separate passive
@@ -209,17 +218,15 @@ Future<PhoneOperatorStepResult> _runOne(
         return PhoneOperatorStepResult(
           read.outcome,
           read.screen,
-          detail: [
-            if (read.detail.isNotEmpty) read.detail,
-            if (read.outcome == PhoneOperatorOutcome.stopped && actionConfirmed && risk) effectNotice,
-          ].join('\n'),
+          detail: [if (read.detail.isNotEmpty) read.detail, if (actionConfirmed && risk) effectNotice].join('\n'),
           data: read.withholdCollected ? null : data,
           withholdCollected:
               read.withholdCollected ||
               read.outcome == PhoneOperatorOutcome.sensitive ||
               read.outcome == PhoneOperatorOutcome.denied,
-          actionConfirmed: read.outcome == PhoneOperatorOutcome.stopped && actionConfirmed,
-          effectUnverified: read.outcome == PhoneOperatorOutcome.stopped && actionConfirmed && risk,
+          sourceReadDenied: read.sourceReadDenied,
+          actionConfirmed: actionConfirmed,
+          effectUnverified: actionConfirmed && risk,
         );
       }
       final observed = read.screen;
@@ -257,10 +264,31 @@ Future<PhoneOperatorStepResult> _runOne(
     // Only the actual tap target classified by the native gate can exempt an acknowledged ordinary tap.
     if (risk && !(outcome == PhoneOperatorOutcome.notFound && matches && row['resolved'] == null)) {
       final condition = step.json['expect'];
-      if (outcome != PhoneOperatorOutcome.done ||
-          condition is! Map<String, Object?> ||
-          !_matches(condition, after, before) ||
-          !_newExpectedState(condition, after, before)) {
+      var effectVerified = false;
+      if (outcome == PhoneOperatorOutcome.done && condition is Map<String, Object?>) {
+        // The native index needs this direct gone to be false at the actual dispatch.
+        // A composite fact cannot establish when an individual branch became true.
+        final allowIndexedNativeGone =
+            actionConfirmed && reply.expectMetAtDispatch == false && condition.keys.single == 'gone';
+        try {
+          effectVerified =
+              _matches(condition, after, before, allowIndexedNativeGone: allowIndexedNativeGone) &&
+              _newExpectedState(condition, after, before, allowIndexedNativeGone: allowIndexedNativeGone);
+        } on _StepStop {
+          // Native selectors may use attributes absent from the public frame.
+          // That leaves the effect unverified without undoing the acknowledgement.
+        }
+      }
+      if (!effectVerified) {
+        if (actionConfirmed) {
+          return PhoneOperatorStepResult(
+            PhoneOperatorOutcome.unknown,
+            screen,
+            detail: effectNotice,
+            actionConfirmed: true,
+            effectUnverified: true,
+          );
+        }
         return unknown();
       }
     }

@@ -2,6 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.skills
 
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.Json
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenFormat
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.OpenTarget
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlan
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhonePlanParser
@@ -298,6 +299,54 @@ internal object PhoneSkillScriptCompiler {
         } catch (_: IllegalArgumentException) { Result.Rejected(Reason.INVALID_INPUT) }
     }
 
+    /** A compilation-only view of an actually completed prefix. The original miss is never changed.
+     * For a literal tap, a dispatched NOT_FOUND (for example a stale driver target) has resolved set. */
+    fun prepareRepairPrefix(original: PhoneSkillScript, plan: PhonePlan, result: PhonePlanResult): List<PreparedRun>? {
+        if (original.parameters.isNotEmpty() || original.revision == Int.MAX_VALUE ||
+            plan != original.bind(emptyMap()) || plan.steps.any { hasInput(it.action) } ||
+            result.sourceReadDenied || result.outcome != PlanOutcome.NOT_FOUND || result.stoppedAt != plan.steps.size ||
+            result.steps.size != plan.steps.size) return null
+        val last = plan.steps.last()
+        if (last.optional || (last.action as? PlanAction.Tap)?.on !is PlanSelector.Literal) return null
+        if (result.steps.withIndex().any { (index, step) -> step.step != index + 1 ||
+                step.action != plan.steps[index].action.name || !step.completed || step.skipped } ||
+            result.steps.last().resolved != null || result.steps.last().localActions.isNotEmpty()) return null
+        if (plan.steps.size == 1) return emptyList()
+        val prefix = plan.copy(steps = plan.steps.dropLast(1))
+        val prepared = prepareRun(prefix, result.copy(outcome = PlanOutcome.DONE, stoppedAt = null,
+            steps = result.steps.dropLast(1)))
+        if (prepared.record.rejection != null || prepared.inputs.isNotEmpty() ||
+            prepared.record.script?.bind(emptyMap()) != prefix) return null
+        return appendPrepared(emptyList(), prepared).takeIf { it.all { row -> row.record.rejection == null } }
+    }
+
+    fun hasInput(action: PlanAction): Boolean = action is PlanAction.Type ||
+        action is PlanAction.Open && action.target is OpenTarget.Url
+
+    /** The ordinary receipts, retained template and repair prefix/recovery share one task allowance. */
+    fun repairFits(original: PhoneSkillScript, metadata: List<String>, ordinary: List<PreparedRun>,
+                   repair: List<PreparedRun>): Boolean =
+        original.steps.size + (ordinary + repair).sumOf { it.record.result.steps.size } <= PhoneTaskTrace.MAX_STEPS &&
+            256L + metadata.sumOf { it.toByteArray(Charsets.UTF_8).size.toLong() } +
+            Json.write(original.toMap()).toByteArray(Charsets.UTF_8).size + retainedBytes(ordinary + repair) <= PhoneTaskTrace.MAX_BYTES
+
+    /** Uses the same privacy/eligibility compiler, then keeps the original equivalent prefix maps. */
+    fun compileRepair(trace: PhoneTaskTrace.Snapshot, original: PhoneSkillScript, records: List<RunRecord>,
+                      apps: List<PhoneSkillScript.App>): PhoneSkillScript? {
+        if (!trace.canLearn || original.parameters.isNotEmpty() || original.revision == Int.MAX_VALUE) return null
+        val compiled = (compilePrepared(trace, records, apps) as? Result.Ready)?.script ?: return null
+        if (compiled.parameters.isNotEmpty()) return null
+        val prefix = original.steps.size - 1
+        val before = original.bind(emptyMap())
+        val after = compiled.bind(emptyMap())
+        if (before.screen != after.screen || after.steps.size <= prefix ||
+            before.steps.take(prefix) != after.steps.take(prefix)) return null
+        return try {
+            PhoneSkillScript.parse(compiled.toMap() + mapOf("revision" to original.revision + 1,
+                "steps" to original.steps.take(prefix) + compiled.steps.drop(prefix)))
+        } catch (_: IllegalArgumentException) { null }
+    }
+
     private fun receiptOnly(plan: PhonePlan, result: PhonePlanResult) = result.copy(
         candidates = emptyList(), screen = null, message = null,
         steps = immutable(result.steps.take(PhoneTaskTrace.MAX_STEPS).map { step -> step.copy(
@@ -449,7 +498,9 @@ internal object PhoneSkillScriptCompiler {
 
     private fun privateFingerprints(value: String): List<ValueFingerprint> {
         val normalized = Normalizer.normalize(value, Normalizer.Form.NFKC)
-        val plain = listOf(value, value.trim(), normalized, normalized.trim()).filter(String::isNotEmpty).distinct()
+        val plain = listOfNotNull(value, value.trim(), normalized, normalized.trim(),
+            ScreenFormat.normalizeText(value), ScreenFormat.clean(value))
+            .filter(String::isNotEmpty).distinct()
         return (plain.map { fingerprint(fold(it)).copy(folded = true) } + plain.flatMap { input ->
             val encoded = URLEncoder.encode(input, Charsets.UTF_8.name())
             if (encoded == input) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
@@ -569,7 +620,8 @@ internal object PhoneSkillScriptCompiler {
         }
         val privateText = sources.flatMap { source ->
             val normalized = Normalizer.normalize(source.value, Normalizer.Form.NFKC)
-            listOf(source.value, source.value.trim(), normalized, normalized.trim())
+            listOfNotNull(source.value, source.value.trim(), normalized, normalized.trim(),
+                ScreenFormat.normalizeText(source.value), ScreenFormat.clean(source.value))
         }.filter(String::isNotEmpty).distinct()
         val encodedText = privateText.flatMap { value ->
             val encoded = URLEncoder.encode(value, Charsets.UTF_8.name())
