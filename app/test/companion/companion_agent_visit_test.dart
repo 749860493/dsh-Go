@@ -397,7 +397,7 @@ class _FirstScreenVisit {
             });
           }
         }
-        request.response.write(jsonEncode({'ok': true, if (status != null) 'status': status}));
+        request.response.write(jsonEncode({'ok': true, 'status': ?status}));
       } else {
         request.response
           ..statusCode = 404
@@ -4482,7 +4482,9 @@ void main() {
       const laterId = 'screen:$session:00000000-0000-4000-8000-000000000007';
       committed(laterId, '屏幕里的第 7 句。', _now - 2500);
       committed(seen.last['id']! as String, seen.last['text']! as String, seen.last['said_at_utc']! as int);
-      for (var i = 0; i < 3; i++) fixture.peer.journal(session, 'session/title', {'title': 'Later conversation $i'});
+      for (var i = 0; i < 3; i++) {
+        fixture.peer.journal(session, 'session/title', {'title': 'Later conversation $i'});
+      }
       Future<void>? pending;
       try {
         pending = fixture.visit.attachment.submit('接着聊之前的屏幕。');
@@ -4520,7 +4522,9 @@ void main() {
       final fixture = await _FirstScreenVisit.open(snapshotLimit: 2, beforeHistory: () => historyReady.future);
       fixture.bindings.binding = const CompanionBinding(session);
       fixture.screen(1, _now - 1000, host: session);
-      for (var i = 0; i < 4; i++) fixture.peer.journal(session, 'session/title', {'title': 'Older conversation $i'});
+      for (var i = 0; i < 4; i++) {
+        fixture.peer.journal(session, 'session/title', {'title': 'Older conversation $i'});
+      }
       Future<void>? pending;
       try {
         pending = fixture.visit.attachment.submit('等我一下。');
