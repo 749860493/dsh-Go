@@ -105,4 +105,33 @@ class PhoneSkillConditionBudgetTest {
         val observed = ready(compile(calls, true, prepared = true)).bind(emptyMap()).steps.single().expect
         assertTrue(observed == required || observed == required.copy(conditions = required.conditions + PlanCondition.Changed))
     }
+
+    @Test fun appendedBudgetRollbackKeepsRenamedAndLaterProjectedParameterIdentity() {
+        val value = "condition-budget-input-417"
+        val replacement = "replacement-value"
+        fun explicit(text: String) = mapOf("all" to listOf(condition(253), mapOf("text_equals" to mapOf(
+            "on" to mapOf("view_id" to "$pkg:id/value"), "text" to text))))
+        for (inputFirst in listOf(true, false)) {
+            val steps = listOf(
+                mapOf("do" to if (inputFirst) "type" else "read", "expect" to explicit(value)) +
+                    if (inputFirst) mapOf("text" to value) else emptyMap(),
+                mapOf("do" to if (inputFirst) "read" else "type", "expect" to app) +
+                    if (inputFirst) emptyMap() else mapOf("text" to value))
+            val script = ready(compile(steps.map { listOf(it) }, observed = true, prepared = true))
+            val bound = script.bind(mapOf(script.parameters.single().name to replacement))
+            val expected = PhonePlanParser.parse(mapOf("steps" to listOf(mapOf("do" to "read", "expect" to explicit(replacement)))))
+                .steps.single().expect
+            assertEquals(expected, bound.steps.first().expect)
+            assertEquals(replacement, (bound.steps[if (inputFirst) 0 else 1].action as PlanAction.Type).text)
+            assertFalse(Json.write(script.toMap()).contains(value))
+        }
+    }
+
+    @Test fun anOversizedMandatoryConcatenationStillRejectsWithoutWeakeningItsConditions() {
+        val calls = listOf(listOf(read(129)), listOf(read(128)))
+        for (prepared in listOf(false, true)) for (observed in listOf(false, true)) {
+            assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.INVALID_INPUT),
+                compile(calls, observed, prepared))
+        }
+    }
 }
