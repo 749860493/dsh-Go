@@ -108,9 +108,9 @@ void main() {
       );
       expect(result.outcome, PhoneOperatorOutcome.unknown);
       expect(identical(result.screen, initial), isTrue);
-      expect(calls, [
-        ('openPackage', <String, Object?>{'app': 'org.example.maps', if (background) 'background': true}),
-      ]);
+      expect(calls, hasLength(1));
+      expect(calls.single.$1, 'openPackage');
+      expect(calls.single.$2, {'app': 'org.example.maps', if (background) 'background': true});
     }
   });
 
