@@ -1306,9 +1306,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val geometry = image.geometry
         // l10n:keep agent screen result
         if (!image.isFresh(SystemClock.uptimeMillis())) return ActionResult(false, "截图已超过 30 秒，没有点击。请重新 screen 加 image 再点。", observeQuiet())
-        val secretPoint = image.secretBounds.any { it.contains(a.x, a.y) }
-        if (secretPoint && !lifted.secretFields)
-            return ActionResult(false, "截图的这一块是已遮罩的密码 / 验证码区域，不代点。请交给用户。") // l10n:keep agent safety result
+        val swipe = a.gesture == PhoneAction.CoordinateGesture.SWIPE
+        val secretPath = image.secretBounds.any {
+            it.intersectsSegment(a.x, a.y, if (swipe) a.x2 ?: a.x else a.x, if (swipe) a.y2 ?: a.y else a.y)
+        }
+        if (secretPath && !lifted.secretFields)
+            return ActionResult(false, "截图手势经过已遮罩的密码 / 验证码区域，不代操作。请交给用户。") // l10n:keep agent safety result
         val point = geometry.toScreen(a.x, a.y)
             // l10n:keep agent screen result
             ?: return ActionResult(false, "坐标 (${a.x}, ${a.y}) 不在这张截图里（${geometry.width}×${geometry.height}）。")
@@ -1369,7 +1372,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val admission = coordinateAdmission ?: { claim: () -> Boolean -> allowed() && claim() }
         val start: (() -> Boolean) -> Boolean = { send ->
             actuator.coordinateStart({ published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) &&
-                (!secretPoint || lifted.secretFields) && visual.isCurrent(dispatchScope, transitions) }, admission, deadline, send)
+                (!secretPath || lifted.secretFields) && visual.isCurrent(dispatchScope, transitions) }, admission, deadline, send)
         }
         // l10n:keep agent screen result
         val accepted = when (a.gesture) {

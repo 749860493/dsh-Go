@@ -669,9 +669,11 @@ class BackgroundDisplay internal constructor(
         if (!coordinateSupported) return ActionResult(false, "当前后台通道不支持截图坐标，请更新并重新连接；未执行，也不会转到主屏。")
         if (!allowed()) return ActionResult(false, PhoneTasks.STOPPED_MESSAGE)
         if (!coordinateEpochCurrent()) return ActionResult(false, Reasons.of("staleSnapshot"), staleSnapshot = true)
-        val secretPoint = coordinateImage.secretAt(action.screenId, action.x, action.y)
-        if (secretPoint && !PhoneRegistry.unlocks().secretFields)
-            return ActionResult(false, "截图的这一块是已遮罩的密码 / 验证码区域，不代点。请交给用户。") // l10n:keep agent safety result
+        val swipe = action.gesture == PhoneAction.CoordinateGesture.SWIPE
+        val secretPath = coordinateImage.secretAlong(action.screenId, action.x, action.y,
+            if (swipe) action.x2 ?: action.x else action.x, if (swipe) action.y2 ?: action.y else action.y)
+        if (secretPath && !PhoneRegistry.unlocks().secretFields)
+            return ActionResult(false, "截图手势经过已遮罩的密码 / 验证码区域，不代操作。请交给用户。") // l10n:keep agent safety result
         val image = coordinateImage.take(action.screenId)
             // l10n:keep agent coordinate protocol
             ?: return ActionResult(false, "没有本任务最近一次已返回图片的后台坐标凭据。请显式 screen(image:true, background:true) 后核对；仍无凭据请用元素操作或交给用户，不要盲点。")
@@ -697,7 +699,7 @@ class BackgroundDisplay internal constructor(
             }
         }
         val response = try {
-            dispatch({ allowed() && coordinateEpochCurrent() && (!secretPoint || PhoneRegistry.unlocks().secretFields) }) {
+            dispatch({ allowed() && coordinateEpochCurrent() && (!secretPath || PhoneRegistry.unlocks().secretFields) }) {
                 OwnerScopeProtocol.execute(channel(), ownerToken, request, it)
             }
         } catch (_: Exception) {
