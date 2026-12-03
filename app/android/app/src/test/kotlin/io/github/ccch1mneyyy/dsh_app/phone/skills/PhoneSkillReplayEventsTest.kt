@@ -22,8 +22,8 @@ class PhoneSkillReplayEventsTest {
     }
 
     @Test fun aGeneratedScriptReportsSuspensionFromTheActualFailingTask() {
-        checkEvents(listOf(PlanOutcome.DONE, PlanOutcome.EXPECT_FAILED, PlanOutcome.EXPECT_FAILED),
-            listOf("active", "active", "suspended"), mapOf(0 to "promoted", 2 to "suspended"))
+        checkEvents(listOf(PlanOutcome.DONE, PlanOutcome.EXPECT_FAILED, PlanOutcome.EXPECT_FAILED, PlanOutcome.EXPECT_FAILED),
+            listOf("active", "active", "active", "suspended"), mapOf(0 to "promoted", 3 to "suspended"))
     }
 
     private fun checkEvents(outcomes: List<PlanOutcome>, states: List<String>, changes: Map<Int, String>) {
@@ -155,7 +155,7 @@ class PhoneSkillReplayEventsTest {
                     assertEquals(states[index], beforeFinish.status.state)
                     assertEquals((index + 1).toLong(), beforeFinish.status.uses)
                     val replayCost = deviceCost()
-                    assertTrue(finish(completed).isEmpty())
+                    assertEquals(mapOf("draftSkipped" to "replayOnly"), finish(completed))
                     assertEquals(replayCost, deviceCost())
                     val reopened = store().get(document.name)
                     assertEquals(beforeFinish.status, reopened.status)
