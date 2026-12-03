@@ -1279,6 +1279,46 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun afterSourceDigestsAreClearedWithTheirOriginalCapturePermission() {
+        for (revoke in listOf(false, true)) Fixture().use { f ->
+            val displayed = "Saved: " + "x".repeat(400)
+            f.main.dispatchCapture = { f.main.runtimeBaseline() }
+            f.afterAction = {
+                f.main.packageName = "next.app"
+                f.main.nodes = listOf(button(displayed))
+                if (revoke) f.policies = f.policies.copy(denyPackages = listOf("sample.app"))
+            }
+            f.run(tap("继续"))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            val step = result.steps.single()
+            assertEquals(revoke, step.observedPostconditions.isEmpty())
+            assertEquals(revoke, step.postconditionClippedSources.isEmpty())
+            assertTrue(step.clippedSources.isEmpty())
+            assertFalse(Json.write(result.toJson()).contains("postconditionClippedSources"))
+            assertEquals(1, f.actions.size)
+            assertEquals(3, f.main.reads)
+        }
+    }
+
+    @Test fun ownerRetirementClearsAfterSourceDigestsFromCompletedSteps() {
+        for (stop in listOf(false, true)) Fixture().use { f ->
+            f.main.dispatchCapture = { f.main.runtimeBaseline() }
+            f.afterAction = {
+                f.main.nodes = listOf(button(if (f.actions.size == 1) "Next" else "Done"),
+                    button("Saved: " + "x".repeat(400), 80))
+                if (stop && f.actions.size == 2) f.tasks.stop("owner retired")
+            }
+            f.run(tap("继续"), tap("Next"))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(if (stop) PlanOutcome.STOPPED else PlanOutcome.DONE, result.outcome)
+            assertTrue(result.steps.first().completed)
+            if (stop) assertTrue(result.steps.all { it.postconditionClippedSources.isEmpty() })
+            else assertTrue(result.steps.first().postconditionClippedSources.isNotEmpty())
+            assertEquals(2, f.actions.size)
+        }
+    }
+
     @Test fun aDismissalCannotReplaceTheOriginalActionsLearningBaseline() {
         Fixture().use { f ->
             f.main.dispatchCapture = { f.main.runtimeBaseline() }

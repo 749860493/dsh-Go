@@ -230,7 +230,7 @@ class PhoneSkillPostconditionInputEchoTest {
     }
 
     @Test fun aSharedClippedAncestorIsChargedOnlyOnceForActualCandidates() {
-        fun group(label: String, top: Int) = UiNode(className = "android.widget.ListView", text = label,
+        fun group(label: String, top: Int) = UiNode(className = "android.widget.ListView", desc = label,
             scrollable = true, bounds = Box(0, top, 500, top + 400), children = listOf(
                 UiNode(text = "One", bounds = Box(20, top + 40, 400, top + 80)),
                 UiNode(text = "Two", bounds = Box(20, top + 100, 400, top + 140)),
@@ -267,6 +267,30 @@ class PhoneSkillPostconditionInputEchoTest {
                 observed.result.steps.last().copy(postconditionClippedSources = facts)))
             assertEquals(PhoneSkillScriptCompiler.Reason.LIMIT,
                 PhoneSkillScriptCompiler.prepareRun(limited.plan, limited.result).record.rejection)
+        }
+    }
+
+    @Test fun differentActualCandidatesCanUseBothFieldsOfTheSameAfterElement() {
+        val source = "Saved: $value"
+        fun inputFrame(id: String, entered: Boolean) = fromNodes(id, listOf(
+            UiNode(className = "android.widget.EditText", text = if (entered) value else "", desc = source,
+                editable = true, viewId = "$pkg:id/${if (entered) "new" else "old"}", bounds = Box(20, 40, 400, 100)),
+        ))
+        val before = inputFrame("s1", false)
+        val after = inputFrame("s2", true)
+        val target = PlanSelector.Literal(desc = ScreenFormat.clip(source, ScreenFormat.FULL_CAP), role = "input")
+        val candidates = PhoneSkillPostconditions.observe(PlanAction.Type(value, target), target, target, before, after)
+        assertTrue(candidates[0] is PlanCondition.TextEquals)
+        assertTrue(candidates[1] is PlanCondition.Exists)
+        assertNull(((candidates[0] as PlanCondition.TextEquals).selector as PlanSelector.Literal).text)
+        assertNull(((candidates[1] as PlanCondition.Exists).selector as PlanSelector.Literal).desc)
+        val individual = candidates.take(2).flatMap { PhoneSkillClippedSources.observePostconditions(listOf(it), after) }
+        assertEquals(2, individual.size)
+        for (order in listOf(candidates, candidates.reversed())) {
+            val shared = PhoneSkillClippedSources.observePostconditions(order, after)
+            assertEquals(2, shared.size)
+            assertEquals(individual.sumOf { it.work }, shared.sumOf { it.work })
+            assertEquals(individual.sumOf { it.retainedBytes }, shared.sumOf { it.retainedBytes })
         }
     }
 
