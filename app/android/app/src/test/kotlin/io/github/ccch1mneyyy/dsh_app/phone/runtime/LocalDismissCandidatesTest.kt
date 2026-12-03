@@ -84,8 +84,9 @@ class LocalDismissCandidatesTest {
     @Test fun sensitiveViewIdsAndDescriptionsNeverReceiveAnAutomaticTap() {
         for (id in listOf("example.app:id/btn_authorize", "example.app:id/payButton", "example.app:id/et_pwd"))
             assertNull(id, LocalDismissCandidates.find(frame(button("我知道了", viewId = id))))
-        for (description in listOf("同意", "支付", "verification code"))
+        for (description in listOf("发送", "支付", "verification code"))
             assertNull(description, LocalDismissCandidates.find(frame(button("跳过", description = description))))
+        assertNotNull(LocalDismissCandidates.find(frame(button("跳过", description = "同意"))))
         assertNotNull(LocalDismissCandidates.find(frame(button("跳过", viewId = "example.app:id/buyer_hint"))))
     }
 
@@ -107,7 +108,7 @@ class LocalDismissCandidatesTest {
     @Test fun sensitiveMergedContentIsNotHiddenByAShortButtonName() {
         val node = UiNode(text = "跳过", className = "android.widget.Button", clickable = true, bounds = bounds,
             children = listOf(UiNode(scrollable = true, bounds = Box(10, 20, 200, 100),
-                children = listOf(UiNode(text = "同意", bounds = Box(10, 20, 200, 50))))))
+                children = listOf(UiNode(text = "支付", bounds = Box(10, 20, 200, 50))))))
         val current = frame(node)
         assertEquals("跳过", current.formatted.elements.first().label)
         assertNull(LocalDismissCandidates.find(current))

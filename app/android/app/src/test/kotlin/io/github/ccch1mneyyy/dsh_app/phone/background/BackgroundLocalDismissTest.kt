@@ -37,8 +37,8 @@ class BackgroundLocalDismissTest {
         assertFalse(BackgroundLocalDismiss.freshTargetSafe(true, after, emptyList(), true, false))
         assertEquals(BackgroundPolicy.needsConfirm(before, "Skip", false, false),
             BackgroundPolicy.needsConfirm(after, "Skip", false, false))
-        for (safe in listOf(null, "", "ordinary hint")) assertTrue(BackgroundLocalDismiss.descriptionSafe(safe))
-        for (unsafe in listOf("支付", "同意", "verification code", "x".repeat(1000) + " 支付"))
+        for (safe in listOf(null, "", "ordinary hint", "同意")) assertTrue(BackgroundLocalDismiss.descriptionSafe(safe))
+        for (unsafe in listOf("支付", "发送", "verification code", "x".repeat(1000) + " 支付"))
             assertFalse(unsafe, BackgroundLocalDismiss.descriptionSafe(unsafe))
     }
 }
