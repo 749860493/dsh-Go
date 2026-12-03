@@ -132,6 +132,17 @@ object SafetyRules {
     fun isSecretTarget(t: TargetInfo?): Boolean =
         t != null && (t.isPassword || t.isSecretField || (t.isEditable && isSecret(t.label, t.viewId)))
 
+    /** Input metadata only: entered query/message text never classifies the field. */
+    fun isSearchInput(hint: String?, description: String?, viewId: String?, className: String? = null,
+                      imeSearch: Boolean = false): Boolean =
+        imeSearch || className?.substringAfterLast('.') == "SearchView" ||
+            listOf(hint, description, viewId?.substringAfterLast(":id/", viewId)).any {
+                it != null && (it.contains("搜索") || it.contains("search", ignoreCase = true)) // l10n:keep external UI matcher
+            }
+
+    internal fun isSearchTarget(t: TargetInfo?): Boolean = t?.isEditable == true &&
+        (t.isSearchField || isSearchInput(t.inputLabel, null, t.viewId))
+
     /** What a typed secret shows as in the log, the status line and a confirmation. */
     const val MASK = "••••"
 
@@ -303,7 +314,7 @@ class SafetyGate(
         val word = if (kind == WriteKind.TAP || kind == WriteKind.LONG_TAP || kind == WriteKind.TAP_XY) SafetyRules.sensitiveWord(target?.label, target?.viewId) else null
         val reason = when {
             forceOnce -> "tap_xy"
-            kind == WriteKind.TYPE && submit -> "submit"
+            kind == WriteKind.TYPE && submit && !SafetyRules.isSearchTarget(target) -> "submit"
             word != null -> "sensitive:$word"
             everyWrite -> "every-write"
             firstInApp -> "first-in-app"

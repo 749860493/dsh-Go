@@ -1721,6 +1721,8 @@ class PrivilegedDisplayCore internal constructor(
         if (node.isPassword) flags = flags or Proto.FLAG_PASSWORD
         if (secret) flags = flags or Proto.FLAG_SECRET
         if (node.isEditable) flags = flags or Proto.FLAG_EDITABLE
+        if (node.isEditable && SafetyRules.isSearchInput(hint, description, node.viewIdResourceName, cls))
+            flags = flags or Proto.FLAG_SEARCH_FIELD
         if (node.isClickable) flags = flags or Proto.FLAG_CLICKABLE
         if (node.isLongClickable) flags = flags or Proto.FLAG_LONGCLICK
         if (node.isScrollable) flags = flags or Proto.FLAG_SCROLLABLE

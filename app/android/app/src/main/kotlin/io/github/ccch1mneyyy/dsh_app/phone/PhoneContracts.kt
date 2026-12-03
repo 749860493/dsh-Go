@@ -83,6 +83,8 @@ data class TargetInfo(
     val inputLabel: String? = null,
     /** Same-observation OCR hit point in screenshot pixels; uses the existing coordinate path. */
     internal val coordinate: Pair<Int, Int>? = null,
+    /** Search action or field metadata observed by the native driver, never entered content. */
+    val isSearchField: Boolean = false,
 )
 
 sealed interface PhoneAction {

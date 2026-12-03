@@ -3,7 +3,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.a11y
 /** Callback facts only, never authority to write or proof of window identity. */
 internal class FocusInputObservation {
     enum class Composition { UNKNOWN, PRESENT }
-    data class Editor(val packageName: String?, val fieldId: Int, val inputType: Int)
+    data class Editor(val packageName: String?, val fieldId: Int, val inputType: Int, val imeOptions: Int = 0)
     data class Snapshot(
         val editorGeneration: Long,
         val selectionRevision: Long,

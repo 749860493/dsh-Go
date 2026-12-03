@@ -45,6 +45,8 @@ data class Element(
     val bounds: ElementBounds? = null,
     /** Native input name, kept separate from a label that may display entered text. */
     val inputLabel: String? = null,
+    /** Native search field classification carried in the existing element flags. */
+    val isSearchField: Boolean = false,
 )
 
 object BackgroundTree {

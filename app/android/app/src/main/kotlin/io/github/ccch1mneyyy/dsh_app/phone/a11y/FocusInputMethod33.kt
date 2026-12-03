@@ -31,7 +31,7 @@ internal class FocusInputMethod33(
 
     override fun onStartInput(attribute: EditorInfo, restarting: Boolean) {
         observation.start(token, FocusInputObservation.Editor(
-            attribute.packageName, attribute.fieldId, attribute.inputType),
+            attribute.packageName, attribute.fieldId, attribute.inputType, attribute.imeOptions),
             attribute.initialSelStart, attribute.initialSelEnd)
     }
 

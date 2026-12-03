@@ -454,6 +454,7 @@ class BackgroundDisplay internal constructor(
             isEditable = e.isEditable,
             viewId = e.viewId,
             inputLabel = e.inputLabel,
+            isSearchField = e.isSearchField,
         )
     }
 
@@ -1141,6 +1142,7 @@ class BackgroundDisplay internal constructor(
                     isScrollable = f and Proto.FLAG_SCROLLABLE != 0,
                     bounds = bounds?.let { ElementBounds(it[i * 4], it[i * 4 + 1], it[i * 4 + 2], it[i * 4 + 3]) },
                     inputLabel = inputLabels?.getOrNull(i),
+                    isSearchField = f and Proto.FLAG_SEARCH_FIELD != 0,
                 ),
             )
         }

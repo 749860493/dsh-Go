@@ -26,6 +26,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Display
 import android.view.accessibility.AccessibilityNodeInfo
+import android.view.inputmethod.EditorInfo
 import io.github.ccch1mneyyy.dsh_app.phone.ActionDeadline
 import io.github.ccch1mneyyy.dsh_app.phone.ActionResult
 import io.github.ccch1mneyyy.dsh_app.phone.Either
@@ -765,8 +766,17 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             return info(screenId, el)
         }
         val cap = capture()
-        try { if (locate(cap, el) == null) return null } finally { cap.recycle() }
-        info(screenId, el)
+        try {
+            val found = locate(cap, el) ?: return null
+            val target = info(screenId, el)
+            if (!el.editable) return target
+            val node = cap.native(found.ref) ?: return target
+            val editor = service.focusInputObservation.snapshot()?.editor
+            val imeSearch = node.isFocused && editor?.packageName == el.packageName &&
+                editor != null && editor.imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEARCH
+            target.copy(isSearchField = SafetyRules.isSearchInput(node.hintText?.toString(),
+                node.contentDescription?.toString(), node.viewIdResourceName, node.className?.toString(), imeSearch))
+        } finally { cap.recycle() }
     }
 
     /** [el] as the core and the gate see it. */

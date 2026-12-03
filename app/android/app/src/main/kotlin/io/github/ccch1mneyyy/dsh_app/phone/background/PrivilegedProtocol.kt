@@ -205,6 +205,7 @@ object Proto {
     const val FLAG_FOCUSED = 1 shl 7
     /** Positive raw description check, emitted only from a complete single window without secrets. */
     const val FLAG_DISMISS_DESCRIPTION_SAFE = 1 shl 8
+    const val FLAG_SEARCH_FIELD = 1 shl 9
 }
 
 /** Stable reason codes → one short Chinese sentence for the model (after Phase's set). */
