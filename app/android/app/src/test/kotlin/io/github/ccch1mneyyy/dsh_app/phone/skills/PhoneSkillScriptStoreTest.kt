@@ -197,8 +197,11 @@ class PhoneSkillScriptStoreTest {
         assertTrue(store().get(document.name).status.needsRelearn)
         assertEquals(listOf("miss"), first.status.scored)
         val second = s.record(document.name, "miss").skill
-        assertEquals("suspended", second.status.state)
+        assertEquals("trial", second.status.state)
         assertTrue(second.status.needsRelearn)
+        val third = s.record(document.name, "miss").skill
+        assertEquals("suspended", third.status.state)
+        assertTrue(third.status.needsRelearn)
         s.setEnabled(document.name, true)
         val current = s.get(document.name)
         assertTrue(current.status.needsRelearn)

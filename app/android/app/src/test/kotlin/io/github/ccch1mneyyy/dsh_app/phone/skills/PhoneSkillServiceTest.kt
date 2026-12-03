@@ -102,7 +102,7 @@ class PhoneSkillServiceTest {
         val drained = finish(epoch)
         assertTrue(drained.ambiguous)
         assertNull(drained.followed)
-        assertEquals("miss", drained.outcome)
+        assertEquals("void", drained.outcome)
         assertFalse(drained.trace.canLearn)
     }
 
