@@ -34,6 +34,22 @@ object SensitiveWords {
         "清空搜索历史", "搜索历史", "删除搜索记录", "领红包", "拆红包",
     )
 
+    /** A price, count or arrow around the action word ("确认支付 ¥23.50", "发送(3)", "去付款 >") is not part of the label's edge. */
+    private val edgeNoise = Regex(
+        "^(?:[¥￥\$€£]\\s*)?\\d[\\d,.]*\\s*(?:元|块)?\\s+|" +
+            "[\\s:：]*[(（\\[【]?\\s*(?:[¥￥\$€£]\\s*)?\\d[\\d,.]*\\s*(?:元|块|件|个)?\\s*[)）\\]】]?\$|" +
+            "[\\s>›»→·•…!！。,，:：]+\$",
+    )
+
+    private fun actionText(label: String): String {
+        var text = label
+        while (true) {
+            val next = edgeNoise.replace(text, "").trim()
+            if (next == text || next.isEmpty()) return text
+            text = next
+        }
+    }
+
     private fun wholeWords(word: String): Regex = Regex(
         "(?<![\\p{L}\\p{N}_])" + word.split(' ').joinToString("\\s+") { Regex.escape(it) } +
             "(?![\\p{L}\\p{N}_])", RegexOption.IGNORE_CASE,
@@ -60,7 +76,7 @@ object SensitiveWords {
      * Action words must open or close the label, including short labels.
      */
     fun confirmHit(label: String?, viewId: String?): String? {
-        val text = label?.trim().orEmpty()
+        val text = actionText(label?.trim().orEmpty())
         if (text in nonActionLabels) return null
         if (text.isNotEmpty()) {
             for (word in confirm) {

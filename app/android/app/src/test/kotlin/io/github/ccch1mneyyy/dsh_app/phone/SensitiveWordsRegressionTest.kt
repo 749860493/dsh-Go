@@ -49,6 +49,18 @@ class SensitiveWordsRegressionTest {
         }
     }
 
+    @Test fun pricesCountsAndArrowsDoNotHideTheActionWord() {
+        for ((label, word) in listOf(
+            "确认支付 ¥23.50" to "支付", "立即购买 ¥99.00" to "购买", "立即付款（¥12）" to "付款",
+            "¥23.50 确认支付" to "支付", "发送(3)" to "发送", "去付款 >" to "付款", "确认转账 100元" to "转账",
+            "Place order \$12.99" to "place order",
+        )) {
+            assertEquals(label, word, SensitiveWords.confirmHit(label, null))
+        }
+        assertNull(SensitiveWords.confirmHit("领红包 >", null))
+        assertNull(SensitiveWords.confirmHit("最近发送记录 12", null))
+    }
+
     @Test fun sharedSecretHintsKeepOtpCompatibilityWithoutHotpotFalsePositives() {
         for (hint in listOf("Verification code", "Passcode", "OTP", "Enter otp code", "One-time code", "验证码", "校验码")) {
             assertNotNull(hint, SensitiveWords.secretHit(hint, null, null))
