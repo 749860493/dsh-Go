@@ -1375,7 +1375,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             }
         }
         val start: (() -> Boolean) -> Boolean = { send ->
-            actuator.coordinateStart({ published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) && visual.isCurrent(dispatchScope, transitions) }, admission, deadline, revalidate, send)
+            actuator.coordinateStart({ published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) &&
+                image.isFresh(SystemClock.uptimeMillis()) && visual.isCurrent(dispatchScope, transitions) }, admission, deadline, revalidate, send)
         }
         // l10n:keep agent screen result
         val accepted = when (a.gesture) {

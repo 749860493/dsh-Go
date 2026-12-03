@@ -158,4 +158,16 @@ class MainCoordinateDispatchTest {
             assertEquals(0, run.writes)
         } finally { finish.countDown(); executor.shutdownNow() }
     }
+
+    @Test fun anImageThatExpiresDuringTheLocalReadCannotDispatch() {
+        val image = ImageObservation(ImageGeometry(0, 0, 1f, 1f, 8, 8), 1_000,
+            VisualFrame.capture(8, 8) { _, row -> row.fill(0xff808080.toInt()) })
+        var now = 91_000L
+        var writes = 0
+        val ticket = CoordinateDispatch(Thread.currentThread(), { image.isFresh(now) }, { it() },
+            revalidate = { now++; true }) { writes++; true }
+        ticket.run()
+        assertFalse(ticket.awaitStart(0))
+        assertEquals(0, writes)
+    }
 }
