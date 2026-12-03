@@ -139,9 +139,62 @@ class ScreenDigestTest {
         val after = withList(true, "s8")
         val text = digest("s7", before, "s8", after)
         assertTrue(after.text, after.text.lines().any { it.startsWith("列表 [") })
+        assertTrue(text, text.lines().contains(after.text.lines().single { it.startsWith("列表 [") }))
         assertTrue(text, text.contains("更新项目"))
         assertTrue(text, text.contains("只列变化"))
         assertFalse(text, text.lines().contains("顶部"))
         assertFalse(text, text.lines().contains("底部"))
+    }
+
+    @Test fun changedChildrenKeepTheirWholeStableAncestorChain() {
+        val before = nestedScreen("s7", listOf("旧名称甲", "旧名称乙"))
+        val after = nestedScreen("s8", listOf("新名称甲", "新名称乙"))
+        assertEquals(before.elements.map { Triple(it.id, it.parentId, it.listId) },
+            after.elements.map { Triple(it.id, it.parentId, it.listId) })
+        val text = digest("s7", before, "s8", after)
+        for (label in listOf("候选清单", "附近结果", "分组项目", "新名称甲", "新名称乙")) {
+            val element = after.elements.single { it.label == label }
+            val line = after.text.lines().single { it.contains("[${element.id}]") }
+            assertEquals(text, 1, text.lines().count { it == line })
+        }
+        assertFalse(text, text.contains("固定项目"))
+        assertTrue(text, text.endsWith("（只列变化：其余 ${after.elements.size - 2} 项与 s7 相同，编号不变）"))
+    }
+
+    @Test fun appendedChildrenKeepTheSameAncestorContextAndExistingIds() {
+        val before = nestedScreen("s7", listOf("原有目标"))
+        val after = nestedScreen("s8", listOf("原有目标", "新增目标"))
+        for (element in before.elements) {
+            val current = after.element(element.id)!!
+            assertEquals(element.observationKey, current.observationKey)
+            assertEquals(element.parentId, current.parentId)
+            assertEquals(element.listId, current.listId)
+        }
+        val text = digest("s7", before, "s8", after)
+        for (label in listOf("候选清单", "附近结果", "分组项目", "新增目标")) {
+            val element = after.elements.single { it.label == label }
+            val line = after.text.lines().single { it.contains("[${element.id}]") }
+            assertEquals(text, 1, text.lines().count { it == line })
+        }
+        assertFalse(text, text.contains("固定项目"))
+        assertFalse(text, text.contains("原有目标"))
+        assertTrue(text, text.endsWith("（只列变化：其余 ${before.elements.size} 项与 s7 相同，编号不变）"))
+    }
+
+    private fun nestedScreen(id: String, labels: List<String>): FormattedScreen {
+        val frame = Box(0, 0, 400, 1400)
+        val fixed = (0..8).map { index -> UiNode(className = "android.widget.Button",
+            text = "固定项目$index：保持不变的详细说明", clickable = true,
+            bounds = Box(0, 100 + index * 80, 400, 150 + index * 80)) }
+        val children = labels.mapIndexed { index, label -> UiNode(className = "android.widget.Button",
+            text = label, clickable = true, bounds = Box(40, 1120 + index * 80, 360, 1170 + index * 80)) }
+        val parent = UiNode(className = "android.widget.Button", text = "分组项目", clickable = true,
+            bounds = Box(20, 1060, 380, 1320), children = children)
+        val group = UiNode(className = "android.widget.Button", text = "附近结果", clickable = true,
+            bounds = Box(0, 1000, 400, 1360), children = listOf(parent))
+        val list = UiNode(className = "android.widget.ScrollView", desc = "候选清单", scrollable = true,
+            scroll = Scroll.FORWARD, bounds = Box(0, 80, 400, 1380), children = fixed + group)
+        return ScreenFormat.format(ScreenInput(id, "示例", "example.app", 400, 1400, false,
+            listOf(UiWindow(1, WindowKind.APP, "example.app", null, frame, UiNode(bounds = frame, children = listOf(list))))))
     }
 }
