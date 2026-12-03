@@ -100,7 +100,8 @@ object PhoneSkillClippedSources {
     internal fun observePostconditions(conditions: List<PlanCondition>, frame: RuntimeFrame?): List<Fact> {
         if (frame == null || !frame.complete || frame.snapshot.secure || frame.hasSecretFields) return emptyList()
         val budget = Budget()
-        val seen = mutableSetOf<ScreenElement>()
+        val seenLabels = mutableSetOf<ScreenElement>()
+        val seenDescriptions = mutableSetOf<ScreenElement>()
         val facts = mutableListOf<Fact>()
         var retained = 0L
         for (condition in conditions) {
@@ -112,8 +113,10 @@ object PhoneSkillClippedSources {
             if (!PhoneSkillSelectorProjection.mayBeClipped(current)) continue
             while (true) {
                 val element = (PhoneSelector.resolve(current, frame.formatted) as? SelectorResolution.Found)?.element ?: break
-                if (!element.secret && !element.password && element.coordinate == null && seen.add(element)) {
-                    for (fact in captureElement(element, budget)) {
+                if (!element.secret && !element.password && element.coordinate == null) {
+                    val label = current.text != null && seenLabels.add(element)
+                    val description = current.desc != null && seenDescriptions.add(element)
+                    for (fact in captureElement(element, budget, label, description)) {
                         retained += fact.retainedBytes
                         if (fact.limited || retained > PhoneTaskTrace.MAX_BYTES) return listOf(limited())
                         facts += fact
@@ -125,11 +128,12 @@ object PhoneSkillClippedSources {
         return facts
     }
 
-    private fun captureElement(element: ScreenElement, budget: Budget): List<Fact> = buildList {
-        element.unclippedLabel?.let { source ->
+    private fun captureElement(element: ScreenElement, budget: Budget,
+        label: Boolean = true, description: Boolean = true): List<Fact> = buildList {
+        if (label) element.unclippedLabel?.let { source ->
             capture(element.label, source, ScreenFormat.LABEL_CAP, budget)?.let(::add)
         }
-        element.unclippedDescription?.let { source -> element.description?.let { displayed ->
+        if (description) element.unclippedDescription?.let { source -> element.description?.let { displayed ->
             capture(displayed, source, ScreenFormat.FULL_CAP, budget)?.let(::add)
         } }
     }
