@@ -1526,7 +1526,7 @@ class CompanionMemoryStore {
   /// A local removal retires its own pending originals, not the whole archive.
   /// A derived AND card does not authorize retiring an independent member;
   /// use the same single-source/literal dependence as raw-source cleanup.
-  void _skipRemovedFactSources(Set<String> roots, Set<String> removed) {
+  void _skipRemovedFactSources(Set<String> roots, Set<String> removed, {Set<String> retainedSources = const {}}) {
     if (removed.isEmpty) return;
     final selected = _db.select(
       'SELECT * FROM memory_cards WHERE id IN (SELECT value FROM json_each(?))',
@@ -1553,6 +1553,7 @@ class CompanionMemoryStore {
         }
       }
     }
+    sources.removeAll(retainedSources);
     _db.execute('''
       UPDATE memory_events SET state='skipped',reason='history_cutoff',batch_id=NULL
       WHERE state='pending' AND seq IN (

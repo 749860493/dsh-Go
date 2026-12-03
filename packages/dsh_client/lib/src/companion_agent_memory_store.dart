@@ -1652,6 +1652,20 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
           ],
         );
       } else {
+        final retainedSources = <String>{
+          for (final group in ready.proofGroups)
+            for (final proof in group) proof['message_id'] as String,
+          for (final origin in ready.cleanupSources) origin['message_id'] as String,
+          if (ready.references.isNotEmpty)
+            for (final origin in _db.select(
+              'SELECT message_id FROM memory_card_cleanup_sources WHERE card_id IN (SELECT value FROM json_each(?))',
+              [jsonEncode(ready.references.keys.toList())],
+            ))
+              origin['message_id'] as String,
+        };
+        // Referenced writes have already applied their planned relations in
+        // this transaction. Keep those sources, but retire the links we replace.
+        _skipRemovedFactSources({ready.id}, {ready.id}, retainedSources: retainedSources);
         _db.execute(
           '''
           UPDATE memory_cards SET row_rev=row_rev+1,topic_id=?,kind=?,text=?,keywords=?,scope='real',eligible=1,status='current',
