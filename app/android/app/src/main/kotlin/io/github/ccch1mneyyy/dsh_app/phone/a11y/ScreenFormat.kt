@@ -377,7 +377,7 @@ object ScreenFormat {
                     else -> content
                 },
                 focused = kind == ElementKind.INPUT && node.focused,
-                nativeDismissAllowed = SensitiveWords.confirmHit(node.desc, null) == null &&
+                nativeDismissAllowed = !SensitiveWords.autoTapBlocked(node.desc, null) &&
                     SensitiveWords.secretHit(null, node.desc, null) == null,
                 enabled = node.enabled,
             )
@@ -504,7 +504,10 @@ object ScreenFormat {
             subs.remove(check)
             if (checkNode == null) checkNode = check.node
             checkRole = check.role
-            if (check.label.isNotEmpty() && check.label !in texts) texts += check.label
+            if (check.label.isNotEmpty() && check.label !in texts) {
+                texts += check.label
+                textSources += check.directSources
+            }
         }
 
         val own = clean(node.text) ?: clean(node.desc)

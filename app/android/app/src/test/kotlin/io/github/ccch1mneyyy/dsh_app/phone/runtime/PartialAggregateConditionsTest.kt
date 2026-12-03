@@ -40,6 +40,17 @@ class PartialAggregateConditionsTest {
         assertEquals(ConditionCheck.Met, changed(before, after))
     }
 
+    @Test fun aReadTextInsideAnAbsorbedCheckCanChangeWithoutACompleteRow() {
+        fun check(value: String) = UiNode(className = "CheckBox", checkable = true,
+            bounds = first, rawChildCount = 1, children = listOf(text(value)),
+            subtreeReadComplete = SubtreeRead(1).apply { child(true) }.complete)
+        val before = frame(check("A"))
+        val after = frame(check("C"))
+        assertEquals("A", before.formatted.elements.single().label)
+        assertEquals("C", after.formatted.elements.single().label)
+        assertEquals(ConditionCheck.Met, changed(before, after))
+    }
+
     @Test fun losingAnUnreadContributorDoesNotChangeTheValuesThatWereRead() {
         assertEquals(ConditionCheck.Pending, changed(frame(text("A"), text("B", second)), frame(text("A"))))
     }
