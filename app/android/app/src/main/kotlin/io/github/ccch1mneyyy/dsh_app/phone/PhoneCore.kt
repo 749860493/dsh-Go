@@ -2436,7 +2436,8 @@ class PhoneCore(
         internal fun sameRepairDispatchTarget(screen: PhoneScreen, target: ScreenElement, current: ScreenElement): Boolean =
             when (screen) {
                 PhoneScreen.MAIN -> current.fingerprint == target.fingerprint
-                PhoneScreen.BACKGROUND -> current.fingerprint == target.fingerprint
+                // The dispatch attachment omits optional dismissal permission, not target facts.
+                PhoneScreen.BACKGROUND -> current.observationKey == target.observationKey
             }
 
         internal const val REPLAY = "replay"
