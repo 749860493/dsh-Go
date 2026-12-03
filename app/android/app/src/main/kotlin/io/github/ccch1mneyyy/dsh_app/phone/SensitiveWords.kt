@@ -11,8 +11,26 @@ object SensitiveWords {
         // l10n:keep external UI matcher
         "发送", "发布", "提交", "支付", "付款", "购买", "下单", "转账", "发红包", "塞钱进红包",
         // l10n:keep external UI matcher
-        "删除", "卸载", "注销", "退出登录", "授权", "拨打",
+        "删除", "清空", "卸载", "注销", "退出登录", "授权", "拨打",
     )
+
+    /**
+     * Money and deletion words also count inside a short control label ("确认删除照片",
+     * "Confirm payment of $10"), unless a noun follows them ("支付明细", "购买记录").
+     */
+    private val irreversible = listOf(
+        "支付", "付款", "购买", "下单", "转账", "删除", "清空", "卸载", "注销", // l10n:keep external UI matcher
+    )
+    private val nounAfter = listOf(
+        "宝", "记录", "明细", "历史", "详情", "方式", "设置", "管理", "搜索", // l10n:keep external UI matcher
+    )
+    private val irreversibleEnglish = listOf(
+        "pay", "payment", "purchase", "buy", "checkout", "transfer", "delete", "uninstall", "clear all",
+        "place order",
+    ).map { word -> word to Regex(wholeWords(word).pattern + "(?!\\s+(?:history|details|method|settings))",
+        RegexOption.IGNORE_CASE) }
+    private const val SHORT_CONTROL = 12
+    private const val SHORT_ENGLISH_CONTROL = 32
 
     /** The same intent in view-id words (`btn_send`, `payButton`). Matched as whole id words. */
     val confirmIdWords: Set<String> = setOf(
@@ -114,9 +132,20 @@ object SensitiveWords {
                         return word
                 }
             }
+            if (text.length <= SHORT_CONTROL) {
+                for (word in irreversible) {
+                    var at = text.indexOf(word)
+                    while (at >= 0) {
+                        val rest = text.substring(at + word.length)
+                        if (nounAfter.none { rest.startsWith(it) }) return word
+                        at = text.indexOf(word, at + 1)
+                    }
+                }
+            }
+            if (text.length <= SHORT_ENGLISH_CONTROL) {
+                irreversibleEnglish.firstOrNull { (_, pattern) -> pattern.containsMatchIn(text) }?.let { return it.first }
+            }
         }
-        // A common search-clear icon. A visible deletion action above still takes precedence.
-        if (viewId?.substringAfterLast('/') == "iv_delete") return null
         return idWords(viewId).firstOrNull { it in confirmIdWords }
     }
 

@@ -30,10 +30,10 @@ class SensitiveWordsRegressionTest {
         )) {
             assertNull(label, SensitiveWords.confirmHit(label, "example.app:id/$id"))
         }
-        for (label in listOf("同意并继续", "清空", "Clear search", "Agree and continue", "Receive red packet")) {
+        for (label in listOf("同意并继续", "Clear search", "Agree and continue", "Receive red packet")) {
             assertNull(label, SensitiveWords.confirmHit(label, null))
         }
-        for (id in listOf("iv_delete", "cb_agree", "clear_button", "receiveRedpacket", "openHongbao")) {
+        for (id in listOf("cb_agree", "clear_button", "receiveRedpacket", "openHongbao")) {
             assertNull(id, SensitiveWords.confirmHit("", "example.app:id/$id"))
         }
     }
@@ -61,6 +61,20 @@ class SensitiveWordsRegressionTest {
         assertNull(SensitiveWords.confirmHit("最近发送记录 12", null))
     }
 
+    @Test fun moneyAndDeletionWordsInsideShortControlsStillAsk() {
+        for ((label, word) in listOf(
+            "确认删除照片" to "删除", "永久删除照片" to "删除", "确认支付 ¥10.00" to "支付", "一键清空" to "清空",
+            "清空购物车" to "清空", "Confirm payment of \$10" to "payment", "Clear all data" to "clear all",
+        )) {
+            assertEquals(label, word, SensitiveWords.confirmHit(label, null))
+        }
+        for (label in listOf("查看支付明细", "我的购买记录", "Clear search")) {
+            assertNull(label, SensitiveWords.confirmHit(label, null))
+        }
+        // An icon-only deletion control asks even under the common search-clear id.
+        assertEquals("delete", SensitiveWords.confirmHit("", "example.app:id/iv_delete"))
+    }
+
     @Test fun sharedSecretHintsKeepOtpCompatibilityWithoutHotpotFalsePositives() {
         for (hint in listOf("Verification code", "Passcode", "OTP", "Enter otp code", "One-time code", "验证码", "校验码")) {
             assertNotNull(hint, SensitiveWords.secretHit(hint, null, null))
@@ -79,7 +93,7 @@ class SensitiveWordsRegressionTest {
             assertNull(label, SensitiveWords.confirmHit(label, null))
             assertTrue(label, SensitiveWords.autoTapBlocked(label, null))
         }
-        for (id in listOf("iv_delete", "cb_agree", "btnClear", "receiveRedpacket")) {
+        for (id in listOf("cb_agree", "btnClear", "receiveRedpacket")) {
             assertNull(id, SensitiveWords.confirmHit("", "example.app:id/$id"))
             assertTrue(id, SensitiveWords.autoTapBlocked("", "example.app:id/$id"))
         }

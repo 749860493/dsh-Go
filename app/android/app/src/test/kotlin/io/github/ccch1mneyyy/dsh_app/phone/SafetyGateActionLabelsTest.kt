@@ -37,7 +37,7 @@ class SafetyGateActionLabelsTest {
             "购买记录" to "purchaseHistory", "订单记录" to "orderHistory",
             "清空搜索历史" to "iv_delete", "同意并继续" to "cb_agree", "发送验证码" to "btnSend",
             "获取验证码" to "btnGetCode", "搜索历史" to "searchHistory", "删除搜索记录" to "btnDelete",
-            "" to "iv_delete", "" to "cb_agree", "清空" to "btnClear", "Clear search" to "btnClear",
+            "" to "cb_agree", "Clear search" to "btnClear",
             "Agree and continue" to "cbAgree", "" to "receiveRedpacket",
         )) {
             assertSame(label, SafetyGate.Verdict.Allow, f.tap(label, id))
@@ -51,13 +51,13 @@ class SafetyGateActionLabelsTest {
         for ((label, id) in listOf(
             "立即支付" to null, "发送" to null, "确认删除" to null, "提交订单" to null, "转账" to null,
             "发红包" to null, "塞钱进红包" to null, "删除照片" to "iv_delete",
-            "" to "btnSend", "" to "btnDelete",
+            "" to "btnSend", "" to "btnDelete", "" to "iv_delete", "清空" to "btnClear",
         )) {
             val verdict = f.tap(label, id) as SafetyGate.Verdict.Confirm
             assertTrue(label, verdict.reason.startsWith("sensitive:"))
         }
-        assertEquals(10, f.questions)
-        assertEquals(10_000L, f.scope.waited.get())
+        assertEquals(12, f.questions)
+        assertEquals(12_000L, f.scope.waited.get())
     }
 
     @Test fun excludedLabelsDoNotLiftSecretFieldsDenyListsOrWechatRules() {
