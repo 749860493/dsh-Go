@@ -263,6 +263,43 @@ class PhoneRuntimeCoreTest {
     private fun tap(text: String, vararg extra: Pair<String, Any?>) = mapOf("do" to "tap", "on" to mapOf("text" to text)) + extra
     private fun steps(result: Map<*, *>) = (result["steps"] as List<*>).map { it as Map<*, *> }
 
+    @Test fun aMissingPostreadKeepsTheRetainedFramesCompletionLimit() {
+        for (screen in PhoneScreen.entries) for (complete in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.completeRead = complete
+            driver.actionReceipt = ActionResult(true, "key accepted without a postread")
+            val result = f.runOn(screen, mapOf("do" to "read"), mapOf("do" to "key", "key" to "back"))
+            val plan = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(if (complete) PlanOutcome.DONE else PlanOutcome.STOPPED, plan.outcome)
+            assertEquals(if (complete) null else 2, plan.stoppedAt)
+            assertEquals(driver.latest!!.snapshot.text, result["screen"])
+            assertTrue(plan.steps.all { it.completed })
+            assertEquals(1, f.actions.size)
+            assertEquals(1, driver.observeCalls)
+            assertEquals(1, driver.reads)
+            assertEquals(0L, plan.steps.sumOf { it.waitMs ?: 0L })
+            assertEquals(!complete, f.lastOutput!!.isError)
+            assertEquals(complete, f.lastOutput!!.text.contains("完成 2 步"))
+            if (!complete) assertTrue(f.lastOutput!!.text.contains("尚不能确认计划完成"))
+        }
+    }
+
+    @Test fun aMissingPostreadWithoutARetainedFrameKeepsTheActionReceipt() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.actionReceipt = ActionResult(true, "key accepted without a postread")
+            f.runOn(screen, mapOf("do" to "key", "key" to "back"))
+            val plan = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, plan.outcome)
+            assertTrue(plan.steps.single().completed)
+            assertNull(plan.screen)
+            assertEquals(1, f.actions.size)
+            assertEquals(0, driver.observeCalls)
+            assertEquals(0, driver.reads)
+            assertFalse(f.lastOutput!!.isError)
+        }
+    }
+
     @Test fun unsettledStepReplayCounts() {
         val results = mutableListOf<Pair<String, String?>>()
         for (screen in PhoneScreen.entries) {

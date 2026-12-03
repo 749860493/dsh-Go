@@ -314,7 +314,7 @@ internal class PhoneInterpreter(
                 return finish(PlanOutcome.STOPPED, number, reason = failureMessage(error))
             }
         }
-        if (!legacy && frameCurrent && frame?.let { !it.complete || it.formatted.hidden != 0 } == true) {
+        if (!legacy && frame?.let { !it.complete || it.formatted.hidden != 0 } == true) {
             return finish(PlanOutcome.STOPPED, currentStep,
                 reason = "返回页面仍不完整，尚不能确认计划完成；请根据当前屏幕继续观察。") // l10n:keep
         }
