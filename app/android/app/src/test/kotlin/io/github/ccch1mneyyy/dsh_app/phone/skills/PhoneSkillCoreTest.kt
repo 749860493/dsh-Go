@@ -923,10 +923,15 @@ class PhoneSkillCoreTest {
         }
     }
 
-    @Test fun aClippedResultEchoOnlyKeepsAnUnambiguousActionSelector() {
+    @Test fun aClippedResultEchoOnlyKeepsAnUnambiguousActionSelector() = clippedResultEcho("")
+
+    @Test fun aPrefixClippedBeforeDispatchUsesOnlyItsVerifiedCompleteInputSuffix() = clippedResultEcho("Saved ")
+
+    private fun clippedResultEcho(prefix: String) {
         for (duplicate in listOf(false, true)) {
             val input = "orchard path ".repeat(30).trim()
-            val clipped = ScreenFormat.clip(input, ScreenFormat.LABEL_CAP)
+            val displayed = prefix + input
+            val clipped = ScreenFormat.clip(displayed, ScreenFormat.LABEL_CAP)
             val queryId = "${DeviceFrame.PACKAGE}:id/query"
             val searchId = "${DeviceFrame.PACKAGE}:id/search"
             val resultId = "${DeviceFrame.PACKAGE}:id/result"
@@ -936,7 +941,7 @@ class PhoneSkillCoreTest {
                         viewId = queryId, bounds = Box(0, 20, 300, 80), editable = true, clickable = true),
                         UiNode(ref = 2, className = "android.widget.Button", text = "Search", viewId = searchId,
                             bounds = Box(0, 100, 300, 150), clickable = true))
-                    1 -> listOf(UiNode(ref = 3, className = "android.widget.Button", text = input,
+                    1 -> listOf(UiNode(ref = 3, className = "android.widget.Button", text = displayed,
                         viewId = resultId, bounds = Box(0, 200, 300, 250), clickable = true)) +
                         if (duplicate) listOf(UiNode(ref = 4, className = "android.widget.Button", text = "Another result",
                             viewId = resultId, bounds = Box(0, 260, 300, 310), clickable = true)) else emptyList()
