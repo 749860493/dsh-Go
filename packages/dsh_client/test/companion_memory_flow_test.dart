@@ -2608,6 +2608,31 @@ void main() {
     });
   });
 
+  group('default maintenance allowance', () {
+    test('multi-round extraction keeps room for later conversations in the same day', () {
+      for (var conversation = 0; conversation < 8; conversation++) {
+        for (final input in [6000, 12000, 12000]) {
+          final request = reserve(input: input);
+          expect(request, isNotNull, reason: 'conversation $conversation still needs its complete tool loop');
+          store.markRequestSent(request!);
+          store.finishRequest(request, terminal: 'complete');
+        }
+      }
+      expect(store.requests(), hasLength(24));
+      expect(store.requests().fold<int>(0, (sum, row) => sum + (row['reserved_input'] as int)), 240000);
+    });
+
+    test('previously observed auxiliary spend does not silently block the rest of the month', () {
+      final request = reserve()!;
+      store.markRequestSent(request);
+      store.recordUsage(request, usage(input: 1500000, read: 0, write: 0, output: 0));
+      store.finishRequest(request, terminal: 'complete');
+      now += 86400000;
+      expect(reserve(), isNotNull, reason: 'the old three-yuan ceiling must not stop later memory work');
+      expect(store.requests().first['estimated_cny'], 3);
+    });
+  });
+
   group('request receipts and rolling reservations', () {
     test('normalized output overrun closes the actual auxiliary budget without pretending raw usage is known', () {
       final request = reserve()!;
