@@ -1210,6 +1210,91 @@ class PhoneInterpreterTest {
         assertNull(prepared.script)
     }
 
+    @Test fun aSubmittedInputRecordsItsFreshTargetWithoutADispatchObservation() {
+        data class Page(val frame: RuntimeFrame, val facts: List<BackgroundRuntime.Fact>)
+        fun page(id: String, changed: Boolean, scoped: Boolean): Page {
+            val name = if (changed) "Filter" else "Search"
+            fun input(id: Int, name: String, viewId: String?, indent: Int = 0) = Element(id, "输入框",
+                BackgroundTree.label(name, name, false, false, false), Region.MIDDLE, indent = indent,
+                isEditable = true, packageName = "example.app", viewId = viewId, inputLabel = name)
+            val elements = (if (scoped) listOf(
+                Element(1, "列表", "Active", Region.MIDDLE, isScrollable = true, packageName = "example.app"),
+                input(2, name, "example.app:id/shared", 1),
+                Element(3, "列表", "Other", Region.BOTTOM, isScrollable = true, packageName = "example.app"),
+                input(4, "Filter", "example.app:id/shared", 1),
+            ) else listOf(input(1, name, "example.app:id/${name.lowercase()}"))) +
+                (1..3).map { Element((if (scoped) 4 else 1) + it, "文本", "Row $it", Region.BOTTOM,
+                    packageName = "example.app") }
+            val facts = elements.map { BackgroundRuntime.Fact(it, it.isEditable, false, it.isEditable) }
+            val text = BackgroundTree.render(id, "Example", true, false, elements, true, false)
+            return Page(BackgroundRuntime.frame(ScreenSnapshot(id, text, "Example", "example.app"),
+                facts, true, 0, true, false), facts)
+        }
+        data class Replay(val outcome: PlanOutcome, val actions: Int, val targets: List<Int?>)
+        val oldReplays = mutableListOf<Replay>()
+        val actualReplays = mutableListOf<Replay>()
+        val expectedTargets = mutableListOf<List<Int?>>()
+        for (scoped in listOf(false, true)) {
+            val before = page("b1", false, scoped)
+            val fresh = page("b2", true, scoped)
+            var reads = 0
+            var actions = 0
+            val selector = if (scoped) mapOf("role" to "input", "in" to mapOf("text" to "Active", "role" to "list"))
+                else mapOf("role" to "input")
+            val plan = PhonePlanParser.parse(mapOf("screen" to "background", "steps" to listOf(mapOf(
+                "do" to "type", "text" to "typed value", "submit" to true, "on" to selector))))
+            val host = object : RuntimeHost {
+                override fun nowMs() = 0L
+                override fun check(): RuntimeStop? = null
+                override fun reference(screenId: String) = before.frame.takeIf { it.snapshot.id == screenId }
+                override fun observe(): RuntimeDispatch { reads++; return RuntimeDispatch(frame = before.frame) }
+                override fun dispatch(action: PlanAction, frame: RuntimeFrame?, target: ScreenElement?, wait: RuntimeWait): RuntimeDispatch {
+                    assertTrue(action is PlanAction.Type && action.submit)
+                    val literal = checkNotNull(BackgroundDispatchTarget.selector(
+                        BackgroundDispatchTarget.selector(checkNotNull(wait.dispatchSelector))))
+                    val native = (BackgroundTargetMatch.literal(literal, fresh.facts, "example.app", true, 0)
+                        as DispatchTargetMatch.Result.Found).target
+                    assertEquals(if (scoped) 2 else 1, native.id)
+                    assertEquals(true, native.selectorRecordable)
+                    assertFalse(BackgroundDispatchObservation.requested(Proto.OP_TEXT, true, true, submit = true))
+                    val actual = TargetInfo("b1", native.id, native.role, native.label, native.packageName, "Example",
+                        native.isPassword, native.isSecretField, native.isEditable, native.viewId, native.inputLabel,
+                        selectorRecordable = native.selectorRecordable)
+                    val receipt = checkNotNull(BackgroundDispatchTarget.target(BackgroundDispatchTarget.target(actual)))
+                    actions++
+                    wait.onDispatchTargetObserved?.invoke(receipt)
+                    return RuntimeDispatch(frame = fresh.frame, inputLabel = native.inputLabel, targetSensitive = false)
+                }
+                override fun await(frame: RuntimeFrame, wait: RuntimeWait) = RuntimeDispatch(frame = frame)
+            }
+            val result = PhoneInterpreter(host).run(plan, { 1_000L })
+            val (prepared, direct) = compileTypedRun(plan, result)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(1, reads)
+            assertEquals(1, actions)
+            assertNull(prepared.rejection)
+            assertTrue(direct.toString(), direct is PhoneSkillScriptCompiler.Result.Ready)
+            for (script in listOf(checkNotNull(prepared.script), (direct as PhoneSkillScriptCompiler.Result.Ready).script)) {
+                val replayPlan = script.bind(script.parameters.associate { it.name to "replacement" })
+                assertTrue((replayPlan.steps.single().action as PlanAction.Type).submit)
+                fun replay(page: Page): Replay {
+                    val replayHost = Host(page.frame)
+                    val replayed = PhoneInterpreter(replayHost).run(replayPlan, { 1_000L - replayHost.now })
+                    return Replay(replayed.outcome, replayHost.actions.size, replayHost.targets.toList())
+                }
+                oldReplays += replay(before)
+                actualReplays += replay(fresh)
+                expectedTargets += listOf(if (scoped) 2 else 1)
+            }
+        }
+        // Both compilers and both scope shapes ran before either playback assertion.
+        assertEquals(List(4) { PlanOutcome.NOT_FOUND }, oldReplays.map { it.outcome })
+        assertEquals(List(4) { 0 }, oldReplays.map { it.actions })
+        assertEquals(List(4) { PlanOutcome.DONE }, actualReplays.map { it.outcome })
+        assertEquals(List(4) { 1 }, actualReplays.map { it.actions })
+        assertEquals(expectedTargets, actualReplays.map { it.targets })
+    }
+
     private fun focusedBackgroundInputs(id: String, aliasParents: Boolean, focusedInput: Int): RuntimeFrame {
         val raw = "x".repeat(47) + "1234567890123"
         val wire = BackgroundTree.label(raw, "", filled = false, password = false, secret = false)

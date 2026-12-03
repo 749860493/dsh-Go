@@ -45,6 +45,37 @@ class PhoneTargetMatchingBenchmarkTest {
         assertEquals(0, result.targetChangeRefusals)
     }
 
+    @Test fun freshLiteralAmbiguityKeepsTheCandidatesAtBothDispatchChecks() {
+        fun frame(duplicate: Boolean) = DeviceFrame(listOf(UiWindow(1, WindowKind.APP,
+            DeviceFrame.PACKAGE, null, DeviceFrame.DISPLAY, UiNode(bounds = DeviceFrame.DISPLAY,
+                children = (1..if (duplicate) 2 else 1).map { id -> UiNode(ref = id,
+                    className = "android.widget.Button", text = "Continue", clickable = true,
+                    viewId = "button_$id", bounds = Box(20, id * 80, 180, id * 80 + 40)) })) ))
+        val results = listOf(6L, 11L).map { refreshMs ->
+            val original = frame(false)
+            val fresh = frame(true)
+            val scenario = BenchmarkScenario("literal-ambiguous-$refreshMs", original, emptyList(), emptyList())
+            PhoneBenchmarkFixture(scenario, BenchmarkWaitPolicy.RUNTIME).use { fixture ->
+                assertFalse(fixture.core.call("screen", mapOf("image" to false)).isError)
+                // 6 ms reaches target(); 11 ms reaches perform() after the first fresh check.
+                fixture.clock.schedule(refreshMs, accessibility = false) { fixture.driver.afterUser(fresh) }
+                val output = fixture.core.call("run", mapOf("steps" to listOf(mapOf("do" to "tap",
+                    "on" to mapOf("text" to "Continue", "role" to "button")))))
+                assertEquals(0, fixture.driver.actions)
+                assertEquals(0, fixture.driver.targetRefreshReads)
+                checkNotNull(output.nativePlanResult)
+            }
+        }
+        assertEquals(listOf(PlanOutcome.AMBIGUOUS, PlanOutcome.AMBIGUOUS), results.map { it.outcome })
+        for (result in results) {
+            assertEquals(listOf(1, 2), result.candidates.map { it.id })
+            assertEquals(listOf("Continue", "Continue"), result.candidates.map { it.text })
+            assertEquals(listOf("button", "button"), result.candidates.map { it.role })
+            assertTrue(result.candidates.all { it.region?.contains("window=w1") == true })
+            assertTrue(checkNotNull(result.screen).contains("[2]"))
+        }
+    }
+
     @Test fun aLiteralTargetIsResolvedAgainOnTheActualDispatchFrame() {
         val result = PhoneTargetMatchingBenchmark.run("literal-refreshed")
         assertTrue(result.refreshedAtDispatch)
