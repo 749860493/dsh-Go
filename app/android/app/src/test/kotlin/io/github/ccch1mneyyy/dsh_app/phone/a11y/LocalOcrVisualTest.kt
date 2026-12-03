@@ -259,6 +259,29 @@ class LocalOcrVisualTest {
         assertTrue(LocalOcrVisual.redactions(intervening, 200, 100, 200, 100).omitImage)
     }
 
+    @Test fun oneResolvedCodeDoesNotHideAnotherUnresolvedLabelInTheSameLine() {
+        for (label in listOf("OTP: 123456   验证码：", "OTP:   验证码：123456")) {
+            val recognized = LocalOcrResult.Recognized(listOf(line(label), line("继续", 20, 30)))
+            assertTrue(label, LocalOcrVisual.redactions(recognized, 100, 100, 100, 100).omitImage)
+            val output = LocalOcrVisual.format(recognized, 100, 100,
+                VisualBounds(0, 0, 100, 100), ImageGeometry(0, 0, 1f, 1f, 100, 100)).numbered(1, 7, "sample.app")
+            assertFalse(output.hasPoints)
+            assertTrue(output.elements.isEmpty())
+            assertFalse(output.text.contains("123456"))
+        }
+    }
+
+    @Test fun twoResolvedInlineCodesKeepTheMaskedImageAndOrdinaryPoint() {
+        val recognized = LocalOcrResult.Recognized(listOf(line("OTP: 123456   验证码：654321"), line("继续", 20, 30)))
+        assertFalse(LocalOcrVisual.redactions(recognized, 100, 100, 100, 100).omitImage)
+        val output = LocalOcrVisual.format(recognized, 100, 100,
+            VisualBounds(0, 0, 100, 100), ImageGeometry(0, 0, 1f, 1f, 100, 100)).numbered(1, 7, "sample.app")
+        assertEquals(listOf(Box(0, 0, 10, 10)), output.redactedBounds)
+        assertEquals(listOf("继续"), output.elements.map { it.label })
+        assertFalse(output.text.contains("123456"))
+        assertFalse(output.text.contains("654321"))
+    }
+
     @Test fun missingGeometryCannotUnmaskSecretText() {
         val result = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(line("密码 hidden"), line("OTP 123456"))),
             0, 0, VisualBounds(0, 0, 0, 0), ImageGeometry(0, 0, 0f, 0f, 0, 0))

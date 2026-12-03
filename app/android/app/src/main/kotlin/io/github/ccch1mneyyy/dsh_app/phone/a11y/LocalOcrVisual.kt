@@ -46,7 +46,7 @@ internal object LocalOcrVisual {
             }
             secretLines += nearby
             // A value in the label's own OCR block is already covered by that whole rectangle.
-            val inline = labels.any { inlineCode.containsMatchIn(line.text.substring(it.range.last + 1)) }
+            val inline = labels.all { inlineCode.containsMatchIn(line.text.substring(it.range.last + 1)) }
             if (!inline && nearby.isEmpty()) omitImage = true
         }
         val redacted = mutableListOf<Box>()
