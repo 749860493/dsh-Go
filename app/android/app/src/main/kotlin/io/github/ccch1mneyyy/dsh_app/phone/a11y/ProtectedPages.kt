@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone.a11y
 
 import io.github.ccch1mneyyy.dsh_app.phone.RuntimePermissionRequest
+import java.util.Locale
 
 // Ordinary Settings pages remain operable. Sensitive page titles and dedicated system packages
 // stay read-only, apart from a native runtime request for the app currently being operated.
@@ -107,7 +108,13 @@ object ProtectedPages {
         if (packageName == null) return false
         if (packageName in packages) return true
         if (packageName !in settingsPackages) return false
-        if (systemLanguage != null && systemLanguage != "zh" && systemLanguage != "en") return true
+        if (systemLanguage != null) {
+            val locale = Locale.forLanguageTag(systemLanguage)
+            val translated = locale.language == "en" || locale.language == "zh" &&
+                (locale.script.isEmpty() || locale.script == "Hans") &&
+                locale.country !in listOf("TW", "HK", "MO")
+            if (!translated) return true
+        }
         return titles.any { t -> titleWords.any { t.contains(it, ignoreCase = true) } }
     }
 

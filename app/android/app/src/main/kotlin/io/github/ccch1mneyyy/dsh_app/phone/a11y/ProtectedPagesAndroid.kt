@@ -10,7 +10,7 @@ internal fun isProtectedPage(context: Context, packageName: String?, titles: Lis
         val locales = if (Build.VERSION.SDK_INT >= 33)
             context.getSystemService(LocaleManager::class.java)?.systemLocales
         else context.resources.configuration.locales
-        locales?.get(0)?.language.orEmpty()
+        locales?.get(0)?.toLanguageTag().orEmpty()
     } else null
     return ProtectedPages.isProtected(packageName, titles, language)
 }

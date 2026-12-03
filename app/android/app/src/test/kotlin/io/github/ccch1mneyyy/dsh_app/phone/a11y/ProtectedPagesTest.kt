@@ -23,6 +23,23 @@ class ProtectedPagesTest {
         }
     }
 
+    @Test fun traditionalChineseSettingsStayReadOnlyForRegionAndScriptTags() {
+        for (locale in listOf("zh-TW", "zh-HK", "zh-MO", "zh-Hant", "zh-Hant-CN", "zh-Hans-TW")) {
+            for (pkg in ProtectedPages.settingsPackages) {
+                assertTrue(locale, ProtectedPages.isProtected(pkg, listOf("開發人員選項"), locale))
+                assertTrue(locale, ProtectedPages.isProtected(pkg, listOf("Wi-Fi"), locale))
+                assertTrue(locale, ProtectedPages.isProtected(pkg, emptyList(), locale))
+            }
+        }
+    }
+
+    @Test fun simplifiedChineseAndEnglishLocaleTagsKeepOrdinarySettingsOperable() {
+        for (locale in listOf("zh", "zh-CN", "zh-SG", "zh-Hans", "zh-Hans-CN", "en-US", "en-GB")) {
+            assertFalse(locale, ProtectedPages.isProtected("com.android.settings", listOf("Wi-Fi"), locale))
+            assertTrue(locale, ProtectedPages.isProtected("com.android.settings", listOf("Developer options"), locale))
+        }
+    }
+
     @Test fun deviceLanguageFallbackDoesNotProtectOrdinaryAppsOrSystemUi() {
         assertFalse(ProtectedPages.isProtected("com.android.systemui", listOf("Notifications"), "fr"))
         assertFalse(ProtectedPages.isProtected("weather.app", listOf("Security"), "fr"))
