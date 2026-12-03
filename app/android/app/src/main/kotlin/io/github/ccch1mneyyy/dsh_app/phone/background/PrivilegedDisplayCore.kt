@@ -34,6 +34,7 @@ import android.os.Process
 import android.os.SystemClock
 import android.os.Trace
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneAppIdentity
+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources
 import io.github.ccch1mneyyy.dsh_app.phone.ActionDeadline
 import android.text.InputType
 import android.util.SparseArray
@@ -356,7 +357,7 @@ class PrivilegedDisplayCore internal constructor(
         var beforeIdentity: PhoneAppIdentity? = null
         var beforeTree: DispatchTree? = null
         val keepBefore: ((TreeRead) -> Unit)? = if (captureBefore) { read ->
-            beforeTree = DispatchTree(read.elements, read.complete, read.hasSecrets)
+            beforeTree = DispatchTree(read.elements, read.complete, read.hasSecrets, request.getInt(Proto.ELEMENT, 0))
         } else null
         when (op) {
             Proto.OP_CREATE, Proto.OP_LAUNCH -> {
@@ -1149,7 +1150,8 @@ class PrivilegedDisplayCore internal constructor(
         }
     }
 
-    private data class DispatchTree(val elements: List<BgNode>, val complete: Boolean, val hasSecrets: Boolean)
+    private data class DispatchTree(val elements: List<BgNode>, val complete: Boolean, val hasSecrets: Boolean,
+                                    val targetId: Int)
 
     private fun dispatchReadPackages(packageName: String, elements: List<BgNode>): Array<String>? {
         val sources = linkedSetOf(packageName)
@@ -1173,7 +1175,22 @@ class PrivilegedDisplayCore internal constructor(
                 putBoolean(Proto.DISPATCH_HAS_SECRETS, tree.hasSecrets)
                 putStringArray(Proto.DISPATCH_READ_PACKAGES, sources)
             }
-            payload.takeIf { Bundles.marshal(it).size <= BackgroundTree.DETAIL_PARCEL_BYTES }
+            if (Bundles.marshal(payload).size > BackgroundTree.DETAIL_PARCEL_BYTES) return@encode null
+            if (tree.complete && !tree.hasSecrets && tree.targetId in 1..payload.getInt(Proto.COUNT)) {
+                val facts = BackgroundDispatchObservation.clippedSources(tree.elements.map { element ->
+                    BackgroundDispatchObservation.LabelSource(element.label, element.labelSource, element.indent,
+                        element.flags and Proto.FLAG_SCROLLABLE != 0)
+                }, tree.targetId)
+                if (facts.isNotEmpty()) {
+                    payload.putInt(Proto.DISPATCH_CLIPPED_SOURCE_TARGET, tree.targetId)
+                    payload.putByteArray(Proto.DISPATCH_CLIPPED_SOURCES, PhoneSkillClippedSources.encode(facts))
+                    if (Bundles.marshal(payload).size > BackgroundTree.DETAIL_PARCEL_BYTES) {
+                        payload.remove(Proto.DISPATCH_CLIPPED_SOURCE_TARGET)
+                        payload.remove(Proto.DISPATCH_CLIPPED_SOURCES)
+                    }
+                }
+            }
+            payload
         }, publish = { response.putBundle(Proto.DISPATCH_OBSERVATION, it) })
     }
 
@@ -1710,7 +1727,8 @@ class PrivilegedDisplayCore internal constructor(
         if (BackgroundLocalDismiss.descriptionSafe(description)) flags = flags or Proto.FLAG_DISMISS_DESCRIPTION_SAFE
         val inputLabel = if (node.isEditable) BackgroundTree.inputLabel(description, hint,
             node.text?.toString(), node.isShowingHintText, viewId) else null
-        return BgNode(role, label, states, flags, indent, rect, node.packageName?.toString(), viewId, inputLabel)
+        val labelSource = text.takeIf { !password && !secret && label.endsWith("…") && it.length > 60 }
+        return BgNode(role, label, states, flags, indent, rect, node.packageName?.toString(), viewId, inputLabel, labelSource)
     }
 
     private fun role(node: AccessibilityNodeInfo, cls: String): String = when {
@@ -2225,6 +2243,7 @@ class BgNode(
     val packageName: String?,
     val viewId: String? = null,
     val inputLabel: String? = null,
+    internal val labelSource: String? = null,
 ) {
     var region: Int = 1
 }
