@@ -351,7 +351,7 @@ object ScreenFormat {
                     else -> content
                 },
                 focused = kind == ElementKind.INPUT && node.focused,
-                nativeDismissAllowed = SensitiveWords.confirmHit(node.desc, null) == null &&
+                nativeDismissAllowed = !SensitiveWords.autoTapBlocked(node.desc, null) &&
                     SensitiveWords.secretHit(null, node.desc, null) == null,
                 enabled = node.enabled,
                 dispatchIdentity = DispatchTargetMatch.Identity(window.id, kind, role, node.viewId, label, checkedState),
