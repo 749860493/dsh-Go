@@ -38,7 +38,7 @@ class ScreenDigestTest {
         val text = ScreenDigest.text("s7", before, "s8", after, observationChanged = true)
         assertTrue(text, text.contains("乙2"))
         assertFalse(text, text.contains("甲"))
-        assertTrue(text, text.contains("（只列变化：其余 3 项与 s7 相同，编号不变）"))
+        assertTrue(text, text.contains("（变化摘要：其余 3 项与 s7 相同，编号不变）"))
     }
 
     @Test fun aDifferentElementCountSendsTheWholeScreen() {
@@ -77,7 +77,7 @@ class ScreenDigestTest {
         val text = digest("s7", before, "s8", after)
         assertTrue(text, text.contains("After"))
         assertFalse(text, text.contains(label))
-        assertTrue(text, text.contains("只列变化"))
+        assertTrue(text, text.contains("变化摘要"))
     }
 
     @Test fun aChangedContextCannotReuseThePreviousText() {
@@ -104,7 +104,7 @@ class ScreenDigestTest {
             val text = digest("s7", before, "s8", after)
             assertEquals(listOf(zone), text.lines().filter { it in setOf("顶部", "中部", "底部") })
             assertTrue(text, text.contains("[${changed + 1}] 按钮 更新$changed"))
-            assertTrue(text, text.endsWith("（只列变化：其余 5 项与 s7 相同，编号不变）"))
+            assertTrue(text, text.endsWith("（变化摘要：其余 5 项与 s7 相同，编号不变）"))
             assertEquals(after.text, ScreenDigest.text("s7", before, "s8", after, canReuse = false))
         }
     }
@@ -116,7 +116,7 @@ class ScreenDigestTest {
         assertEquals(listOf("底部"), text.lines().filter { it in setOf("顶部", "中部", "底部") })
         assertTrue(text, text.contains("[7] 按钮 项目6"))
         assertFalse(text, text.contains("[1]"))
-        assertTrue(text, text.endsWith("（只列变化：其余 6 项与 s7 相同，编号不变）"))
+        assertTrue(text, text.endsWith("（变化摘要：其余 6 项与 s7 相同，编号不变）"))
     }
 
     @Test fun aMiddleListDoesNotInheritAnOmittedTopZone() {
@@ -141,7 +141,7 @@ class ScreenDigestTest {
         assertTrue(after.text, after.text.lines().any { it.startsWith("列表 [") })
         assertTrue(text, text.lines().contains(after.text.lines().single { it.startsWith("列表 [") }))
         assertTrue(text, text.contains("更新项目"))
-        assertTrue(text, text.contains("只列变化"))
+        assertTrue(text, text.contains("变化摘要"))
         assertFalse(text, text.lines().contains("顶部"))
         assertFalse(text, text.lines().contains("底部"))
     }
@@ -158,7 +158,7 @@ class ScreenDigestTest {
             assertEquals(text, 1, text.lines().count { it == line })
         }
         assertFalse(text, text.contains("固定项目"))
-        assertTrue(text, text.endsWith("（只列变化：其余 ${after.elements.size - 2} 项与 s7 相同，编号不变）"))
+        assertTrue(text, text.endsWith("（变化摘要：其余 ${after.elements.size - 2} 项与 s7 相同，编号不变）"))
     }
 
     @Test fun appendedChildrenKeepTheSameAncestorContextAndExistingIds() {
@@ -178,7 +178,7 @@ class ScreenDigestTest {
         }
         assertFalse(text, text.contains("固定项目"))
         assertFalse(text, text.contains("原有目标"))
-        assertTrue(text, text.endsWith("（只列变化：其余 ${before.elements.size} 项与 s7 相同，编号不变）"))
+        assertTrue(text, text.endsWith("（变化摘要：其余 ${before.elements.size} 项与 s7 相同，编号不变）"))
     }
 
     @Test fun aChangedLeafWhoseAncestorsFillTheScreenUsesTheShorterFullSnapshot() {
@@ -194,7 +194,7 @@ class ScreenDigestTest {
         })
         val text = digest("s7", before, "s8", after)
         assertEquals(after.text, text)
-        assertFalse(text, text.contains("只列变化"))
+        assertFalse(text, text.contains("变化摘要"))
     }
 
     private fun nestedSwitchScreen(checked: Boolean, id: String): FormattedScreen {
