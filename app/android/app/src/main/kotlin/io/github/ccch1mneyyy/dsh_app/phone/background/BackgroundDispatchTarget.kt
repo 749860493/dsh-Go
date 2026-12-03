@@ -16,6 +16,9 @@ internal object BackgroundDispatchTarget {
             "package" to packageName, "app" to appLabel, "password" to isPassword,
             "secret" to isSecretField, "editable" to isEditable, "viewId" to viewId, "inputLabel" to inputLabel).apply {
             value.selectorRecordable?.let { put("selectorRecordable", it) }
+            value.selectorResolved?.let { put("selectorResolved", it.publicLiteral().toJson()) }
+            value.selectorResolvedRecordable?.let { put("selectorResolvedRecordable", it) }
+            if (value.selectorResolved != null) put("selectorReadPackages", value.selectorReadPackages.toList())
         }
     }
 
@@ -27,11 +30,28 @@ internal object BackgroundDispatchTarget {
             value["package"] as? String, value["app"] as? String,
             value["password"] as? Boolean ?: return null, value["secret"] as? Boolean ?: return null,
             value["editable"] as? Boolean ?: return null, value["viewId"] as? String, value["inputLabel"] as? String,
-            selectorRecordable = value["selectorRecordable"] as? Boolean)
+            selectorRecordable = value["selectorRecordable"] as? Boolean,
+            selectorResolved = runCatching { value["selectorResolved"]?.let(::literal) }.getOrNull(),
+            selectorResolvedRecordable = value["selectorResolvedRecordable"] as? Boolean,
+            selectorReadPackages = (value["selectorReadPackages"] as? List<*>)?.filterIsInstance<String>()
+                ?.filter { it.isNotBlank() && it.length <= 255 }?.toSet().orEmpty())
     }
 
     fun target(value: TargetInfo): String = Json.write(targetFields(value))
     fun target(encoded: String): TargetInfo? = runCatching { targetFields(Json.parse(encoded)) }.getOrNull()
+
+    fun candidates(values: List<PlanCandidate>): String = Json.write(values.map { it.toJson() })
+    fun candidates(encoded: String?): List<PlanCandidate> = runCatching {
+        if (encoded == null) return emptyList()
+        val values = Json.parse(encoded) as? List<*> ?: return emptyList()
+        values.map { raw ->
+            val value = raw as? Map<*, *> ?: return emptyList()
+            val id = (value["id"] as? Long)?.takeIf { it in 1L..Int.MAX_VALUE.toLong() }?.toInt()
+                ?: return emptyList()
+            PlanCandidate(id, value["text"] as? String ?: return emptyList(),
+                value["role"] as? String ?: return emptyList(), value["region"] as? String)
+        }
+    }.getOrDefault(emptyList())
 
     /** Only the explicit pre-input reply may return to the host's existing confirmation path. */
     fun recheck(value: (String) -> Any?): Boolean = value(Proto.OK) == false &&
@@ -49,11 +69,12 @@ internal object BackgroundDispatchTarget {
         return Json.write(mapOf("on" to value.toJson(), "bindings" to bindings))
     }
 
+    private fun literal(raw: Any?): PlanSelector.Literal? =
+        (PhonePlanParser.parse(mapOf("screen" to "background", "steps" to listOf(mapOf("do" to "tap", "on" to raw))))
+            .steps.single().action as? PlanAction.Tap)?.on as? PlanSelector.Literal
+
     fun selector(encoded: String): PlanSelector.Literal? = runCatching {
         val data = Json.parse(encoded) as? Map<*, *> ?: return null
-        fun literal(raw: Any?): PlanSelector.Literal? =
-            (PhonePlanParser.parse(mapOf("screen" to "background", "steps" to listOf(mapOf("do" to "tap", "on" to raw))))
-                .steps.single().action as? PlanAction.Tap)?.on as? PlanSelector.Literal
         val public = literal(data["on"]) ?: return null
         val bindings = data["bindings"] as? List<*> ?: return null
         if (bindings.size !in 1..PhonePlanParser.MAX_DEPTH) return null

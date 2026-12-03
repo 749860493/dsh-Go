@@ -1550,6 +1550,8 @@ class PrivilegedDisplayCore internal constructor(
         var dispatchTargetId = targetId
         var dispatchTarget: TargetInfo? = null
         var dispatchSelectorRecordable: Boolean? = null
+        var dispatchSelectorResolved: io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanSelector.Literal? = null
+        var dispatchSelectorResolvedRecordable: Boolean? = null
     }
 
     private fun requireTreeReady() {
@@ -1889,9 +1891,15 @@ class PrivilegedDisplayCore internal constructor(
         val selected = (matched as? DispatchTargetMatch.Result.Found<Element>)?.target ?: throw TargetReply(
             "targetMatchRefused", DispatchTargetMatch.refusal(matched,
                 literal?.text ?: request.getString(Proto.EXPECT_LABEL).orEmpty().ifEmpty { request.getString(Proto.EXPECT_ROLE).orEmpty() }),
-            targetFrame(pkg, request, tree))
+            targetFrame(pkg, request, tree).apply {
+                (matched as? DispatchTargetMatch.Result.Ambiguous)?.candidates?.takeIf { it.isNotEmpty() }?.let {
+                    putString(Proto.DISPATCH_TARGET_CANDIDATES, BackgroundDispatchTarget.candidates(it))
+                }
+            })
         tree.dispatchTargetId = selected.id
         tree.dispatchSelectorRecordable = selected.selectorRecordable
+        tree.dispatchSelectorResolved = selected.selectorResolved
+        tree.dispatchSelectorResolvedRecordable = selected.selectorResolvedRecordable
         return selected.id
     }
 
@@ -1905,10 +1913,12 @@ class PrivilegedDisplayCore internal constructor(
             putBoolean(Proto.SECURE, false)
             putBoolean(Proto.FRAME_NOT_READY, false)
             putBoolean(Proto.ACTION_ATTEMPTED, false)
-            val sources = linkedSetOf(pkg)
-            tree.elements.mapNotNullTo(sources) { it.packageName?.takeIf { name -> name.isNotBlank() && name.length <= 255 } }
-            putStringArray(Proto.DISPATCH_READ_PACKAGES, sources.toTypedArray())
+            putStringArray(Proto.DISPATCH_READ_PACKAGES, targetReadPackages(pkg, tree).toTypedArray())
         }
+    }
+
+    private fun targetReadPackages(pkg: String, tree: TreeRead): Set<String> = linkedSetOf(pkg).apply {
+        tree.elements.mapNotNullTo(this) { it.packageName?.takeIf { name -> name.isNotBlank() && name.length <= 255 } }
     }
 
     private fun checkDispatchTarget(pkg: String, request: Bundle, tree: TreeRead, kind: WriteKind) {
@@ -1918,7 +1928,9 @@ class PrivilegedDisplayCore internal constructor(
         val actual = TargetInfo(previous.target.screenId, tree.dispatchTargetId, node.role, node.label,
             node.packageName ?: pkg, null, node.flags and Proto.FLAG_PASSWORD != 0,
             node.flags and Proto.FLAG_SECRET != 0, node.flags and Proto.FLAG_EDITABLE != 0, node.viewId, node.inputLabel,
-            selectorRecordable = tree.dispatchSelectorRecordable)
+            selectorRecordable = tree.dispatchSelectorRecordable, selectorResolved = tree.dispatchSelectorResolved,
+            selectorResolvedRecordable = tree.dispatchSelectorResolvedRecordable,
+            selectorReadPackages = if (tree.dispatchSelectorResolved == null) emptySet() else targetReadPackages(pkg, tree))
         tree.dispatchTarget = actual
         if (BackgroundDispatchTarget.needsPolicy(kind, actual, previous, request.getBoolean(Proto.ALLOW_SECRET),
                 request.getString(Proto.TEXT))) {

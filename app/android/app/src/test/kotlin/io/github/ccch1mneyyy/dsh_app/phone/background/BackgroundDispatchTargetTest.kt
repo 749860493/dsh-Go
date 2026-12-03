@@ -24,7 +24,9 @@ class BackgroundDispatchTargetTest {
         val decoded = checkNotNull(BackgroundDispatchTarget.selector(encoded))
         val current = facts(item(1, "删除"), item(2, "打开").copy(viewId = "example:id/new_open"))
         val result = BackgroundTargetMatch.literal(decoded, current, "example.app", true, 0)
-        assertEquals(current[1].element.copy(selectorRecordable = true),
+        assertEquals(current[1].element.copy(selectorRecordable = true,
+            selectorResolved = PlanSelector.Literal(text = "打开", viewId = "example:id/new_open", role = "button"),
+            selectorResolvedRecordable = true),
             (result as DispatchTargetMatch.Result.Found<Element>).target)
     }
 
@@ -35,8 +37,15 @@ class BackgroundDispatchTargetTest {
         val decoded = checkNotNull(BackgroundDispatchTarget.selector(BackgroundDispatchTarget.selector(selector)))
         assertEquals(5, (BackgroundTargetMatch.literal(decoded, current, "example.app", true, 0)
             as DispatchTargetMatch.Result.Found<Element>).target.id)
-        assertEquals(DispatchTargetMatch.Result.Ambiguous(2),
-            BackgroundTargetMatch.literal(decoded.copy(index = null), current, "example.app", true, 0))
+        val ambiguous = BackgroundTargetMatch.literal(decoded.copy(index = null), current, "example.app", true, 0)
+            as DispatchTargetMatch.Result.Ambiguous
+        assertEquals(2, ambiguous.count)
+        assertEquals(listOf(4, 5), ambiguous.candidates.map { it.id })
+        assertEquals(listOf("打开", "打开"), ambiguous.candidates.map { it.text })
+        assertEquals(listOf("button", "button"), ambiguous.candidates.map { it.role })
+        assertTrue(ambiguous.candidates.all { it.region?.contains("第二组") == true })
+        assertEquals(ambiguous.candidates,
+            BackgroundDispatchTarget.candidates(BackgroundDispatchTarget.candidates(ambiguous.candidates)))
         assertEquals(DispatchTargetMatch.Result.Missing,
             BackgroundTargetMatch.literal(decoded.copy(text = "不在场"), current, "example.app", true, 0))
     }

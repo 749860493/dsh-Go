@@ -1186,7 +1186,8 @@ class PhoneInterpreterTest {
                 assertFalse(BackgroundDispatchObservation.requested(Proto.OP_TEXT, true, true, submit = true))
                 val actual = TargetInfo("b1", native.id, native.role, native.label, native.packageName, "Example",
                     native.isPassword, native.isSecretField, native.isEditable, native.viewId, native.inputLabel,
-                    selectorRecordable = native.selectorRecordable)
+                    selectorRecordable = native.selectorRecordable, selectorResolved = native.selectorResolved,
+                    selectorResolvedRecordable = native.selectorResolvedRecordable)
                 acknowledged = checkNotNull(BackgroundDispatchTarget.target(BackgroundDispatchTarget.target(actual)))
                 actions++
                 wait.onDispatchTargetObserved?.invoke(checkNotNull(acknowledged))
@@ -1259,8 +1260,17 @@ class PhoneInterpreterTest {
                     assertFalse(BackgroundDispatchObservation.requested(Proto.OP_TEXT, true, true, submit = true))
                     val actual = TargetInfo("b1", native.id, native.role, native.label, native.packageName, "Example",
                         native.isPassword, native.isSecretField, native.isEditable, native.viewId, native.inputLabel,
-                        selectorRecordable = native.selectorRecordable)
+                        selectorRecordable = native.selectorRecordable, selectorResolved = native.selectorResolved,
+                        selectorResolvedRecordable = native.selectorResolvedRecordable)
                     val receipt = checkNotNull(BackgroundDispatchTarget.target(BackgroundDispatchTarget.target(actual)))
+                    val canonical = checkNotNull(native.selectorResolved)
+                    assertEquals(true, native.selectorResolvedRecordable)
+                    assertEquals(canonical.publicLiteral(), canonical)
+                    assertEquals(canonical, receipt.selectorResolved)
+                    assertEquals(true, receipt.selectorResolvedRecordable)
+                    assertEquals(native.id, (PhoneSelector.resolve(canonical, fresh.frame.formatted)
+                        as SelectorResolution.Found).element.id)
+                    if (scoped) assertNotNull(canonical.within)
                     actions++
                     wait.onDispatchTargetObserved?.invoke(receipt)
                     return RuntimeDispatch(frame = fresh.frame, inputLabel = native.inputLabel, targetSensitive = false)

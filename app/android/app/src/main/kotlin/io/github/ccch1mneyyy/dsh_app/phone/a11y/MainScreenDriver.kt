@@ -775,7 +775,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             when (val matched = selectTarget(cap, el)) {
                 is DispatchTargetMatch.Result.Found -> Either.Right(info(screenId, matched.target.element).copy(elementId = elementId))
                 else -> Either.Left(ActionResult(false, DispatchTargetMatch.refusal(matched, el.label.ifEmpty { el.role }),
-                    toSnapshot(publish(cap, false)), targetMatchRefused = true))
+                    toSnapshot(publish(cap, false)), targetMatchRefused = true,
+                    targetMatchCandidates = (matched as? DispatchTargetMatch.Result.Ambiguous)?.candidates.orEmpty()))
             }
         } finally { cap.recycle() }
     }
@@ -1066,23 +1067,31 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     // ---- actions ----------------------------------------------------------------------------------
 
     private class Resolved(val snap: Snapshot, val el: ScreenElement, val cap: Capture, val node: AccessibilityNodeInfo, val found: IndexedElement)
-    private class SelectedTarget(val element: ScreenElement, val indexed: IndexedElement, val recordable: Boolean? = null)
+    private class SelectedTarget(val element: ScreenElement, val indexed: IndexedElement, val recordable: Boolean? = null,
+                                 val resolved: PlanSelector.Literal? = null, val resolvedRecordable: Boolean? = null,
+                                 val readPackages: Set<String> = emptySet())
 
     /** Literal actions use the real selector grammar on this capture; numbered actions retain identity. */
     private fun selectTarget(cap: Capture, previous: ScreenElement, scrollToList: Boolean = false): DispatchTargetMatch.Result<SelectedTarget> {
         val indexed = ScreenFormat.index(cap.windows)
         val literal = runtimeWaits.current()?.request?.dispatchSelector
         if (literal != null) {
-            val current = runtimeCapture(cap, observation(cap)).formatted
+            val frame = runtimeCapture(cap, observation(cap))
+            val current = frame.formatted
             return when (val found = PhoneSelector.resolve(literal, current)) {
                 SelectorResolution.NotFound -> DispatchTargetMatch.Result.Missing
-                is SelectorResolution.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(found.candidates.size)
+                is SelectorResolution.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(found.candidates.size, found.candidates)
                 is SelectorResolution.Found -> {
                     val selected = if (scrollToList && found.element.kind != ElementKind.LIST)
                         found.element.listId?.let(current::element) ?: found.element else found.element
                     val hit = indexed.singleOrNull { it.ref == selected.ref && it.windowId == selected.windowId }
                     if (hit == null) DispatchTargetMatch.Result.Missing
-                    else DispatchTargetMatch.Result.Found(SelectedTarget(selected, hit, found.recordable))
+                    else {
+                        val bound = PhoneSelector.resolve(PlanSelector.Id(frame.snapshot.id, found.element.id),
+                            current, frame.snapshot.id) as SelectorResolution.Found
+                        DispatchTargetMatch.Result.Found(SelectedTarget(selected, hit, found.recordable,
+                            bound.resolved, bound.recordable, frame.snapshot.readPackages + listOfNotNull(frame.snapshot.packageName)))
+                    }
                 }
             }
         }
@@ -1125,9 +1134,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (hit == null || node == null || localChanged) {
                 val now = try { publish(cap, false).let { toSnapshot(it) } } finally { cap.recycle() }
                 val failure = matched.takeUnless { it is DispatchTargetMatch.Result.Found } ?: DispatchTargetMatch.Result.Missing
-                return ActionResult(false, DispatchTargetMatch.refusal(failure, el.label.ifEmpty { el.role }), now, targetMatchRefused = true)
+                return ActionResult(false, DispatchTargetMatch.refusal(failure, el.label.ifEmpty { el.role }), now, targetMatchRefused = true,
+                    targetMatchCandidates = (failure as? DispatchTargetMatch.Result.Ambiguous)?.candidates.orEmpty())
             }
-            val actual = info(screenId, chosen.element).copy(selectorRecordable = chosen.recordable)
+            val actual = info(screenId, chosen.element).copy(selectorRecordable = chosen.recordable,
+                selectorResolved = chosen.resolved, selectorResolvedRecordable = chosen.resolvedRecordable,
+                selectorReadPackages = chosen.readPackages)
             val admission = try { request?.onDispatchTarget?.invoke(actual) }
                 catch (error: Throwable) { cap.recycle(); throw error }
             when (admission) {

@@ -51,6 +51,9 @@ data class Element(
     val nativeChecked: Boolean? = null,
     /** Same-dispatch literal projection only; never part of ordinary screen arrays or identity. */
     internal val selectorRecordable: Boolean? = null,
+    /** Public canonical target from this same selection, separate from the requested predicate. */
+    internal val selectorResolved: io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanSelector.Literal? = null,
+    internal val selectorResolvedRecordable: Boolean? = null,
 )
 
 object BackgroundTree {

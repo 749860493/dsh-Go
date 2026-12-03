@@ -892,7 +892,10 @@ class BackgroundDisplay internal constructor(
             deadlineReached = !ok && response.get(Proto.ACTION_ATTEMPTED) is Boolean &&
                 response.getString(Proto.ERROR) == "deadlineReached",
             targetMatchRefused = !ok && response.get(Proto.ACTION_ATTEMPTED) == false &&
+                response.getString(Proto.ERROR) == "targetMatchRefused",
+            targetMatchCandidates = if (!ok && snap != null && response.get(Proto.ACTION_ATTEMPTED) == false &&
                 response.getString(Proto.ERROR) == "targetMatchRefused")
+                BackgroundDispatchTarget.candidates(response.getString(Proto.DISPATCH_TARGET_CANDIDATES)) else emptyList())
     }
 
     private fun actionVisualNote(value: Any?): String {

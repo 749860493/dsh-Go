@@ -6,6 +6,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.benchmark.ScriptedPhoneModel
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundDispatchObservation
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundDispatchTarget
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundTargetMatch
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundRuntime
 import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundTree
 import io.github.ccch1mneyyy.dsh_app.phone.background.Element as BackgroundElement
@@ -1371,6 +1372,72 @@ class PhoneRuntimeCoreTest {
             assertEquals(out.text, PlanOutcome.DONE, out.nativePlanResult!!.outcome)
             assertEquals("Actual field", out.nativePlanResult!!.steps.single().inputLabel)
             assertFalse(out.text, "Actual field" in out.text)
+            assertEquals(1, callbacks)
+            assertEquals(2, driver.reads)
+            assertEquals(1, f.actions.size)
+            assertEquals(1, f.prompts.size)
+        }
+    }
+
+    @Test fun aChangedDispatchSelectorKeepsItsScopeSourcesUntilFinalDelivery() {
+        val privateScope = "PRIVATE_DISPATCH_SCOPE"
+        val viewId = "sample.app:id/query"
+        for (revoke in listOf(false, true)) Fixture().use { f ->
+            val driver = f.background
+            driver.nodes = listOf(UiNode(ref = 1, text = "Active", scrollable = true,
+                className = "android.widget.ListView", viewId = "active", bounds = bounds,
+                children = listOf(input(hint = "Search"))))
+            driver.reportDispatchObservation = false // submit has no passive dispatch observation.
+            val elements = listOf(
+                BackgroundElement(1, "列表", BackgroundTree.label(privateScope, "", false, false, false),
+                    BackgroundRegion.MIDDLE, packageName = "capture.app", isScrollable = true, viewId = "active"),
+                BackgroundElement(2, "输入框", BackgroundTree.label("", "Filter", true, false, false),
+                    BackgroundRegion.MIDDLE, indent = 1, packageName = "sample.app", isEditable = true,
+                    viewId = viewId, inputLabel = "Filter"),
+                BackgroundElement(3, "列表", "Other", BackgroundRegion.MIDDLE,
+                    packageName = "sample.app", isScrollable = true, viewId = "other"),
+                BackgroundElement(4, "输入框", BackgroundTree.label("", "Filter", true, false, false),
+                    BackgroundRegion.MIDDLE, indent = 1, packageName = "sample.app", isEditable = true,
+                    viewId = viewId, inputLabel = "Filter"))
+            val facts = elements.map { BackgroundRuntime.Fact(it, false, false, false) }
+            var callbacks = 0
+            driver.afterAcknowledgement = { wait ->
+                assertEquals(1, f.actions.size)
+                val reads = driver.reads
+                val prompts = f.prompts.size
+                val actual = (BackgroundTargetMatch.literal(checkNotNull(wait?.dispatchSelector), facts,
+                    "sample.app", complete = true, omitted = 0) as DispatchTargetMatch.Result.Found).target
+                assertEquals(2, actual.id)
+                assertEquals(true, actual.selectorRecordable)
+                assertEquals(true, actual.selectorResolvedRecordable)
+                assertEquals(privateScope, (actual.selectorResolved!!.within as PlanSelector.Literal).text)
+                val metadata = TargetInfo("b1", actual.id, actual.role, actual.label, actual.packageName, "Sample",
+                    actual.isPassword, actual.isSecretField, actual.isEditable, actual.viewId, actual.inputLabel,
+                    selectorRecordable = actual.selectorRecordable, selectorResolved = actual.selectorResolved,
+                    selectorResolvedRecordable = actual.selectorResolvedRecordable,
+                    selectorReadPackages = elements.mapNotNull { it.packageName }.toSet() + "sample.app")
+                val received = checkNotNull(BackgroundDispatchTarget.target(BackgroundDispatchTarget.target(metadata)))
+                assertEquals(setOf("sample.app", "capture.app"), received.selectorReadPackages)
+                wait?.onDispatchTargetObserved?.invoke(received)
+                assertEquals(reads, driver.reads)
+                assertEquals(prompts, f.prompts.size)
+                callbacks++
+            }
+            f.afterAction = {
+                driver.packageName = "next.app"
+                driver.nodes = listOf(button("Done"))
+                if (revoke) f.policies = f.policies.copy(denyPackages = listOf("capture.app"))
+            }
+            f.runOn(PhoneScreen.BACKGROUND, mapOf("do" to "type", "on" to mapOf("role" to "input",
+                "in" to mapOf("view_id" to "active", "role" to "list")), "text" to "replacement", "submit" to true))
+            val result = checkNotNull(f.lastOutput!!.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            val step = result.steps.single()
+            assertEquals(!revoke, step.targetRecordable)
+            if (revoke) assertNull(step.resolved)
+            else assertEquals(privateScope, (step.resolved!!.within as PlanSelector.Literal).text)
+            assertEquals(!revoke, Json.write(result.toJson()).contains(privateScope))
+            assertFalse(Json.write(result.toJson()).contains("resolvedReadPackages"))
             assertEquals(1, callbacks)
             assertEquals(2, driver.reads)
             assertEquals(1, f.actions.size)

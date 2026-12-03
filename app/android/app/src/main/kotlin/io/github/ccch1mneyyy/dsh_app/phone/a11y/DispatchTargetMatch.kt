@@ -1,5 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone.a11y
 
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanCandidate
+
 /** Native target identity; labels are the original masked names, before display clipping. */
 object DispatchTargetMatch {
     data class Identity(
@@ -14,7 +16,7 @@ object DispatchTargetMatch {
     sealed interface Result<out T> {
         data class Found<T>(val target: T) : Result<T>
         data object Missing : Result<Nothing>
-        data class Ambiguous(val count: Int) : Result<Nothing>
+        data class Ambiguous(val count: Int, val candidates: List<PlanCandidate> = emptyList()) : Result<Nothing>
         data class Replaced(val label: String) : Result<Nothing>
     }
 

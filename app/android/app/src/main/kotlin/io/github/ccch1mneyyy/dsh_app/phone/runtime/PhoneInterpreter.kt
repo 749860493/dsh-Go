@@ -65,6 +65,7 @@ internal class PhoneInterpreter(
                 val started = host.nowMs()
                 var resolved: PlanSelector.Literal? = null
                 var targetRecordable = true
+                var resolvedReadPackages: Set<String>? = null
                 var resolveNodes: Long? = 0
                 var resolveEvents: Long? = 0
                 fun record(resolveMs: Long, dispatch: RuntimeDispatch? = null, elapsed: Long = 0,
@@ -79,7 +80,8 @@ internal class PhoneInterpreter(
                         waitEventCount = if (dispatch == null) resolveEvents else addCounts(resolveEvents, dispatch.waitEventCount),
                         treeNodeVisits = if (dispatch == null) resolveNodes else addCounts(resolveNodes, dispatch.treeNodeVisits),
                         targetSensitive = dispatch?.targetSensitive, inputLabel = dispatch?.inputLabel,
-                        localActions = dispatch?.localActions.orEmpty(), targetRecordable = targetRecordable)
+                        localActions = dispatch?.localActions.orEmpty(), targetRecordable = targetRecordable,
+                        resolvedReadPackages = resolvedReadPackages)
                     checkpoint()
                 }
                 val step = when (val bound = item.bound) {
@@ -197,6 +199,38 @@ internal class PhoneInterpreter(
                 var clippedSources = emptyList<PhoneSkillClippedSources.Fact>()
                 var dispatchRecordable: Boolean? = null
                 var inputLabelFrame: RuntimeFrame? = null
+                val originalTarget = if (dispatchSelector == null || dispatchFrame == null) null else target?.let {
+                    (PhoneSelector.resolve(PlanSelector.Id(dispatchFrame.snapshot.id, it.id),
+                        dispatchFrame.formatted, dispatchFrame.snapshot.id) as? SelectorResolution.Found)?.resolved
+                }
+                fun rememberDispatchSelection(fresh: RuntimeFrame?) {
+                    if (dispatchSelector != null && fresh != null) {
+                        val actual = PhoneSelector.resolve(dispatchSelector, fresh.formatted) as? SelectorResolution.Found
+                        if (actual != null) {
+                            val previous = target
+                            val changedTarget = previous == null || previous.windowId != actual.element.windowId ||
+                                previous.kind != actual.element.kind || previous.role != actual.element.role ||
+                                previous.viewId != actual.element.viewId || previous.description != actual.element.description ||
+                                (previous.selectorName ?: previous.label) != (actual.element.selectorName ?: actual.element.label) ||
+                                previous.parentId != actual.element.parentId || previous.listId != actual.element.listId
+                            target = actual.element
+                            if (changedTarget) {
+                                val bound = PhoneSelector.resolve(PlanSelector.Id(fresh.snapshot.id, actual.element.id),
+                                    fresh.formatted, fresh.snapshot.id) as SelectorResolution.Found
+                                resolved = bound.resolved.takeIf { bound.recordable }
+                                targetRecordable = bound.recordable
+                                resolvedReadPackages = fresh.snapshot.readPackages + listOfNotNull(fresh.snapshot.packageName)
+                            } else if (!actual.recordable) {
+                                resolved = null
+                                targetRecordable = false
+                            }
+                        }
+                    }
+                    if (dispatchRecordable == false) {
+                        resolved = null
+                        targetRecordable = false
+                    }
+                }
                 val wait = RuntimeWait(remainingMs, step.timeoutMs,
                     condition?.let { expected -> { current: RuntimeFrame ->
                         rememberOcr(current)
@@ -209,31 +243,7 @@ internal class PhoneInterpreter(
                     onDispatchObservation = if (!legacy || dispatchExpectation != null || projectedTarget() != null) { fresh ->
                         if (fresh != null) observedBefore = fresh
                         if (action is PlanAction.Type) inputLabelFrame = fresh
-                        if (dispatchSelector != null && fresh != null) {
-                            val actual = PhoneSelector.resolve(dispatchSelector, fresh.formatted) as? SelectorResolution.Found
-                            if (actual != null) {
-                                val previous = target
-                                val changedTarget = previous == null || previous.windowId != actual.element.windowId ||
-                                    previous.kind != actual.element.kind || previous.role != actual.element.role ||
-                                    previous.viewId != actual.element.viewId || previous.description != actual.element.description ||
-                                    (previous.selectorName ?: previous.label) != (actual.element.selectorName ?: actual.element.label) ||
-                                    previous.parentId != actual.element.parentId || previous.listId != actual.element.listId
-                                target = actual.element
-                                if (changedTarget) {
-                                    val bound = PhoneSelector.resolve(PlanSelector.Id(fresh.snapshot.id, actual.element.id),
-                                        fresh.formatted, fresh.snapshot.id) as SelectorResolution.Found
-                                    resolved = bound.resolved.takeIf { bound.recordable }
-                                    targetRecordable = bound.recordable
-                                } else if (!actual.recordable) {
-                                    resolved = null
-                                    targetRecordable = false
-                                }
-                            }
-                        }
-                        if (dispatchRecordable == false) {
-                            resolved = null
-                            targetRecordable = false
-                        }
+                        rememberDispatchSelection(fresh)
                         val projected = projectedTarget()
                         if (dispatchExpectation != null || projected != null) rememberOcr(fresh)
                         if (projected != null && target != null)
@@ -257,6 +267,7 @@ internal class PhoneInterpreter(
                     onExistingDispatchCapture = if (!legacy) { fresh ->
                         observedBefore = fresh
                         if (action is PlanAction.Type) inputLabelFrame = fresh
+                        rememberDispatchSelection(fresh)
                     } else null,
                     dispatchSelector = dispatchSelector,
                     onDispatchTargetObserved = if (dispatchSelector != null) { actual ->
@@ -265,6 +276,12 @@ internal class PhoneInterpreter(
                             if (!recordable) {
                                 resolved = null
                                 targetRecordable = false
+                            } else actual.selectorResolved?.let { selected ->
+                                if (selected != originalTarget) {
+                                    targetRecordable = actual.selectorResolvedRecordable == true
+                                    resolved = selected.takeIf { targetRecordable }
+                                    resolvedReadPackages = actual.selectorReadPackages
+                                }
                             }
                         }
                     } else null)
@@ -276,7 +293,8 @@ internal class PhoneInterpreter(
                 val dispatchedAt = host.nowMs()
                 results += PlanStepResult(number, original.action.name, resolved,
                     if (original.action is PlanAction.Type) "text_$number" else null,
-                    resolveMs, actMs = null, waitMs = null, completed = false, targetRecordable = targetRecordable)
+                    resolveMs, actMs = null, waitMs = null, completed = false, targetRecordable = targetRecordable,
+                    resolvedReadPackages = resolvedReadPackages)
                 checkpoint()
                 // This step's fresh public capture may already contain the requested OCR fact.
                 // Private native polling cannot reproduce those visual elements; do not discard

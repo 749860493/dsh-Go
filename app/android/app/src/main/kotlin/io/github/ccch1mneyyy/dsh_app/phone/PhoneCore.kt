@@ -127,6 +127,7 @@ class PhoneCore(
         /** One collection batch and its attached screen were authorized together. */
         val readPolicy: PhonePolicies? = null,
         val sensitiveWriteAcknowledged: Boolean = false,
+        val candidates: List<PlanCandidate> = emptyList(),
     )
 
     /** One invocation's plan; MAIN system launches are refreshed after resource admission. */
@@ -725,6 +726,7 @@ class PhoneCore(
         out.decision in setOf("refused:secret-field", "refused:system-page", "refused:secure") -> PlanOutcome.SENSITIVE
         out.decision?.startsWith("refused:") == true && out.decision != "refused:locked" -> PlanOutcome.DENIED
         out.decision == "stale" -> PlanOutcome.NOT_FOUND
+        out.decision == "ambiguous" -> PlanOutcome.AMBIGUOUS
         out.decision == "timeout" -> PlanOutcome.TIMEOUT
         else -> PlanOutcome.STOPPED
     }
@@ -938,6 +940,10 @@ class PhoneCore(
                     }
                     accept(observed)
                 } },
+                onDispatchTargetObserved = wait.onDispatchTargetObserved?.let { accept -> { actual: TargetInfo ->
+                    val readable = safety.checkReadSources(env.policies(), actual.selectorReadPackages) == null
+                    accept(if (readable) actual else actual.copy(selectorResolvedRecordable = false))
+                } },
                 onDispatchObservation = wait.onDispatchObservation?.let { accept -> { frame: RuntimeFrame? ->
                     val observed = frame?.takeIf { current(owner) && !it.snapshot.hidden &&
                         readRefusal(it.snapshot, env.policies()) == null }
@@ -990,7 +996,7 @@ class PhoneCore(
                 return RuntimeDispatch(stop?.outcome ?: when {
                     readRefused != null -> PlanOutcome.DENIED
                     out.screen?.hidden == true -> PlanOutcome.SENSITIVE
-                    observed.candidates.isNotEmpty() -> PlanOutcome.AMBIGUOUS
+                    observed.candidates.isNotEmpty() || out.candidates.isNotEmpty() -> PlanOutcome.AMBIGUOUS
                     else -> runtimeOutcome(out)
                 }, actual, if (keepReceipt(out, stop))
                     joinReceipts(listOfNotNull(out.text, stop?.message).filter { it.isNotEmpty() }.distinct())
@@ -1217,6 +1223,7 @@ class PhoneCore(
                 }
                 val observed = if (driver == null) RuntimeDriverResult(invoke()) else driver.withRuntimeWait(request, ::invoke)
                 val out = observed.value.also { lastOut = it }
+                if (out.candidates.isNotEmpty()) candidateSources.set(out.readSources)
                 // MAIN open returns success only after the system has returned its launch receipt.
                 val mainOpenReceipt = action is PlanAction.Open && plan.screen == PhoneScreen.MAIN && !out.error
                 collectedSources += out.readSources
@@ -1254,7 +1261,8 @@ class PhoneCore(
                 val retainReceipt = keepReceipt(out, stop) && action !is PlanAction.Collect
                 if (retainReceipt) rememberReceipt(out, input = action is PlanAction.Type)
                 val sensitiveResult = out.screen?.hidden == true || stop?.outcome == PlanOutcome.SENSITIVE
-                val candidates = if (readRefused == null && !sensitiveResult) observed.candidates else emptyList()
+                val candidates = if (readRefused == null && !sensitiveResult)
+                    out.candidates.ifEmpty { observed.candidates } else emptyList()
                 val message = if (retainReceipt || mainOpenReceipt && stop?.outcome == PlanOutcome.STOPPED)
                     joinReceipts(listOfNotNull(out.text, stop?.message).filter { it.isNotEmpty() }.distinct())
                 else stop?.message ?: readRefused?.message ?: out.text
@@ -1297,7 +1305,10 @@ class PhoneCore(
             finalSourceRefusal = safety.checkReadSources(policy, collectedSources)
             if (finalSourceRefusal != null) call.planCompletion?.markSourceReadDenied()
             val traced = raw.copy(steps = localSteps(raw.steps).map { step ->
-                if (localReadable) step else step.copy(localActions = step.localActions.map { it.copy(resolved = null) })
+                val public = if (step.resolvedReadPackages != null && (!screenReadable ||
+                    safety.checkReadSources(policy, step.resolvedReadPackages) != null))
+                    step.copy(resolved = null, targetRecordable = false) else step
+                if (localReadable) public else public.copy(localActions = public.localActions.map { it.copy(resolved = null) })
             })
             lastOut = lastOut?.let { it.copy(text = filteredReceipt(it.text, policy, screenReadable).orEmpty()) }
             val readable = traced.copy(message = filteredReceipt(traced.message, policy, screenReadable),
@@ -2368,7 +2379,8 @@ class PhoneCore(
             app = app,
             summary = summary,
             decision = if (res.ok) decision else policyFailure.get()?.decision ?:
-                if (deadline?.wasCancelled() == true) "stopped" else if (res.deadlineReached) "timeout" else "failed",
+                if (deadline?.wasCancelled() == true) "stopped" else if (res.deadlineReached) "timeout"
+                else matchingFailure?.decision?.takeIf { it == "ambiguous" } ?: "failed",
             targetSensitive = target?.takeIf { res.ok }?.let {
                 SafetyRules.isSecretTarget(it) || SafetyRules.sensitiveWord(it.label, it.viewId) != null
             },
@@ -2379,6 +2391,7 @@ class PhoneCore(
             targetPackage = target?.packageName.takeIf { res.ok && localDismiss },
             traceIndex = ticket?.index.takeIf { res.ok && localDismiss },
             readSources = matchingFailure?.readSources.orEmpty(),
+            candidates = matchingFailure?.candidates.orEmpty(),
         )
     }
 
@@ -2407,9 +2420,11 @@ class PhoneCore(
         val message = refusal?.message ?: if (snapshot?.hidden == true)
             "当前应用隐藏了无障碍内容，没有执行。请交回用户。" // l10n:keep agent screen result
         else result.message
+        val candidates = result.targetMatchCandidates.takeIf { refusal == null && snapshot?.hidden != true }.orEmpty()
         return Out(message, error = true, summary = summary,
-            decision = refusal?.let { "refused:${it.rule}" } ?: if (snapshot?.hidden == true) "refused:secure" else "stale",
-            screen = snapshot?.let { returnedScreen(driver, it, owner, policy) }, readSources = sources)
+            decision = refusal?.let { "refused:${it.rule}" } ?: if (snapshot?.hidden == true) "refused:secure"
+                else if (candidates.isNotEmpty()) "ambiguous" else "stale",
+            screen = snapshot?.let { returnedScreen(driver, it, owner, policy) }, readSources = sources, candidates = candidates)
     }
 
     /** The element no longer matches its snapshot: refuse and show the screen as it is now. */
