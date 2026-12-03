@@ -374,4 +374,90 @@ class PhoneSkillPostconditionInputEchoTest {
         assertTrue(prepared.clippedSources.isNotEmpty())
         laterInputMustStillRejectTheRestoredEcho(observed, PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepared))
     }
+
+    private fun safeFirstCandidateBeforeALongUnusedCandidate(): Scenario {
+        val stable = listOf(
+            UiNode(className = "android.widget.EditText", text = value, hint = "Query", editable = true,
+                viewId = "$pkg:id/query", bounds = Box(20, 40, 400, 100)),
+            UiNode(className = "android.widget.Button", text = "Search", clickable = true,
+                bounds = Box(20, 140, 400, 200)),
+        ) + (0..3).map { index ->
+            UiNode(text = "Detail $index", bounds = Box(20, 240 + index * 100, 400, 300 + index * 100))
+        }
+        val source = "z".repeat(40_000)
+        val before = fromNodes("s1", stable)
+        val after = fromNodes("s2", stable + listOf(
+            UiNode(text = "Completed", bounds = Box(20, 740, 400, 800)),
+            UiNode(text = source, bounds = Box(20, 840, 400, 900)),
+        ))
+        assertTrue(before.complete && after.complete)
+        assertFalse(after.formatted.poorTree)
+        assertEquals(0, after.formatted.hidden)
+        assertTrue(after.formatted.elements.none { it.secret || it.password })
+        val longElement = after.formatted.elements.single { it.unclippedLabel == source }
+        val displayed = "z".repeat(59) + "…"
+        assertEquals(displayed, longElement.label)
+        assertEquals(ScreenFormat.LABEL_CAP, longElement.label.length)
+        assertNull(longElement.description)
+        val search = before.formatted.elements.single { it.label == "Search" }
+        val target = checkNotNull(PhoneSelector.bind(PlanSelector.Id("s1", search.id), "s1", before.formatted))
+        assertFalse(PhoneSkillSelectorProjection.mayBeClipped(target))
+        assertTrue(PhoneSkillClippedSources.observe(target, search, before).isEmpty())
+        val safe = PlanCondition.Exists(PlanSelector.Literal(text = "Completed", role = "text"))
+        val long = PlanCondition.Exists(PlanSelector.Literal(text = displayed, role = "text"))
+        val candidates = PhoneSkillPostconditions.observe(PlanAction.Tap(target), target, null, before, after)
+        assertEquals(listOf(safe, long, PlanCondition.Changed), candidates)
+        assertTrue(candidates.filterIsInstance<PlanCondition.Exists>().all { (it.selector as PlanSelector.Literal).desc == null })
+        val facts = PhoneSkillClippedSources.observePostconditions(candidates, after)
+        val field = PlanSelector.Literal(viewId = "$pkg:id/query", role = "input")
+        val plan = PhonePlanParser.parse(mapOf("steps" to listOf(
+            mapOf("do" to "open", "app" to pkg, "expect" to mapOf("app" to pkg)),
+            mapOf("do" to "type", "text" to value, "on" to field.toJson(), "expect" to mapOf("app" to pkg)),
+            mapOf("do" to "tap", "on" to target.toJson(), "expect" to mapOf("app" to pkg)),
+        )))
+        val result = PhonePlanResult(PlanOutcome.DONE, steps = listOf(
+            PlanStepResult(1, "open", packageAfter = pkg, satisfiedExpect = expected),
+            PlanStepResult(2, "type", field, textParameter = "text_2", packageAfter = pkg,
+                satisfiedExpect = expected, inputLabel = "Query"),
+            PlanStepResult(3, "tap", target, packageAfter = pkg, satisfiedExpect = expected,
+                observedPostconditions = candidates, postconditionClippedSources = facts),
+        ))
+        return Scenario(plan, result, displayed)
+    }
+
+    @Test fun aLaterUnselectedCandidateCannotExhaustPreparedCompilation() {
+        val observed = safeFirstCandidateBeforeALongUnusedCandidate()
+        val expectedWithSafe = PlanCondition.AllOf(listOf(expected, observed.result.steps.last().observedPostconditions.first()))
+        assertTrue(trace(observed).canLearn)
+        for (includeAfterSources in listOf(false, true)) {
+            val result = if (includeAfterSources) observed.result else observed.result.copy(steps = observed.result.steps.map {
+                it.copy(postconditionClippedSources = emptyList())
+            })
+            val prepared = PhoneSkillScriptCompiler.prepareRun(observed.plan, result)
+            assertNull("after_sources=$includeAfterSources; limited=${result.steps.last().postconditionClippedSources.any { it.limited }}",
+                prepared.record.rejection)
+            val admitted = PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepared)
+            val compiled = PhoneSkillScriptCompiler.compilePrepared(trace(observed), admitted.map { it.record })
+            assertTrue(compiled.toString(), compiled is PhoneSkillScriptCompiler.Result.Ready)
+            val script = (compiled as PhoneSkillScriptCompiler.Result.Ready).script
+            assertEquals(expectedWithSafe, script.bind(script.parameters.associate { it.name to "replacement" }).steps.last().expect)
+            println("OPTIONAL_CANDIDATE route=prepared after_sources=$includeAfterSources result=Ready safe_first=true")
+        }
+    }
+
+    @Test fun aLaterUnselectedCandidateCannotExhaustDirectCompilation() {
+        val observed = safeFirstCandidateBeforeALongUnusedCandidate()
+        val expectedWithSafe = PlanCondition.AllOf(listOf(expected, observed.result.steps.last().observedPostconditions.first()))
+        assertTrue(trace(observed).canLearn)
+        for (includeAfterSources in listOf(false, true)) {
+            val result = if (includeAfterSources) observed.result else observed.result.copy(steps = observed.result.steps.map {
+                it.copy(postconditionClippedSources = emptyList())
+            })
+            val compiled = PhoneSkillScriptCompiler.compile(trace(observed), listOf(PhoneSkillScriptCompiler.Run(observed.plan, result)))
+            assertTrue("after_sources=$includeAfterSources; result=$compiled", compiled is PhoneSkillScriptCompiler.Result.Ready)
+            val script = (compiled as PhoneSkillScriptCompiler.Result.Ready).script
+            assertEquals(expectedWithSafe, script.bind(script.parameters.associate { it.name to "replacement" }).steps.last().expect)
+            println("OPTIONAL_CANDIDATE route=direct after_sources=$includeAfterSources result=Ready safe_first=true")
+        }
+    }
 }
