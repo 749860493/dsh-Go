@@ -315,4 +315,63 @@ class PhoneSkillPostconditionInputEchoTest {
             assertSafeObservedCondition(checkNotNull(prepared.record.script), observed.display)
         }
     }
+
+    private fun prepareObservedRequirement(observed: Scenario, explicit: Map<String, Any?>): PhoneSkillScriptCompiler.PreparedRun {
+        val target = (observed.plan.steps.last().action as PlanAction.Tap).on
+        val plan = PhonePlanParser.parse(mapOf("steps" to listOf(mapOf(
+            "do" to "tap", "on" to target.toJson(), "expect" to explicit))))
+        val required = plan.steps.single().expect!!
+        assertEquals(ConditionCheck.Met, RuntimeConditions.check(required, frame("required", saved = true), null))
+        return PhoneSkillScriptCompiler.prepareRun(plan, PhonePlanResult(PlanOutcome.DONE,
+            steps = listOf(observed.result.steps.last().copy(step = 1, satisfiedExpect = required))))
+    }
+
+    private fun laterInputMustStillRejectTheRestoredEcho(observed: Scenario,
+        retained: List<PhoneSkillScriptCompiler.PreparedRun>) {
+        assertTrue(retained.all { it.record.rejection == null })
+        val input = PhoneSkillScriptCompiler.prepareRun(PhonePlan(listOf(observed.plan.steps.first())),
+            PhonePlanResult(PlanOutcome.DONE, steps = listOf(observed.result.steps.first())))
+        val rejected = PhoneSkillScriptCompiler.appendPrepared(retained, input)
+        assertTrue(rejected.all { it.record.rejection == PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL })
+        assertTrue(rejected.all { it.record.script == null && it.inputs.isEmpty() &&
+            it.baseExpectations.isEmpty() && it.changeFallbacks.isEmpty() && it.clippedSources.isEmpty() })
+    }
+
+    @Test fun aConditionBudgetRollbackKeepsAfterSourcesForALaterInput() {
+        val observed = scenario()
+        val concrete = observed.result.steps.last().observedPostconditions.first() as PlanCondition.Exists
+        val app = mapOf("app" to pkg)
+        // Any(E) has 254 nodes; conjoining the actual F adds an all root and F, reaching 256.
+        val explicit = mapOf("any" to listOf(mapOf("exists" to concrete.selector.toJson())) +
+            List(8) { mapOf("all" to List(30) { app }) } + List(4) { app })
+        val first = PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepareObservedRequirement(observed, explicit))
+        assertTrue(first.single().baseExpectations.containsKey(1))
+        val required = PhonePlanParser.parse(mapOf("steps" to listOf(mapOf("do" to "read", "expect" to explicit))))
+            .steps.single().expect
+        val next = PhonePlan(listOf(PlanStep(PlanAction.Read, expected)))
+        val retained = PhoneSkillScriptCompiler.appendPrepared(first, PhoneSkillScriptCompiler.prepareRun(next,
+            PhonePlanResult(PlanOutcome.DONE, steps = listOf(PlanStepResult(1, "read", packageAfter = pkg,
+                satisfiedExpect = expected)))))
+        assertEquals(required, retained.first().record.script!!.bind(emptyMap()).steps.single().expect)
+        assertTrue(retained.first().baseExpectations.isEmpty())
+        assertTrue(retained.first().clippedSources.isNotEmpty())
+        laterInputMustStillRejectTheRestoredEcho(observed, retained)
+    }
+
+    @Test fun aRetainedByteRollbackKeepsAfterSourcesForALaterInput() {
+        val observed = scenario()
+        val concrete = observed.result.steps.last().observedPostconditions.first() as PlanCondition.Exists
+        val locator = mapOf("view_id" to "$pkg:id/" + "a".repeat(190), "role" to "text")
+        val large = mapOf("all" to List(4) { mapOf("all" to List(25) { mapOf("exists" to locator) }) })
+        // The actual clipped Exists makes the required disjunction true on the captured after frame.
+        val explicit = mapOf("any" to listOf(large, mapOf("exists" to concrete.selector.toJson())))
+        val prepared = prepareObservedRequirement(observed, explicit)
+        assertNull(prepared.record.rejection)
+        val script = prepared.record.script!!
+        assertTrue(Json.write(script.toMap()).toByteArray(Charsets.UTF_8).size > 24_000)
+        assertEquals(explicit, script.steps.single()["expect"])
+        assertTrue(prepared.baseExpectations.isEmpty())
+        assertTrue(prepared.clippedSources.isNotEmpty())
+        laterInputMustStillRejectTheRestoredEcho(observed, PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepared))
+    }
 }
