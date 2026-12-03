@@ -78,7 +78,9 @@ class CompanionMemoryOwner extends ChangeNotifier {
   Object? _room;
   bool _roomReady = false;
   bool _disposed = false;
-  CompanionMemoryWork? _lastMaintenanceWork;
+  /// The latest maintenance attempt in this room, its own notifier: a status
+  /// alone is not a memory change for the visit listening to this owner.
+  final maintenanceWork = ValueNotifier<CompanionMemoryWork?>(null);
   Timer? _rawEraseExpiryTimer;
   String? _rawEraseTimerId;
   int? _rawEraseTimerDeadline;
@@ -88,7 +90,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
 
   /// The latest attempt in this room, including configuration and transient
   /// failures. A readiness probe below can recheck after settings change.
-  CompanionMemoryWork? get lastMaintenanceWork => _lastMaintenanceWork;
+  CompanionMemoryWork? get lastMaintenanceWork => maintenanceWork.value;
 
   Future<CompanionMemoryReadiness> maintenanceReadiness() async {
     final room = _room;
@@ -207,7 +209,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   }) {
     if (!identical(_room, room)) {
       _worker?.cancel();
-      _lastMaintenanceWork = null;
+      maintenanceWork.value = null;
     }
     _room = room;
     _roomReady = ready;
@@ -284,12 +286,8 @@ class CompanionMemoryOwner extends ChangeNotifier {
 
   void _recordMaintenanceWork(Object room, CompanionMemoryWork? result, {required bool memoryChanged}) {
     if (_disposed) return;
-    var statusChanged = false;
-    if (result != null && identical(_room, room)) {
-      statusChanged = _lastMaintenanceWork != result;
-      _lastMaintenanceWork = result;
-    }
-    if (statusChanged || memoryChanged) changed();
+    if (result != null && identical(_room, room)) maintenanceWork.value = result;
+    if (memoryChanged) changed();
   }
 
   void leave(Object room, {String? characterId, bool actualRoomLeave = false}) {
@@ -304,7 +302,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
     _roomReady = false;
     _worker?.cancel();
     _room = null;
-    _lastMaintenanceWork = null;
+    maintenanceWork.value = null;
     // A Visit leaves from inside its Page's dispose, while other pages over it
     // may be coming down in the same frame. Only a plan actually revoked here
     // is news to the listeners that remain; an ordinary leave stays quiet.
@@ -602,6 +600,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    maintenanceWork.dispose();
     store.invalidateRawErase();
     _cancelRawEraseExpiry();
     _room = null;

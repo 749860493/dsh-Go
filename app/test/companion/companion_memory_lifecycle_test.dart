@@ -140,7 +140,7 @@ void main() {
       estimateTokens: estimateCompanionMemoryTokens,
     );
     var changes = 0;
-    owner.addListener(() => changes++);
+    owner.maintenanceWork.addListener(() => changes++);
     expect(await owner.extract(room, forceTail: true, offsetMinutes: 480), CompanionMemoryWork.configuration);
     expect(changes, greaterThan(0), reason: 'the current room must be able to show that maintenance cannot run');
     expect(owner.lastMaintenanceWork, CompanionMemoryWork.configuration);

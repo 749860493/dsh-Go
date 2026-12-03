@@ -43,23 +43,23 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> {
 
   /// Why she can't save new memories on her own right now; null while she can.
   String? _paused;
-  CompanionMemoryWork? _lastWork;
 
   @override
   void initState() {
     super.initState();
     widget.memory.addListener(_changed);
+    widget.memory.maintenanceWork.addListener(_checkAgain);
     unawaited(_clearWidget());
     unawaited(_checkReadiness());
   }
 
+  // A finished or stopped attempt may come from a route that changed meanwhile.
+  void _checkAgain() => unawaited(_checkReadiness());
+
   Future<void> _checkReadiness() async {
     final readiness = await widget.memory.maintenanceReadiness();
     if (!mounted) return;
-    setState(() {
-      _lastWork = widget.memory.lastMaintenanceWork;
-      _paused = readiness.available ? null : readiness.reason;
-    });
+    setState(() => _paused = readiness.available ? null : readiness.reason);
   }
 
   @override
@@ -67,21 +67,21 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.memory, widget.memory)) {
       oldWidget.memory.removeListener(_changed);
+      oldWidget.memory.maintenanceWork.removeListener(_checkAgain);
       widget.memory.addListener(_changed);
+      widget.memory.maintenanceWork.addListener(_checkAgain);
     }
   }
 
   @override
   void dispose() {
     widget.memory.removeListener(_changed);
+    widget.memory.maintenanceWork.removeListener(_checkAgain);
     super.dispose();
   }
 
   void _changed() {
-    if (!mounted) return;
-    setState(() {});
-    // A finished or stopped attempt may come from a route that changed meanwhile.
-    if (widget.memory.lastMaintenanceWork != _lastWork) unawaited(_checkReadiness());
+    if (mounted) setState(() {});
   }
 
   Future<void> _clearWidget() async {
@@ -312,7 +312,7 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> {
               SettingsTile(icon: AppIcons.info, tinted: false, title: l10n.companionMemoryPaused, subtitle: status),
             ],
           )
-        : _lastWork == CompanionMemoryWork.waiting || _lastWork == CompanionMemoryWork.configuration
+        : const {CompanionMemoryWork.waiting, CompanionMemoryWork.configuration}.contains(widget.memory.lastMaintenanceWork)
         ? Padding(
             padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
             child: Text(
