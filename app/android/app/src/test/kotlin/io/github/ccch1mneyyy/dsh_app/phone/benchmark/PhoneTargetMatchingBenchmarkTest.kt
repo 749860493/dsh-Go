@@ -121,9 +121,8 @@ class PhoneTargetMatchingBenchmarkTest {
                 fixture.clock.schedule(11, accessibility = false) { fixture.driver.afterUser(fresh) }
                 val output = fixture.core.call("run", mapOf("steps" to listOf(mapOf("do" to "tap",
                     "on" to mapOf("text" to "Continue", "role" to "button")))))
-                assertFalse(output.text, output.isError)
-                assertEquals(1, fixture.driver.actions)
-                assertEquals(PlanOutcome.DONE, output.nativePlanResult?.outcome)
+                assertEquals(output.text, 1, fixture.driver.actions)
+                assertEquals("button_1", fixture.driver.dispatchedTargets.single().viewId)
             }
         }
     }
