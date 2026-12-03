@@ -806,12 +806,17 @@ class CompanionMemoryStore {
     _messageText(text);
     return _transaction(() {
       final rows = _db.select('''
-        SELECT m.*,e.state AS extraction_state FROM memory_messages m
+        SELECT m.*,e.state AS extraction_state,e.reason AS extraction_reason FROM memory_messages m
         JOIN memory_events e ON e.seq=m.event_seq WHERE m.id=?
       ''', [id]);
       if (rows.isEmpty || rows.single['source_rev'] != expectedSourceRev) throw _conflict;
       final pendingRevision = rows.single['extraction_state'] == 'pending';
-      final previous = Map<String, Object?>.from(rows.single)..remove('extraction_state');
+      final retiredRevision = rows.single['extraction_state'] == 'skipped' &&
+          rows.single['extraction_reason'] == 'history_cutoff' &&
+          normalizeMemoryText(rows.single['text'] as String) == normalizeMemoryText(text);
+      final previous = Map<String, Object?>.from(rows.single)
+        ..remove('extraction_state')
+        ..remove('extraction_reason');
       if (previous['text'] == text) return Map<String, Object?>.from(previous);
       final at = _checkedNow();
       final sequence = _sequence();
@@ -834,6 +839,7 @@ class CompanionMemoryStore {
         scope: previous['scope'] as String,
         firstSeq: previous['first_seq'] as int,
         pendingRevision: pendingRevision,
+        retiredRevision: retiredRevision,
         at: at,
       );
       if (previous['scope'] == 'real') _bumpControl();
@@ -993,16 +999,18 @@ class CompanionMemoryStore {
     required String scope,
     required int firstSeq,
     bool pendingRevision = false,
+    bool retiredRevision = false,
     required int at,
   }) {
     final screen = role == 'assistant' && id.startsWith('screen:');
     // An unfinished original remains work after an unrelated history cutoff.
-    // Already processed or explicitly skipped originals keep their old fence.
+    // Equivalent edits also keep an explicit local retirement, even before the
+    // global history boundary. A changed fact still uses the ordinary queue.
     final reason = (role != 'user' && !screen) || scope != 'real'
         ? 'not_real_user'
         : screen && !screenMemoryEnabled
         ? 'screen_memory_disabled'
-        : !pendingRevision && firstSeq <= (archive['history_after_seq'] as int)
+        : retiredRevision || (!pendingRevision && firstSeq <= (archive['history_after_seq'] as int))
         ? 'history_cutoff'
         : null;
     _db.execute(
@@ -1400,7 +1408,11 @@ class CompanionMemoryStore {
           .toList();
       // Resolve dependence against the old value and old proof snapshot before
       // writing the correction. A shared expression topic is not dependence.
-      _removeFactRelations({cardId}, retainTargetId: cardId);
+      _removeFactRelations(
+        {cardId},
+        retainTargetId: cardId,
+        beforeWrite: (removed) => _skipRemovedFactSources({cardId}, removed, retainedSources: {messageId}),
+      );
       final changedText = previous['text'] != text;
       if (changedText) {
         _db.execute('DELETE FROM memory_card_sources WHERE card_id=?', [cardId]);
@@ -1536,16 +1548,26 @@ class CompanionMemoryStore {
     final sources = <String>{};
     for (final card in selected) {
       final root = roots.contains(card['id']);
+      // A reference carries its parent's cleanup identity, not proof that the
+      // parent's original states this child's entire fact. Keep a reference
+      // visible here even when its parent has no cleanup sources.
+      final inherited = _db.select('''
+        SELECT s.message_id FROM memory_card_references r
+        LEFT JOIN memory_card_cleanup_sources s ON s.card_id=r.parent_card_id
+        WHERE r.card_id=?
+      ''', [card['id']]);
+      final inheritedIds = {for (final row in inherited) row['message_id']};
       for (final origin in _db.select('''
         SELECT m.id,m.text FROM memory_card_cleanup_sources s JOIN memory_messages m ON m.id=s.message_id
         WHERE s.card_id=?
       ''', [card['id']])) {
-        if (root || rootCards.any((old) => _containsCardText(origin['text'] as String, old))) {
+        if ((root && !inheritedIds.contains(origin['id'])) ||
+            rootCards.any((old) => _containsCardText(origin['text'] as String, old))) {
           sources.add(origin['id'] as String);
         }
       }
       for (final group in _supportGroups(card).values) {
-        final sameMessage = group.every((proof) => proof['message_id'] == group.first['message_id']);
+        final sameMessage = inherited.isEmpty && group.every((proof) => proof['message_id'] == group.first['message_id']);
         for (final proof in group) {
           if (root || sameMessage || rootCards.any((old) => _containsCardText(proof['quote'] as String, old))) {
             sources.add(proof['message_id'] as String);
