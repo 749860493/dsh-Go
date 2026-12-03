@@ -46,7 +46,7 @@ internal object ScreenDigest {
         val keep = keepWithAncestors(current, changed.map { it + 1 })
         val out = changedLines(current, keep)
         // l10n:keep agent screen format
-        out.append("（只列变化：其余 ${now.size - changed.size} 项与 $previousId 相同，编号不变）")
+        out.append("（变化摘要：其余 ${now.size - changed.size} 项与 $previousId 相同，编号不变）")
         return out.toString().takeIf { it.length < full.length } ?: full
     }
 
@@ -73,7 +73,7 @@ internal object ScreenDigest {
         val keep = keepWithAncestors(current, changed.map { it.id })
         val out = changedLines(current, keep)
         // l10n:keep agent screen format
-        out.append("（只列变化：其余 ${current.elements.size - changed.size} 项与 $previousId 相同，编号不变）")
+        out.append("（变化摘要：其余 ${current.elements.size - changed.size} 项与 $previousId 相同，编号不变）")
         return out.toString().takeIf { it.length < current.text.length }
     }
 
