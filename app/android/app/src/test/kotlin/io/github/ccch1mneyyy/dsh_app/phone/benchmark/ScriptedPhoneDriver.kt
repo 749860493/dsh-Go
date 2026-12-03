@@ -62,6 +62,12 @@ internal class ScriptedPhoneDriver(
         private set
     var ocrCalls = 0
         private set
+    var targetChangeRefusals = 0
+        private set
+    var targetRefreshReads = 0
+        private set
+    private var targetRefreshPending = false
+    val dispatchedTargets = mutableListOf<ScreenElement>()
 
     override fun availability() = Availability(true)
     override fun foregroundPackage() = DeviceFrame.PACKAGE
@@ -185,6 +191,10 @@ internal class ScriptedPhoneDriver(
     }
 
     override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
+        if (targetRefreshPending) {
+            targetRefreshReads++
+            targetRefreshPending = false
+        }
         check(!image) { "Image capture is outside this fixture" }
         val published = publish(capture(), detail)
         val localText = published.frame.localText ?: return snapshot(published)
@@ -202,7 +212,11 @@ internal class ScriptedPhoneDriver(
     override fun target(screenId: String, elementId: Int): TargetInfo? {
         val old = latest?.takeIf { it.id == screenId } ?: return null
         val element = old.formatted.element(elementId) ?: return null
-        if (!matches(capture(), element)) return null
+        if (!matches(capture(), element)) {
+            targetChangeRefusals++
+            targetRefreshPending = true
+            return null
+        }
         return TargetInfo(screenId, elementId, element.role, element.label, element.packageName,
             DeviceFrame.LABEL, element.password, element.secret, element.editable, element.viewId)
     }
@@ -211,6 +225,7 @@ internal class ScriptedPhoneDriver(
         ScreenFormat.index(frame.windows).count { it.fingerprint == element.fingerprint } == 1
 
     private fun begin(tool: String, element: ScreenElement?, action: PhoneAction? = null): Long {
+        element?.let(dispatchedTargets::add)
         val change = transitions.removeFirstOrNull() ?: error("Unexpected $tool after the device script ended")
         check(change.tool == tool) { "Expected ${change.tool}, got $tool" }
         check(change.targetViewId == element?.viewId) { "Unexpected target for $tool: ${element?.viewId}" }
@@ -255,6 +270,8 @@ internal class ScriptedPhoneDriver(
         // MainScreenDriver resolves again immediately before each element action, after consent.
         val dispatchFrame = if (element != null) capture() else null
         if (element != null && !matches(checkNotNull(dispatchFrame), element)) {
+            targetChangeRefusals++
+            targetRefreshPending = true
             return ActionResult(false, "Fixture target changed", staleSnapshot = true)
         }
         runtimeWaits.current()?.request?.onBeforeDispatch?.let { accept ->

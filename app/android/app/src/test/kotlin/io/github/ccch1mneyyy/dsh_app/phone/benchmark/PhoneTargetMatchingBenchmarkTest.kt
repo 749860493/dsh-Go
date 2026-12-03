@@ -1,0 +1,149 @@
+package io.github.ccch1mneyyy.dsh_app.phone.benchmark
+
+import io.github.ccch1mneyyy.dsh_app.phone.Json
+import io.github.ccch1mneyyy.dsh_app.phone.ToolOutput
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.Box
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.UiNode
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.UiWindow
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.WindowKind
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanOutcome
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Existing device timeline, with real Core/Interpreter/formatter and an explicit dispatch refresh. */
+class PhoneTargetMatchingBenchmarkTest {
+    @Test fun aNumberedTargetCanMoveWithoutAnotherModelRead() {
+        val result = PhoneTargetMatchingBenchmark.run("translated")
+        assertFalse(result.output.text, result.output.isError)
+        assertEquals(1, result.actions)
+        assertEquals(Box(20, 40, 120, 80), result.targets.single().bounds)
+        assertEquals(0, result.targetChangeRefusals)
+        assertEquals(0, result.targetRefreshReads)
+    }
+
+    @Test fun aReorderedRowDoesNotBorrowTheOldPosition() = refused("replaced")
+
+    @Test fun identicalRowsMovingTogetherDoNotSelectAnArbitraryCopy() = refused("duplicates-moved")
+
+    @Test fun aMissingTargetReturnsTheNewScreenWithoutDispatch() = refused("missing")
+
+    private fun refused(name: String) {
+        val result = PhoneTargetMatchingBenchmark.run(name)
+        assertTrue(result.output.text, result.output.isError)
+        assertEquals(result.output.text, 0, result.actions)
+        assertTrue(result.targets.toString(), result.targets.isEmpty())
+        assertEquals(1, result.targetChangeRefusals)
+        assertTrue(result.output.text, "屏幕 s2" in result.output.text)
+    }
+
+    @Test fun anExactTargetWinsBeforeTheOtherIdenticalRows() {
+        val result = PhoneTargetMatchingBenchmark.run("exact-before-duplicates")
+        assertFalse(result.output.text, result.output.isError)
+        assertEquals(1, result.actions)
+        assertEquals(Box(10, 20, 110, 60), result.targets.single().bounds)
+        assertEquals(0, result.targetChangeRefusals)
+    }
+
+    @Test fun aLiteralTargetIsResolvedAgainOnTheActualDispatchFrame() {
+        val result = PhoneTargetMatchingBenchmark.run("literal-refreshed")
+        assertTrue(result.refreshedAtDispatch)
+        assertFalse(result.output.text, result.output.isError)
+        assertEquals(PlanOutcome.DONE, result.output.nativePlanResult?.outcome)
+        assertEquals(1, result.actions)
+        assertEquals("new-target", result.targets.single().viewId)
+        assertEquals(Box(20, 40, 120, 80), result.targets.single().bounds)
+        assertEquals(0, result.targetChangeRefusals)
+        assertEquals(0, result.targetRefreshReads)
+    }
+}
+
+/** Invoked explicitly for before/after counts; no Android, model service, or wall-clock measurement. */
+internal object PhoneTargetMatchingBenchmark {
+    val cases = listOf("translated", "replaced", "duplicates-moved", "missing", "exact-before-duplicates", "literal-refreshed")
+
+    data class Result(val name: String, val output: ToolOutput, val actions: Int, val reads: Int,
+                      val targetChangeRefusals: Int, val targetRefreshReads: Int,
+                      val targets: List<ScreenElement>, val refreshedAtDispatch: Boolean,
+                      val waitMs: Long, val elapsedMs: Long) {
+        fun report() = linkedMapOf<String, Any?>(
+            "scenario" to name, "is_error" to output.isError,
+            "outcome" to output.nativePlanResult?.outcome?.wire,
+            "target_change_refusals" to targetChangeRefusals,
+            "changed_word_in_public_result" to ("变了" in output.text),
+            "target_refusal_refresh_reads" to targetRefreshReads,
+            "fixture_capture_count" to reads, "fixture_actions" to actions,
+            "fixture_wait_ms" to waitMs, "fixture_elapsed_ms" to elapsedMs,
+            "refreshed_at_dispatch" to refreshedAtDispatch,
+            "dispatched_targets" to targets.map { linkedMapOf("view_id" to it.viewId,
+                "bounds" to listOf(it.bounds.left, it.bounds.top, it.bounds.right, it.bounds.bottom)) },
+            "public_output_utf16" to output.text.length,
+            "public_output_utf8" to output.text.toByteArray(Charsets.UTF_8).size,
+            "public_output" to output.text,
+            "model_requests" to null, "device_elapsed_ms" to null,
+        )
+    }
+
+    private val first = Box(10, 20, 110, 60)
+    private val second = Box(10, 120, 110, 160)
+    private val shifted = Box(20, 40, 120, 80)
+    private val shiftedSecond = Box(20, 140, 120, 180)
+
+    private fun button(ref: Int, label: String, viewId: String, bounds: Box) =
+        UiNode(ref = ref, className = "android.widget.Button", text = label,
+            clickable = true, viewId = viewId, bounds = bounds)
+
+    private fun frame(vararg nodes: UiNode) = DeviceFrame(listOf(UiWindow(1, WindowKind.APP,
+        DeviceFrame.PACKAGE, null, DeviceFrame.DISPLAY,
+        UiNode(bounds = DeviceFrame.DISPLAY, children = nodes.toList()))))
+
+    fun run(name: String): Result {
+        require(name in cases)
+        val duplicate = name == "duplicates-moved" || name == "exact-before-duplicates"
+        val original = when {
+            duplicate -> frame(button(1, "Details", "target", first), button(2, "Details", "target", second))
+            name == "replaced" -> frame(button(1, "Continue", "target", first), button(2, "Cancel", "other", second))
+            else -> frame(button(1, "Continue", "target", first))
+        }
+        val current = when (name) {
+            "translated" -> frame(button(1, "Continue", "target", shifted))
+            "replaced" -> frame(button(2, "Cancel", "other", first), button(1, "Continue", "target", second))
+            "duplicates-moved" -> frame(button(1, "Details", "target", shifted), button(2, "Details", "target", shiftedSecond))
+            "exact-before-duplicates" -> frame(button(1, "Details", "target", first), button(2, "Details", "target", shiftedSecond))
+            "literal-refreshed" -> frame(button(3, "Continue", "new-target", shifted))
+            else -> frame(button(2, "Cancel", "other", second))
+        }
+        val transition = DeviceTransition("tap", if (name == "literal-refreshed") "new-target" else "target",
+            current, readyMs = 0, eventsMs = listOf(0), dispatchMs = 0)
+        val scenario = BenchmarkScenario("target-$name", original, listOf(transition), emptyList())
+        PhoneBenchmarkFixture(scenario, BenchmarkWaitPolicy.RUNTIME).use { fixture ->
+            val initial = fixture.core.call("screen", mapOf("image" to false))
+            check(!initial.isError)
+            var refreshedAtDispatch = false
+            val output = if (name == "literal-refreshed") {
+                // The plan reads once, then target() reads once (5 ms each). Refresh only
+                // during perform()'s separate capture, after the old target passed its gate.
+                fixture.clock.schedule(11, accessibility = false) {
+                    check(fixture.driver.actions == 0)
+                    fixture.driver.afterUser(current)
+                    refreshedAtDispatch = true
+                }
+                fixture.core.call("run", mapOf("steps" to listOf(mapOf("do" to "tap",
+                    "on" to mapOf("text" to "Continue", "role" to "button")))))
+            } else {
+                fixture.driver.afterUser(current)
+                fixture.core.call("tap", mapOf("screen" to "s1", "id" to 1))
+            }
+            return Result(name, output, fixture.driver.actions, fixture.driver.screenReads,
+                fixture.driver.targetChangeRefusals, fixture.driver.targetRefreshReads,
+                fixture.driver.dispatchedTargets.toList(), refreshedAtDispatch,
+                fixture.clock.waitMs, fixture.clock.now - 1)
+        }
+    }
+
+    @JvmStatic fun main(args: Array<String>) {
+        require(args.isEmpty())
+        println(Json.write(linkedMapOf("scope" to "existing synthetic device with real native runtime",
+            "rows" to cases.map { run(it).report() })))
+    }
+}
