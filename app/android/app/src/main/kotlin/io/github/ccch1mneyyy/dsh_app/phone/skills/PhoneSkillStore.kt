@@ -47,7 +47,7 @@ internal class PhoneSkillStore(
     private data class Record(val name: String, val body: String?, val status: PhoneSkillStatus, val updated: Long,
         val versions: List<Version>, val script: Map<String, Any?>? = null, val previous: String? = null,
         val previousScript: String? = null, val statusOnly: Boolean = false) {
-        fun disk() = mapOf("body" to body, "status" to status.toMap(), "updated" to updated,
+        fun disk() = mapOf("body" to body, "status" to (status.toMap() + ("scoringVersion" to 1L)), "updated" to updated,
             "versions" to versions.map { it.disk() }, "script" to script, "previous" to previous,
             "previousScript" to previousScript, "statusOnly" to statusOnly)
     }
@@ -401,9 +401,11 @@ internal class PhoneSkillStore(
     private fun decode(name: String, path: Path): Record {
         val row = Json.parseStrict(read(path), maxDepth = RECORD_DEPTH) as Map<*, *>
         val s = row["status"] as Map<*, *>
+        val scored = (s["scored"] as List<*>).map { it as String }
+        // Old windows may include user intervention as a miss; its source was not stored.
         val status = PhoneSkillStatus(s["state"] as String, s["uses"] as Long,
             (s["recent"] as List<*>).map { it as String }, s["proven"] as Boolean,
-            (s["scored"] as List<*>).map { it as String }, s["lastAccepted"] as String?,
+            if (s["scoringVersion"] == 1L) scored else emptyList(), s["lastAccepted"] as String?,
             s["suspensionReason"] as String?, s["needsRelearn"] == true)
         val versions = (row["versions"] as List<*>).map {
             val item = it as Map<*, *>
