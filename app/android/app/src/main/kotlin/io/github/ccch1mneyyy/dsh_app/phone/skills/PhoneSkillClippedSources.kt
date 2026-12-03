@@ -88,16 +88,50 @@ object PhoneSkillClippedSources {
                 val element = (PhoneSelector.resolve(current, frame.formatted) as? SelectorResolution.Found)?.element ?: break
                 if (!element.secret && !element.password && element.coordinate == null) {
                     addAll(element.clippedSources)
-                    element.unclippedLabel?.let { source ->
-                        capture(element.label, source, ScreenFormat.LABEL_CAP, budget)?.let(::add)
-                    }
-                    element.unclippedDescription?.let { source -> element.description?.let { displayed ->
-                        capture(displayed, source, ScreenFormat.FULL_CAP, budget)?.let(::add)
-                    } }
+                    addAll(captureElement(element, budget))
                 }
                 current = current.within as? PlanSelector.Literal
             }
         }
+    }
+
+    /** Only actual after candidates and their scopes, using masked sources in that same frame.
+     * Dispatch attachments are deliberately not reused as evidence for a later observation. */
+    internal fun observePostconditions(conditions: List<PlanCondition>, frame: RuntimeFrame?): List<Fact> {
+        if (frame == null || !frame.complete || frame.snapshot.secure || frame.hasSecretFields) return emptyList()
+        val budget = Budget()
+        val seen = mutableSetOf<ScreenElement>()
+        val facts = mutableListOf<Fact>()
+        var retained = 0L
+        for (condition in conditions) {
+            var current = when (condition) {
+                is PlanCondition.Exists -> condition.selector
+                is PlanCondition.TextEquals -> condition.selector
+                else -> null
+            } as? PlanSelector.Literal ?: continue
+            if (!PhoneSkillSelectorProjection.mayBeClipped(current)) continue
+            while (true) {
+                val element = (PhoneSelector.resolve(current, frame.formatted) as? SelectorResolution.Found)?.element ?: break
+                if (!element.secret && !element.password && element.coordinate == null && seen.add(element)) {
+                    for (fact in captureElement(element, budget)) {
+                        retained += fact.retainedBytes
+                        if (fact.limited || retained > PhoneTaskTrace.MAX_BYTES) return listOf(limited())
+                        facts += fact
+                    }
+                }
+                current = current.within as? PlanSelector.Literal ?: break
+            }
+        }
+        return facts
+    }
+
+    private fun captureElement(element: ScreenElement, budget: Budget): List<Fact> = buildList {
+        element.unclippedLabel?.let { source ->
+            capture(element.label, source, ScreenFormat.LABEL_CAP, budget)?.let(::add)
+        }
+        element.unclippedDescription?.let { source -> element.description?.let { displayed ->
+            capture(displayed, source, ScreenFormat.FULL_CAP, budget)?.let(::add)
+        } }
     }
 
     /** Optional bounded transport. Invalid or absent packets remain unknown to old consumers. */

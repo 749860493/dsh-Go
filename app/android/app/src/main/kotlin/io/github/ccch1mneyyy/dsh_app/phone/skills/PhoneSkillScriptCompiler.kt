@@ -181,7 +181,7 @@ internal object PhoneSkillScriptCompiler {
             }
             val document = scriptDocument(plan.screen, steps, inputs.map { it.name },
                 labels.mapNotNull { (name, values) -> values.singleOrNull()?.let { name to it } }.toMap())
-            val clippedSources = result.steps.flatMap { it.clippedSources }
+            val clippedSources = result.steps.flatMap { it.clippedSources + it.postconditionClippedSources }
             val scan = PrivacyScan(inputs, clippedSources, chargeWitness = true)
             val projected = sanitize(document, inputs, scan, observations = observations,
                 postconditions = results.mapValues { it.value.observedPostconditions },
@@ -347,7 +347,7 @@ internal object PhoneSkillScriptCompiler {
         val prefix = plan.copy(steps = plan.steps.dropLast(1))
         // Repair preserves the accepted prefix exactly; new facts apply to the recovery suffix.
         val prepared = prepareRun(prefix, result.copy(outcome = PlanOutcome.DONE, stoppedAt = null,
-            steps = result.steps.dropLast(1).map { it.copy(observedPostconditions = emptyList()) }))
+            steps = result.steps.dropLast(1).map { it.copy(observedPostconditions = emptyList(), postconditionClippedSources = emptyList()) }))
         if (prepared.record.rejection != null || prepared.inputs.isNotEmpty() ||
             prepared.record.script?.bind(emptyMap()) != prefix) return null
         return appendPrepared(emptyList(), prepared).takeIf { it.all { row -> row.record.rejection == null } }
@@ -386,7 +386,7 @@ internal object PhoneSkillScriptCompiler {
             action = step.action.takeIf { it in ACTIONS } ?: "unknown", resolved = null,
             textParameter = if (plan.steps.getOrNull(step.step - 1)?.action is PlanAction.Type) "input_${step.step}" else null,
             output = null, packageAfter = PhoneTaskTrace.safePackage(step.packageAfter), satisfiedExpect = null, inputLabel = null,
-            satisfiedUntil = null, localActions = emptyList(), observedPostconditions = emptyList(),
+            satisfiedUntil = null, localActions = emptyList(), observedPostconditions = emptyList(), postconditionClippedSources = emptyList(),
             projectionConflicts = immutable(step.projectionConflicts), clippedSources = emptyList(),
         ) }))
 
@@ -739,7 +739,7 @@ internal object PhoneSkillScriptCompiler {
                 .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP)) }
         }.distinct()
         val privateMatches = (privateText + encodedText).map(::fold).distinct()
-        val clippedSources = rows.flatMap { it.result.clippedSources }
+        val clippedSources = rows.flatMap { it.result.clippedSources + it.result.postconditionClippedSources }
         if (clippedSources.sumOf { it.retainedBytes.toLong() } > PhoneTaskTrace.MAX_BYTES) reject(Reason.LIMIT)
         val witnessScan = if (clippedSources.isEmpty()) null else PrivacyScan(sources.mapIndexed { index, source ->
             InputFingerprint("witness_$index", 0, emptySet(), fingerprint(source.value), privateFingerprints(source.value))

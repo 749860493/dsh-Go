@@ -264,13 +264,16 @@ internal class PhoneInterpreter(
                 }
                 // Publish postconditions together only after the returned frame has passed
                 // every required check. Failed, skipped and unacknowledged steps keep none.
+                val afterFrame = frame.takeIf { frameCurrent }
+                val postconditions = if (legacy) emptyList() else PhoneSkillPostconditions.observe(action, resolved,
+                    (prepared.getOrNull(index + 1)?.bound as? Bound.Value<PlanStep>)?.value?.action?.let(::selector),
+                    observedBefore, afterFrame)
                 results[results.lastIndex] = results.last().copy(
-                    packageAfter = frame.takeIf { frameCurrent }?.snapshot?.packageName,
+                    packageAfter = afterFrame?.snapshot?.packageName,
                     satisfiedExpect = step.expect, satisfiedUntil = (action as? PlanAction.Wait)?.until,
                     expectMetAtDispatch = expectMetAtDispatch, projectionConflicts = projectionConflicts, clippedSources = clippedSources,
-                    observedPostconditions = if (legacy) emptyList() else PhoneSkillPostconditions.observe(action, resolved,
-                        (prepared.getOrNull(index + 1)?.bound as? Bound.Value<PlanStep>)?.value?.action?.let(::selector),
-                        observedBefore, frame.takeIf { frameCurrent }))
+                    observedPostconditions = postconditions,
+                    postconditionClippedSources = PhoneSkillClippedSources.observePostconditions(postconditions, afterFrame))
                 checkpoint()
             } catch (error: InterruptedException) {
                 if (legacy) throw error
