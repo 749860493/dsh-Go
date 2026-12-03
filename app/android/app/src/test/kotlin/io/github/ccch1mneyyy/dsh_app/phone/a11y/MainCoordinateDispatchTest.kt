@@ -10,8 +10,10 @@ import java.util.concurrent.TimeUnit
 
 class MainCoordinateDispatchTest {
     private val frame = Box(0, 0, 400, 800)
-    private fun observation(label: String = "Continue", pkg: String = "example.app", empty: Boolean = false) : ScreenObservation {
-        val nodes = if (empty) emptyList() else listOf(UiNode(text = label, clickable = true, bounds = Box(160, 180, 240, 220)))
+    private fun observation(label: String = "Continue", pkg: String = "example.app", empty: Boolean = false,
+                            desc: String? = null, hint: String? = null) : ScreenObservation {
+        val nodes = if (empty) emptyList() else listOf(UiNode(text = label, clickable = true, bounds = Box(160, 180, 240, 220),
+            desc = desc, hint = hint))
         val windows = listOf(UiWindow(1, WindowKind.APP, pkg, null, frame, UiNode(bounds = frame, children = nodes)))
         return ScreenObservation(pkg, windows, frame, false, empty, false, ScreenFormat.observationKeys(windows))
     }
@@ -68,6 +70,33 @@ class MainCoordinateDispatchTest {
             assertFalse(ticket.awaitStart(0))
             assertEquals(1, run.reads)
             assertEquals(0, run.writes)
+        }
+    }
+
+    @Test fun aNewSensitiveDescriptionOrHintStopsTheQueuedGesture() {
+        for (changed in listOf(observation(desc = "发送"), observation(hint = "支付"))) {
+            val run = Run()
+            val before = observation()
+            assertEquals(before.elements, changed.elements)
+            val ticket = run.ticket { changed.reusableCoordinates(before, 200, 200) }
+            run.state.windowChanged()
+            ticket.run()
+            assertFalse(ticket.awaitStart(0))
+            assertEquals(1, run.reads)
+            assertEquals(0, run.writes)
+        }
+    }
+
+    @Test fun anOrdinaryDescriptionOrHintChangeStillDispatchesAfterOneLocalRead() {
+        for (changed in listOf(observation(desc = "下一页"), observation(hint = "继续"))) {
+            val run = Run()
+            val before = observation()
+            val ticket = run.ticket { changed.reusableCoordinates(before, 200, 200) }
+            run.state.windowChanged()
+            ticket.run()
+            assertTrue(ticket.awaitStart(0))
+            assertEquals(1, run.reads)
+            assertEquals(1, run.writes)
         }
     }
 

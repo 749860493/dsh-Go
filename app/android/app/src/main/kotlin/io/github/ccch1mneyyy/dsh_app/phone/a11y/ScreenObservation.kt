@@ -1,5 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone.a11y
 
+import io.github.ccch1mneyyy.dsh_app.phone.SafetyRules
+
 /** Observation identity is separate from an action target's stable fingerprint. */
 internal class ScreenObservation(
     val packageName: String?,
@@ -17,6 +19,20 @@ internal class ScreenObservation(
     private data class Window(val id: Int, val kind: WindowKind, val packageName: String?, val title: String?, val bounds: Box)
     // The index and observation keys use the same flatten order. Retain masked keys/bounds, not the raw tree.
     private val coordinateElements = ScreenFormat.index(windows).map { it.bounds }.zip(elements)
+    private data class CoordinateRisk(val windowId: Int, val bounds: Box, val words: Set<String>, val secret: Boolean)
+    // A displayed label can hide description/hint facts, including on folded ancestors.
+    // Keep only shared-classifier facts, never the raw fields or a whole-screen eligibility gate.
+    private val coordinateRisks = buildList {
+        fun visit(node: UiNode, windowId: Int) {
+            val fields = listOf(node.text, node.desc, node.hint, node.viewId)
+            val words = fields.mapNotNull { SafetyRules.sensitiveWord(it) }.toSet() +
+                listOfNotNull(SafetyRules.sensitiveWord(null, node.viewId))
+            val secret = node.password || fields.any { SafetyRules.isSecret(it) } || SafetyRules.isSecret(null, node.viewId)
+            if (words.isNotEmpty() || secret) add(CoordinateRisk(windowId, node.bounds, words, secret))
+            node.children.forEach { visit(it, windowId) }
+        }
+        windows.forEach { window -> window.root?.let { visit(it, window.id) } }
+    }
     private val windows = windows.map { Window(it.id, it.kind, it.packageName, it.title, it.bounds) }
     private val coordinateOcclusions = coordinateOcclusions.toList()
 
@@ -74,10 +90,13 @@ internal class ScreenObservation(
         fun localOcclusions(observation: ScreenObservation) = observation.coordinateOcclusions.mapNotNull {
             it.intersect(region).takeUnless(Box::isEmpty)
         }
+        fun localRisks(observation: ScreenObservation) = observation.coordinateRisks.filter {
+            !it.bounds.intersect(region).isEmpty
+        }
         val currentKeys = localElements(this)
         val previousKeys = localElements(previous)
         return localWindows(this) == localWindows(previous) && currentKeys == previousKeys &&
-            localOcclusions(this) == localOcclusions(previous)
+            localOcclusions(this) == localOcclusions(previous) && localRisks(this) == localRisks(previous)
     }
 }
 
