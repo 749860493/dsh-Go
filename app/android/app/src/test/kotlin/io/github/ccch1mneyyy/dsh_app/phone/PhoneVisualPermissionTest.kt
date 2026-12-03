@@ -18,7 +18,7 @@ class PhoneVisualPermissionTest {
         var knownTarget = true
         var accepted = false
         var nextId = 0
-        var id = "b0"
+        var id = "${phoneScreen.prefix}0"
         var image: ByteArray? = byteArrayOf(1)
         var textCoordinates = false
         var coordinateCandidate = false
@@ -37,7 +37,7 @@ class PhoneVisualPermissionTest {
             override val screen = phoneScreen
             override fun availability() = Availability(true)
             override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
-                id = "b${++nextId}"; accepted = false
+                id = "${phoneScreen.prefix}${++nextId}"; accepted = false
                 coordinateCandidate = this@Fixture.image != null || textCoordinates
                 return ScreenSnapshot(id, screenText, "Example", "example.app", image = this@Fixture.image)
             }
@@ -69,7 +69,7 @@ class PhoneVisualPermissionTest {
                 if (!accepted) return ActionResult(false, "no image")
                 accepted = false; actions++
                 val text = afterText ?: return ActionResult(true, "test action")
-                id = "b${++nextId}"
+                id = "${phoneScreen.prefix}${++nextId}"
                 coordinateCandidate = afterCoordinates || afterImage != null
                 return ActionResult(true, "test action", ScreenSnapshot(id, text, "Example", "example.app", image = afterImage))
             }
@@ -88,8 +88,9 @@ class PhoneVisualPermissionTest {
                 override fun handoff(reason: String, timeoutMs: Long): HandoffResult = error("unused")
                 override fun status(text: String?) {}
             }
-            override fun driver(screen: PhoneScreen) = physical
-            override fun driver(screen: PhoneScreen, owner: PhoneTasks.Owner) = ledger.bind(physical, owner)
+            override fun driver(screen: PhoneScreen) = physical.takeIf { screen == phoneScreen }
+            override fun driver(screen: PhoneScreen, owner: PhoneTasks.Owner) =
+                if (screen == phoneScreen) ledger.bind(physical, owner) else null
             override fun a11yState() = A11yState.CONNECTED
             override fun backgroundUnavailable() = "unavailable"
             override fun system(): SystemApi = error("unused")
