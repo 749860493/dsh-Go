@@ -50,7 +50,7 @@ data class PlanStepResult(
     internal val inputLabel: String? = null,
     /** Bound wait condition, published only after every check for that step succeeds. */
     internal val satisfiedUntil: PlanCondition? = null,
-    /** Direct Exists on the acknowledged action's own pre-dispatch capture; null means unknown. */
+    /** Direct Exists, or Gone on a tap, on the acknowledged dispatch's capture; null means unknown. */
     internal val expectMetAtDispatch: Boolean? = null,
     /** Original repair region proved unique and equal on the acknowledged dispatch capture only. */
     internal val repairRegionAtDispatch: PlanSelector.Literal? = null,
