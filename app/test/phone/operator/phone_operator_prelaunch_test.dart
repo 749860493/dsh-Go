@@ -89,6 +89,31 @@ class Fixture {
 }
 
 void main() {
+  test('selected package opens use a private operation and never retry an old host refusal', () async {
+    for (final background in [false, true]) {
+      final calls = <(String, Map<String, Object?>)>[];
+      final adapter = PhoneOperatorLegacy(
+        supportsRun: true,
+        call: (name, arguments) async {
+          calls.add((name, arguments));
+          return const PhoneOperatorToolOutput('手机任务已停止或已结束，后续步骤没有执行。', isError: true);
+        },
+      );
+      final initial = PhoneOperatorScreen(background ? before.replaceFirst('s1', 'b1') : before);
+      final result = await adapter.openForPlan(
+        'org.example.maps',
+        initial,
+        PhoneOperatorCancellation(),
+        background: background,
+      );
+      expect(result.outcome, PhoneOperatorOutcome.unknown);
+      expect(identical(result.screen, initial), isTrue);
+      expect(calls, [
+        ('openPackage', <String, Object?>{'app': 'org.example.maps', if (background) 'background': true}),
+      ]);
+    }
+  });
+
   test('an attested complete background detail frame releases the buffered key without another read', () async {
     // Matches BackgroundCompactCompletenessTest's real detailed renderer rows and coordinates.
     const detail = '屏幕 b2 · 后台屏 · Maps · 竖屏 · 键盘收起 · 共 5 项\n中部\n'
