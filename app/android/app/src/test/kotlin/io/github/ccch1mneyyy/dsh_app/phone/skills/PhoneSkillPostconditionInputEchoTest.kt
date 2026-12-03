@@ -80,16 +80,30 @@ class PhoneSkillPostconditionInputEchoTest {
 
     private fun trace(scenario: Scenario) = PhoneTaskTrace.Snapshot(PhoneTaskTrace.OwnerKey(1, 1),
         scenario.plan.steps.map { step ->
-            val typing = step.action is PlanAction.Type
-            PhoneTaskTrace.Step(if (typing) PhoneTaskTrace.Action.TYPE else PhoneTaskTrace.Action.TAP,
-                scenario.plan.screen, if (typing) PhoneTaskTrace.Role.INPUT else PhoneTaskTrace.Role.BUTTON,
+            val (action, role) = when (step.action) {
+                is PlanAction.Open -> PhoneTaskTrace.Action.OPEN_APP to PhoneTaskTrace.Role.UNKNOWN
+                is PlanAction.Type -> PhoneTaskTrace.Action.TYPE to PhoneTaskTrace.Role.INPUT
+                is PlanAction.Tap -> PhoneTaskTrace.Action.TAP to PhoneTaskTrace.Role.BUTTON
+                else -> error("Unexpected fixture action")
+            }
+            PhoneTaskTrace.Step(action, scenario.plan.screen, role,
                 null, PhoneTaskTrace.Receipt.RETURNED_OK, postObservationAvailable = true, packageName = pkg)
         }, ended = true, eligible = true, gap = null)
+
+    private fun learnableScenario(): Scenario {
+        val observed = scenario()
+        val open = PhonePlanParser.parse(mapOf("steps" to listOf(
+            mapOf("do" to "open", "app" to pkg, "expect" to mapOf("app" to pkg)),
+        )))
+        return observed.copy(plan = observed.plan.copy(steps = open.steps + observed.plan.steps),
+            result = observed.result.copy(steps = listOf(PlanStepResult(1, "open",
+                packageAfter = pkg, satisfiedExpect = expected)) + observed.result.steps.map { it.copy(step = it.step + 1) }))
+    }
 
     private fun assertSafeObservedCondition(script: PhoneSkillScript, display: String) {
         assertEquals(1, script.parameters.size)
         val rebound = script.bind(mapOf(script.parameters.single().name to "replacement"))
-        assertEquals("replacement", (rebound.steps.first().action as PlanAction.Type).text)
+        assertEquals("replacement", rebound.steps.map { it.action }.filterIsInstance<PlanAction.Type>().single().text)
         val requiredAndChanged = PlanCondition.AllOf(listOf(expected, PlanCondition.Changed))
         assertEquals(Json.write(script.toMap()), requiredAndChanged, rebound.steps.last().expect)
         assertFalse(Json.write(script.toMap()).contains(display))
@@ -115,6 +129,28 @@ class PhoneSkillPostconditionInputEchoTest {
     @Test fun directCompilationKeepsSafeAppAndChangedWithoutThePoststateInputEcho() {
         val observed = scenario()
         val result = PhoneSkillScriptCompiler.compile(trace(observed),
+            listOf(PhoneSkillScriptCompiler.Run(observed.plan, observed.result)))
+        assertTrue(result.toString(), result is PhoneSkillScriptCompiler.Result.Ready)
+        assertSafeObservedCondition((result as PhoneSkillScriptCompiler.Result.Ready).script, observed.display)
+    }
+
+    @Test fun preparedCompilationOfALearnableOpenTypeTapKeepsTheSafePostcondition() {
+        val observed = learnableScenario()
+        val evidence = trace(observed)
+        assertTrue(evidence.toString(), evidence.canLearn)
+        val prepared = PhoneSkillScriptCompiler.prepareRun(observed.plan, observed.result)
+        assertNull(prepared.record.rejection)
+        val admitted = PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepared)
+        val result = PhoneSkillScriptCompiler.compilePrepared(evidence, admitted.map { it.record })
+        assertTrue(result.toString(), result is PhoneSkillScriptCompiler.Result.Ready)
+        assertSafeObservedCondition((result as PhoneSkillScriptCompiler.Result.Ready).script, observed.display)
+    }
+
+    @Test fun directCompilationOfALearnableOpenTypeTapKeepsTheSafePostcondition() {
+        val observed = learnableScenario()
+        val evidence = trace(observed)
+        assertTrue(evidence.toString(), evidence.canLearn)
+        val result = PhoneSkillScriptCompiler.compile(evidence,
             listOf(PhoneSkillScriptCompiler.Run(observed.plan, observed.result)))
         assertTrue(result.toString(), result is PhoneSkillScriptCompiler.Result.Ready)
         assertSafeObservedCondition((result as PhoneSkillScriptCompiler.Result.Ready).script, observed.display)
