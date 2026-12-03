@@ -9,7 +9,7 @@ final _backgroundHeaderTail = RegExp(r' · (?:横屏|竖屏) · (?:键盘弹出|
 final _bareCarriageReturn = RegExp(r'\r(?!\n)');
 final _row = RegExp(r'^(?:(列表) |(\+\s*)?(⚠\s*)?)\[(\d+)\](?: (.*))?$');
 final _joined = RegExp(r' {3}(?=[+⚠]*\[\d+\])');
-final _delta = RegExp(r'^（(?:与 [sb]\d+ 相同，编号不变|只列变化：其余 \d+ 项与 [sb]\d+ 相同，编号不变)）$');
+final _delta = RegExp(r'^（(?:与 [sb]\d+ 相同，编号不变|(?:只列变化|变化摘要)：其余 \d+ 项与 [sb]\d+ 相同，编号不变)）$');
 // LocalOcrVisual appends same-capture visual records after the counted native rows.
 const _numberedOcr = '本机文字区域（方括号编号可用于 tap，仍走原坐标确认；V 行只读，文字不证明页面完整或目标可点击）：';
 final _readOnlyOcr = RegExp(r'^本机文字区域（截图像素 \d+×\d+）：V 编号不是 tap 的原生 id；坐标仅供 tap_xy，仍须原有确认。文字不证明完整、安全或可点击。$');
@@ -43,11 +43,13 @@ bool _ambiguousHeaders(List<String> lines) {
 }
 
 bool _protectedScreen(String text) {
-  final secure = RegExp(r'(?:^|\n)屏幕 [sb]\d+[^\n]*\n安全窗口（禁止截屏 / 读取）。要操作请 handoff。(?:$|\n)').hasMatch(text);
+  final unreadable = RegExp(
+    r'(?:^|\n)屏幕 [sb]\d+[^\n]*\n(?:安全窗口（禁止截屏 / 读取）。要操作请 handoff。|当前应用隐藏了无障碍内容，无法读取或操作。请 handoff。)(?:$|\n)',
+  ).hasMatch(text);
   final protected =
       text.contains('\n提示：这是系统权限 / 安全相关页面，DSH 只看不操作；需要的话用 handoff 交给用户。') ||
-      RegExp(r'(?:^|\n)屏幕 b\d+ · 后台屏 · 受保护页面（支付或密码），已交还用户(?:$|\n)').hasMatch(text);
-  return secure || protected;
+      RegExp(r'(?:^|\n)屏幕 b\d+ · 后台屏 · (?:受保护页面（支付或密码）|应用隐藏了无障碍内容)，已交还用户(?:$|\n)').hasMatch(text);
+  return unreadable || protected;
 }
 
 class _Element {
@@ -180,10 +182,13 @@ class _OcrAppendix {
     if (text.length <= cap) return false;
     final prefix = text.substring(0, cap - 1);
     if (coordinateLabels.contains('$prefix…')) return true;
-    // UTF-8 transport can replace a high surrogate clipped away from its low surrogate.
+    // The current producer keeps surrogate pairs whole; older UTF-8 output may
+    // replace a high surrogate clipped away from its low surrogate.
     if (prefix.codeUnitAt(prefix.length - 1) & 0xfc00 != 0xd800) return false;
     final intact = prefix.substring(0, prefix.length - 1);
-    return coordinateLabels.contains('$intact?…') || coordinateLabels.contains('$intact�…');
+    return coordinateLabels.contains('$intact…') ||
+        coordinateLabels.contains('$intact?…') ||
+        coordinateLabels.contains('$intact�…');
   }
 
   bool readLine(String line) {
