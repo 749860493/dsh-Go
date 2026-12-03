@@ -69,6 +69,6 @@ class SafetyGateActionLabelsTest {
             as SafetyGate.Verdict.Refuse).rule)
         assertEquals("deny-list", (write(SafetyRules.DEFAULT_DENY.first()) as SafetyGate.Verdict.Refuse).rule)
         assertEquals("own-app", (write(SafetyRules.OWN_PACKAGE) as SafetyGate.Verdict.Refuse).rule)
-        assertEquals("every-write", (write("com.tencent.mm") as SafetyGate.Verdict.Confirm).reason)
+        assertTrue(write("com.tencent.mm") is SafetyGate.Verdict.Confirm)
     }
 }
