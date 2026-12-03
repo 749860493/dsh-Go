@@ -1247,6 +1247,146 @@ void main() {
     expect(messages.last['role'], 'user');
   });
 
+  for (final (classification, ordinaryWindow) in [(true, 6), (false, 24)]) {
+    test('screen ${classification ? 'classification' : 'observation'} keeps separate conversation and screen windows', () async {
+      final reading = jsonEncode({
+        'scene': 'reading', 'mood': 'calm', 'salience': 0.3,
+        'busy': false, 'quip': '', 'emotion': 'neutral',
+      });
+      final visit = await _Visit.open([
+        _message(words: classification ? reading : '蓝色书页翻到了下一章。'),
+        _message(words: classification ? reading : '电车已经穿过山谷。'),
+      ]);
+      final topic = _sharedMemoryTopic(visit, _now);
+      final ambient = _AmbientUi();
+      final resident = visit.agent.retainAlwaysOn(
+        root: Future.value(visit.root),
+        character: const CompanionCharacter(name: '伙伴'),
+        moves: const CompanionMoves(),
+        sourceKey: 'local:shared-memory-initiative',
+        ui: ambient,
+        mapHandoff: CompanionMapHandoff(visit.container.read(companionMapsProvider)),
+      );
+      final store = visit.memory.store;
+      final role = resident.characterId!;
+      final oldPhone = store.lightSessionId;
+      store.startLightConversation();
+      final otherRole = store.ensureCompanionCharacter(sourceKey: 'local:other-screen-role')['id']! as String;
+      void add(String id, String speaker, String text, {String? phone, String? character, String scope = 'real'}) {
+        store.submitMessage(
+          id: id, sessionId: phone ?? store.lightSessionId, characterId: character ?? role,
+          role: speaker, scope: scope, text: text, saidAtUtc: _now, offsetMinutes: 480,
+        );
+      }
+      String ordinary(int i) => '普通对话<$i>结束。';
+      String screen(int i) => '看屏台词<$i>结束。';
+      final context = <String, Object?>{
+        'type': 'screen_observation', 'observed_at_ms': _now,
+        'package_name': 'example.reader', 'capture_method': 'tree', 'text': '当前这一页的正文。',
+      };
+      const instruction = '请对这次临时屏幕观察作一句简短的陪伴回应。';
+      Future<Map<String, Object?>> request() async {
+        if (classification) {
+          expect(await visit.agent.classifyScreen(context: context), isNotNull);
+        } else {
+          expect(await visit.agent.observeScreen(context: context, isCurrentObservation: () async => true), isTrue);
+        }
+        return visit.requests.last;
+      }
+      List<Map<String, Object?>> conversation(Map<String, Object?> body) {
+        final messages = (body['messages']! as List).cast<Map>();
+        if (classification) {
+          final input = jsonDecode(messages.single['content']! as String) as Map;
+          return (input['recent_conversation']! as List).cast<Map>().map(Map<String, Object?>.from).toList();
+        }
+        return [
+          for (final message in messages)
+            {'role': message['role'], 'text': message['content'] is String
+                ? message['content'] : ((message['content']! as List).first as Map)['text']},
+        ];
+      }
+
+      try {
+        for (var i = 0; i < 30; i++) {
+          // A user id beginning screen: remains an ordinary user message.
+          add(i == 28 ? 'screen:user:ordinary-$i' : 'ordinary:$i', i.isEven ? 'user' : 'assistant', ordinary(i));
+        }
+        for (var i = 0; i < 30; i++) {
+          add('screen:current:$i', 'assistant', screen(i));
+        }
+        // Newer ineligible rows must neither leak nor consume either allowance.
+        for (final (label, phone, character, scope) in [
+          ('phone', oldPhone, role, 'real'),
+          ('role', store.lightSessionId, otherRole, 'real'),
+          ('story', store.lightSessionId, role, 'story'),
+        ]) {
+          add('excluded:$label', 'user', '不应送出<$label>普通。', phone: phone, character: character, scope: scope);
+          add('screen:excluded:$label', 'assistant', '不应送出<$label>看屏。',
+            phone: phone, character: character, scope: scope);
+        }
+        final before = store.messages();
+        final body = await request();
+        expect(visit.requests, hasLength(1));
+        expect(body.containsKey('tools'), isFalse);
+        final expected = <Map<String, Object?>>[
+          for (var i = 30 - ordinaryWindow; i < 30; i++)
+            {'role': i.isEven ? 'user' : 'assistant', 'text': !classification && i == 29
+                ? [ordinary(i), for (var s = 22; s < 30; s++) screen(s)].join('\n') : ordinary(i)},
+          if (classification)
+            for (var i = 22; i < 30; i++) {'role': 'assistant', 'text': screen(i)},
+          if (!classification) {'role': 'user', 'text': instruction},
+        ];
+        // This outer HTTP-body assertion is the regression oracle on the old API.
+        expect(conversation(body), expected);
+        final sent = jsonEncode(body);
+        expect(sent, isNot(contains('不应送出<')));
+        expect(sent, isNot(contains(screen(21))));
+        expect(sent, isNot(contains(ordinary(29 - ordinaryWindow))));
+        if (classification) {
+          final input = jsonDecode(((body['messages']! as List).single as Map)['content']! as String) as Map;
+          expect((input['your_recent_screen_lines']! as List).cast<Map>().map((line) => line['text']),
+            [for (var i = 22; i < 30; i++) screen(i)]);
+        } else {
+          expect(_context(body)['screenObservation'], context);
+          for (var i = 22; i < 30; i++) expect(jsonEncode(body['system']), contains(screen(i)));
+        }
+        expect(store.messages().take(before.length).map((row) => row['id']), before.map((row) => row['id']));
+
+        // The real topic control advances the cutoff. New rows then interleave
+        // both kinds, so their original sequence survives the separate limits.
+        store.applyControl(topicIds: [topic['topic_id']! as String], kind: 'never');
+        expect(store.archive['history_after_seq'], greaterThan(before.last['first_seq']! as int));
+        visit.memory.changed();
+        await pumpEventQueue();
+        expect(visit.memory.working, isFalse);
+        add('fresh:user-a', 'user', '界线之后的普通甲。');
+        add('screen:fresh:a', 'assistant', '界线之后的看屏甲。');
+        add('fresh:assistant', 'assistant', '界线之后的普通乙。');
+        add('screen:fresh:b', 'assistant', '界线之后的看屏乙。');
+        add('fresh:user-b', 'user', '界线之后的普通丙。');
+        final fresh = await request();
+        expect(visit.requests, hasLength(2));
+        expect(conversation(fresh), classification ? [
+          {'role': 'user', 'text': '界线之后的普通甲。'},
+          {'role': 'assistant', 'text': '界线之后的看屏甲。'},
+          {'role': 'assistant', 'text': '界线之后的普通乙。'},
+          {'role': 'assistant', 'text': '界线之后的看屏乙。'},
+          {'role': 'user', 'text': '界线之后的普通丙。'},
+        ] : [
+          {'role': 'user', 'text': '界线之后的普通甲。'},
+          {'role': 'assistant', 'text': '界线之后的看屏甲。\n界线之后的普通乙。\n界线之后的看屏乙。'},
+          {'role': 'user', 'text': '界线之后的普通丙。\n$instruction'},
+        ]);
+        expect(jsonEncode(fresh), isNot(contains('普通对话<')));
+        expect(jsonEncode(fresh), isNot(contains('看屏台词<')));
+        expect(store.requests().map((row) => row['terminal']), everyElement('complete'));
+      } finally {
+        resident.close();
+        await visit.close();
+      }
+    });
+  }
+
   test('explicit full mode with no connection uses the same source and real phone receipts, once', () async {
     final visit = await _Visit.open([http.Response('temporary failure', 503), _message(words: '收到了。')]);
     await visit.container.read(companionModeProvider.notifier).choose(CompanionMode.full);
