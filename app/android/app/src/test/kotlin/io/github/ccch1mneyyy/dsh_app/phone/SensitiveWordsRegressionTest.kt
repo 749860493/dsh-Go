@@ -14,10 +14,39 @@ class SensitiveWordsRegressionTest {
 
     @Test fun ordinaryProseAndEmbeddedWordFragmentsDoNotBecomeActions() {
         for (label in listOf("Buyer guide", "Paymentology", "Resend history", "Calling hours",
+            "最近发送记录", "查看支付明细", "Your call history", "Open post history",
             "A guide showing how to buy supplies from local shops")) {
             assertNull(label, SensitiveWords.confirmHit(label, null))
         }
         assertNotNull(SensitiveWords.confirmHit("Delete all saved messages permanently", null))
+    }
+
+    @Test fun navigationAndReceivingControlsOverrideAmbiguousResourceIds() {
+        for ((label, id) in listOf(
+            "支付宝" to "pay_button", "购买记录" to "purchase_button", "订单记录" to "checkout_button",
+            "发送验证码" to "btnSend", "获取验证码" to "btn_send", "清空搜索历史" to "btnDelete",
+            "搜索历史" to "delete_button", "删除搜索记录" to "btnDelete",
+            "领红包" to "send_hongbao", "拆红包" to "send_redpacket",
+        )) {
+            assertNull(label, SensitiveWords.confirmHit(label, "example.app:id/$id"))
+        }
+        for (label in listOf("同意并继续", "清空", "Clear search", "Agree and continue", "Receive red packet")) {
+            assertNull(label, SensitiveWords.confirmHit(label, null))
+        }
+        for (id in listOf("iv_delete", "cb_agree", "clear_button", "receiveRedpacket", "openHongbao")) {
+            assertNull(id, SensitiveWords.confirmHit("", "example.app:id/$id"))
+        }
+    }
+
+    @Test fun outgoingActionsStillMatchAtEitherLabelEdge() {
+        for (label in listOf("立即支付", "发送", "确认删除", "提交订单", "转账", "发红包", "塞钱进红包",
+            "确认发红包", "Send red packet", "支付宝付款", "删除搜索记录并注销")) {
+            assertNotNull(label, SensitiveWords.confirmHit(label, null))
+        }
+        assertEquals("删除", SensitiveWords.confirmHit("删除照片", "example.app:id/iv_delete"))
+        for (id in listOf("btnSend", "btnDelete", "payButton", "sendRedpacket", "send_hongbao")) {
+            assertNotNull(id, SensitiveWords.confirmHit("", "example.app:id/$id"))
+        }
     }
 
     @Test fun sharedSecretHintsKeepOtpCompatibilityWithoutHotpotFalsePositives() {
