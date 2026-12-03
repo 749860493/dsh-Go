@@ -2251,7 +2251,7 @@ class PhoneCore(
             return policyFailure.get() == null
         }
         val dispatchedAction = if (action is PhoneAction.Type && action.submit && !ordinaryConfirmed &&
-            safety.requiresSearchSubmit(target, pkg)) action.copy(requiresSearchSubmit = true) else action
+            SafetyRules.isSearchTarget(target)) action.copy(requiresSearchSubmit = { safety.requiresSearchSubmit(target, pkg) }) else action
         val ticket = skillTrace.beginAction(owner, action, target, pkg)
         val res = traceResult(ticket) {
             val result = if (deadline?.allowed() == false) dispatchRefusal(deadline, summary)

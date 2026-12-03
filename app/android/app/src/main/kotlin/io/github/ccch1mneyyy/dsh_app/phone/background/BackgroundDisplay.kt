@@ -611,7 +611,6 @@ class BackgroundDisplay internal constructor(
                 fingerprint(action.elementId, request)
                 request.putString(Proto.TEXT, action.text)
                 request.putBoolean(Proto.SUBMIT, action.submit)
-                request.putBoolean(Proto.REQUIRE_SEARCH_SUBMIT, action.requiresSearchSubmit)
                 // 解除限制 › 密码和验证码: the privileged side refuses such inputs unless told so.
                 request.putBoolean(Proto.ALLOW_SECRET, PhoneRegistry.unlocks().secretFields)
             }
@@ -638,7 +637,16 @@ class BackgroundDisplay internal constructor(
             request.getString(Proto.OP), true, request.containsKey(Proto.ELEMENT), request.getBoolean(Proto.SUBMIT))
         if (captureDispatch) request.putBoolean(Proto.CAPTURE_DISPATCH_OBSERVATION, true)
         val response = try {
-            dispatch(allowed) { OwnerScopeProtocol.execute(channel(), ownerToken, request, it) }
+            dispatch(allowed) { beforeSend ->
+                val admittedRequest = OwnerScopeProtocol.request(request)
+                val reply = channel().execute(admittedRequest) {
+                    beforeSend()
+                    // Fill the copied envelope after channel waiting, before transport encoding.
+                    if (action is PhoneAction.Type) admittedRequest.putBoolean(Proto.REQUIRE_SEARCH_SUBMIT,
+                        action.requiresSearchSubmit?.invoke() == true)
+                }
+                OwnerScopeProtocol.response(ownerToken, reply)
+            }
         } catch (error: Exception) { clearSnapshot(); throw error }
             ?: return ActionResult(false, PhoneTasks.STOPPED_MESSAGE)
         BackgroundDispatchObservation.accept(passive, target, response.get(Proto.OK).takeIf { captureDispatch },

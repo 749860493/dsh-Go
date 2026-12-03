@@ -1176,12 +1176,14 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (r.node.isPassword && !lifted.secretFields) return ActionResult(false, "这是密码框，DSH 不代填。请用 handoff 让用户自己输入。")
             // l10n:keep agent screen result
             if (a.text.length > 2_000) return ActionResult(false, "一次最多输入 2000 字。")
-            if (a.submit && a.requiresSearchSubmit && !isSearchInput(r.node, r.el.packageName))
+            var searchField = a.requiresSearchSubmit == null || isSearchInput(r.node, r.el.packageName)
+            fun searchSubmitAllowed() = searchField || a.requiresSearchSubmit?.invoke() != true
+            if (a.submit && !searchSubmitAllowed())
                 return ActionResult(false, "输入框已不再是搜索框，未输入或提交。请重新观察并确认提交。") // l10n:keep agent input receipt
             refuseHalted(allowed)?.let { return it }
             val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = !a.submit && r.node.isFocused)
             val before = clock.count
-            if (!actuator.setText(r.node, a.text, deadline) { !cancelled(gen) && allowed() }) {
+            if (!actuator.setText(r.node, a.text, deadline) { !cancelled(gen) && allowed() && searchSubmitAllowed() }) {
                 // l10n:keep agent screen result
                 return after(before, r.snap, gen,
                     "输入未获系统确认，输入、焦点或点击可能已产生部分效果；请先核对新屏幕，不要重复输入。", ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
@@ -1201,11 +1203,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 // The read-back can take 1.5 s: a pause in it keeps the text but sends nothing.
                 if (!allowed()) return ActionResult(false, "$message 但本任务已暂停或停止，没有提交。") // l10n:keep agent result
                 val submitted = if (Build.VERSION.SDK_INT < 30 || !r.node.refresh()) false else {
-                    if (a.requiresSearchSubmit && !isSearchInput(r.node, r.el.packageName)) {
-                        return after(before, r.snap, gen,
-                            "已输入，但输入框已不再是搜索框，未发起键盘提交。请先核对新屏幕并确认；不要重复输入或自动提交。", // l10n:keep agent input receipt
-                            ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
-                    }
+                    searchField = a.requiresSearchSubmit == null || isSearchInput(r.node, r.el.packageName)
                     val id = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
                     if (r.node.actionList.none { it.id == id }) false else {
                         if (isSecretField(r.node) && !lifted.secretFields) {
@@ -1213,7 +1211,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                             return after(before, r.snap, gen,
                                 "已输入，但输入框现在属于密码或验证码等敏感字段，未发起键盘提交。请交给用户核对；不要重复输入。", ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
                         }
-                        if (cancelled(gen) || !allowed() || !deadline.permits()) false else r.node.performAction(id)
+                        if (cancelled(gen) || !allowed() || !deadline.permits()) false
+                        else if (!searchSubmitAllowed()) {
+                            return after(before, r.snap, gen,
+                                "已输入，但输入框已不再是搜索框，未发起键盘提交。请先核对新屏幕并确认；不要重复输入或自动提交。", // l10n:keep agent input receipt
+                                ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
+                        } else r.node.performAction(id)
                     }
                 }
                 // l10n:keep agent screen result

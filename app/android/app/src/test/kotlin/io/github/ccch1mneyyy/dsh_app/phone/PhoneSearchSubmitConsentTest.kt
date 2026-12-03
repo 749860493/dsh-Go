@@ -11,6 +11,7 @@ class PhoneSearchSubmitConsentTest {
     private val tasks = PhoneTasks()
     private var policies = PhonePolicies()
     private var asked = 0
+    private var duringPerform: (PhoneAction.Type) -> Unit = {}
     private var field = TargetInfo("s1", 1, "输入框", "Entry", "example.app", "Example",
         false, false, true, viewId = "example.app:id/editor", inputLabel = "Entry", isSearchField = true)
     private val actions = mutableListOf<PhoneAction.Type>()
@@ -23,6 +24,7 @@ class PhoneSearchSubmitConsentTest {
         override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?) = error("unused")
         override fun perform(action: PhoneAction): ActionResult {
             actions += action as PhoneAction.Type
+            duringPerform(action)
             return ActionResult(true, "done")
         }
         override fun open(target: PhoneAppIdentity) = error("unused")
@@ -53,7 +55,7 @@ class PhoneSearchSubmitConsentTest {
         assertFalse(result.toString(), result.isError)
         assertEquals(expectedQuestions, asked)
         assertEquals(1, actions.size)
-        assertEquals(expectedSearchFact, actions.single().requiresSearchSubmit)
+        assertEquals(expectedSearchFact, actions.single().requiresSearchSubmit?.invoke() == true)
     }
 
     @Test fun appApprovalAloneDoesNotAuthorizeAnOrdinarySubmit() {
@@ -95,6 +97,27 @@ class PhoneSearchSubmitConsentTest {
 
     @Test fun anExplicitAlwaysAllowedAppDoesNotDependOnSearch() {
         policies = policies.copy(alwaysAllowEnabled = true, alwaysAllowPackages = listOf("example.app"))
+        submit(expectedSearchFact = false, expectedQuestions = 0)
+    }
+
+    @Test fun withdrawingAGlobalWaiverWhileTheDriverRunsRequiresTheFreshSearchFact() {
+        tasks.begin(); tasks.approve("example.app")
+        policies = policies.copy(confirmMode = ConfirmMode.ALWAYS)
+        duringPerform = { action ->
+            assertEquals(false, action.requiresSearchSubmit?.invoke())
+            policies = policies.copy(confirmMode = ConfirmMode.ASK)
+            assertEquals(true, action.requiresSearchSubmit?.invoke())
+        }
+        submit(expectedSearchFact = true, expectedQuestions = 0)
+    }
+
+    @Test fun aNewGlobalWaiverWhileTheDriverRunsCanAuthorizeAnOrdinarySubmit() {
+        tasks.begin(); tasks.approve("example.app")
+        duringPerform = { action ->
+            assertEquals(true, action.requiresSearchSubmit?.invoke())
+            policies = policies.copy(confirmMode = ConfirmMode.ALWAYS)
+            assertEquals(false, action.requiresSearchSubmit?.invoke())
+        }
         submit(expectedSearchFact = false, expectedQuestions = 0)
     }
 
