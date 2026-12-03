@@ -1139,7 +1139,7 @@ class _CompanionAgentVisit {
 
   /// Keep her spoken line on the phone for the floating chat and repeat
   /// suppression. Full mode also appends the same id to its host conversation;
-  /// a disconnected or older host loses that delivery, without replay.
+  /// a later full send retries missing bound lines with the same id.
   /// [place] is where she was before presentation began.
   void rememberScreenLine(
     String line, {
@@ -1181,6 +1181,7 @@ class _CompanionAgentVisit {
                   boundHost != host ||
                   !identical(boundClient, client) ||
                   screenLinePlace.host != hostSession) {
+                debugPrint('Companion screen line $id deferred: session changed');
                 return;
               }
               await client.appendCompanionScreenLine(
@@ -1191,8 +1192,12 @@ class _CompanionAgentVisit {
                 source: source,
               );
             })
-            .catchError((Object _) {});
+            .catchError((Object error) {
+              debugPrint('Companion screen line $id was not delivered to $hostSession: $error');
+            });
         unawaited(screenLineTail);
+      } else if (!light) {
+        debugPrint('Companion screen line $id kept on phone: ${hostSession == null ? 'no bound session' : 'host unavailable'}');
       }
       owner.changed();
       queueExtraction();
