@@ -1335,11 +1335,12 @@ void main() {
     final beforeLateExtraction = store.archive;
     final lateSource = say('later-proof', '我收藏青石灯，也种兰花。');
     final lateBatch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+    expect(lateBatch.sources.map((source) => source['id']), contains(lateSource['id']));
     final lateProposal = parseExtractionProposal(
       jsonEncode({
         'schema_version': 2,
         'batch_id': lateBatch.id,
-        'covered_message_ids': [lateSource['id']],
+        'covered_message_ids': [for (final source in lateBatch.sources) source['id']],
         'completion': 'complete',
         'operations': [
           {
@@ -1379,8 +1380,10 @@ void main() {
     final stable = store.archive['control_revision'];
     final late = say('new-plant-literal', '我在种长寿花，喜欢看它开花。');
     final batch = store.nextBatch(forceTail: true, estimateTokens: (text) => text.length)!;
+    expect(batch.sources.map((source) => source['id']), contains(late['id']));
     final changes = parseExtractionProposal(jsonEncode({
-      'schema_version': 2, 'batch_id': batch.id, 'covered_message_ids': [late['id']],
+      'schema_version': 2, 'batch_id': batch.id,
+      'covered_message_ids': [for (final source in batch.sources) source['id']],
       'completion': 'complete',
       'operations': [{
         'op': 'create', 'kind': 'fact', 'text': late['text'], 'keywords': ['长寿花'],
