@@ -144,7 +144,7 @@ class PhoneSkillTerminalRepairTest {
         assertNull(drained.repair)
     }
 
-    private inner class Scope(confirm: Boolean = true, originalTarget: PlanSelector.Literal = target,
+    private inner class Scope(confirm: Boolean = true, private val originalTarget: PlanSelector.Literal = target,
                               apps: List<String> = listOf(pkg)) {
         private val trace = PhoneTaskTrace()
         val runs = PhoneSkillRuns(trace)
@@ -180,7 +180,7 @@ class PhoneSkillTerminalRepairTest {
                     else -> error("Unsupported fixture action")
                 } as PlanSelector.Literal
                 PlanStepResult(index + 1, action.name, resolved, packageAfter = app, satisfiedExpect = expect,
-                    repairRegionAtDispatch = (resolved.within as? PlanSelector.Literal).takeIf {
+                    repairRegionAtDispatch = (originalTarget.within as? PlanSelector.Literal).takeIf {
                         regionEvidence && action is PlanAction.Tap })
             }
             runs.recordPlan(owner, plan, PhonePlanResult(outcome,
