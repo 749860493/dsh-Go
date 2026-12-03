@@ -129,7 +129,7 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
             val redactions = LocalOcrVisual.redactions(localText, bitmap.width, bitmap.height, w, h)
             val viewport = io.github.ccch1mneyyy.dsh_app.phone.VisualBounds(origin.left, origin.top, origin.right, origin.bottom)
             if (redactions.omitImage) return Shot(null, null, geometry, false,
-                "未能定位验证码值，已省略整张截图", takenAt, localText = localText, // l10n:keep agent screenshot result
+                "未能确定秘密字段的值区域，已省略整张截图", takenAt, localText = localText, // l10n:keep agent screenshot result
                 rawWidth = bitmap.width, rawHeight = bitmap.height, viewport = viewport,
                 capturedWindowId = if (useWindow) window.id else null,
                 hiddenOverlayWindowIds = hiddenOverlayWindowIds, luminanceGrid = grid)

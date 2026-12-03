@@ -228,7 +228,7 @@ class LocalOcrVisualTest {
         assertNotNull(result.elements.last().sensitiveWord)
     }
 
-    @Test fun unresolvedCodeLabelsRequestImageOmissionButPasswordsDoNot() {
+    @Test fun unresolvedSecretLabelsRequireAValueBeforeKeepingTheImage() {
         fun masks(label: String, value: String? = null) = LocalOcrVisual.redactions(
             LocalOcrResult.Recognized(listOf(LocalOcrResult.Line(label, 10, 10, 50, 30)) +
                 listOfNotNull(value?.let { LocalOcrResult.Line(it, 60, 10, 120, 30) })), 200, 100, 200, 100)
@@ -237,8 +237,9 @@ class LocalOcrVisualTest {
             assertFalse(label, masks(label, "123456").omitImage)
         }
         for (label in listOf("密码", "password", "支付密码")) {
-            assertFalse(label, masks(label).omitImage)
-            assertEquals(1, masks(label).secretBounds.size)
+            assertTrue(label, masks(label).omitImage)
+            assertFalse(label, masks(label, "Cedar-9").omitImage)
+            assertEquals(2, masks(label, "Cedar-9").secretBounds.size)
         }
         assertFalse(masks("hotpot").omitImage)
         assertTrue(masks("hotpot").secretBounds.isEmpty())

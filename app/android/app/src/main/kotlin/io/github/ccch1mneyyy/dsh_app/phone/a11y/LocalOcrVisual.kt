@@ -2,6 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.a11y
 
 import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.SafetyRules
+import io.github.ccch1mneyyy.dsh_app.phone.SensitiveWords
 import io.github.ccch1mneyyy.dsh_app.phone.VisualBounds
 
 /** Same-capture OCR only. Numbered regions still require the original coordinate admission. */
@@ -18,6 +19,31 @@ internal object LocalOcrVisual {
         RegexOption.IGNORE_CASE)
     private val codeValue = Regex("\\p{Nd}(?:[\\p{Zs}\\t-]*\\p{Nd}){3,7}")
     private val inlineCode = Regex("^[\\s:：=]*(?:为|是)?[\\s:：=]*\\p{Nd}(?:[\\p{Zs}\\t-]*\\p{Nd}){3,7}(?![\\p{Zs}\\t-]*\\p{Nd})")
+    private val secretLabel = Regex(codeLabel.pattern + "|" + SensitiveWords.secret
+        .filterNot { codeLabel.matches(it) }.sortedByDescending { it.length }.joinToString("|") { Regex.escape(it) },
+        RegexOption.IGNORE_CASE)
+    private val valuePrefix = Regex("^[\\s:：=]*(?:为|是)?[\\s:：=]*")
+    private val passwordDots = Regex("[•●·∙⋅＊*]{2,}")
+    // l10n:keep external OCR button labels; these cannot prove that a password value was found.
+    private val ordinaryButtons = setOf(
+        "继续", "下一步", "上一步", "返回", "取消", "确定", "确认", "完成", "关闭", "登录", "登陆", "注册",
+        "显示", "隐藏", "查看", "复制", "保存", "重试", "刷新", "应用", "跳过", "是", "否", "连接", "断开", "加入",
+        "continue", "next", "previous", "back", "cancel", "ok", "okay", "confirm", "done", "close",
+        "login", "log in", "sign in", "register", "sign up", "show", "hide", "copy", "save", "retry",
+        "refresh", "apply", "skip", "yes", "no", "connect", "disconnect", "join",
+        "required", "optional", "必填", "选填", "可选", "明文",
+    )
+    private fun passwordValue(text: String): Boolean {
+        val value = valuePrefix.replaceFirst(text, "").trim()
+        val label = value.trim { it.isWhitespace() || it in ">›»→←«‹" }.lowercase()
+        return label.isNotEmpty() && label !in ordinaryButtons && value.first() !in "(（[【{"
+    }
+    private fun inlinePasswordValue(text: String): Boolean {
+        val prefix = checkNotNull(valuePrefix.find(text)).value
+        val value = text.removePrefix(prefix).trim()
+        // A label suffix ("passwords") or parenthesized annotation is not a known value.
+        return passwordValue(value) && (prefix.isNotEmpty() || value.all { it.isDigit() } || passwordDots.matches(value))
+    }
 
     fun redactions(result: LocalOcrResult, rawWidth: Int, rawHeight: Int, width: Int, height: Int): Redactions {
         if (result !is LocalOcrResult.Recognized)
@@ -27,28 +53,43 @@ internal object LocalOcrVisual {
                 line.right <= rawWidth && line.bottom <= rawHeight) Box(line.left, line.top, line.right, line.bottom)
             else null
         }
-        val secretLines = result.lines.indices.filterTo(mutableSetOf()) { SafetyRules.isSecret(result.lines[it].text) }
-        val values = result.lines.indices.filter { boxes[it] != null && codeValue.matches(result.lines[it].text.trim()) }
+        val labels = result.lines.map { secretLabel.findAll(it.text).toList() }
+        val secretLines = result.lines.indices.filterTo(mutableSetOf()) {
+            labels[it].isNotEmpty() || SafetyRules.isSecret(result.lines[it].text)
+        }
+        val values = result.lines.indices.filter { boxes[it] != null && labels[it].isEmpty() }
+        val codeValues = values.filter { codeValue.matches(result.lines[it].text.trim()) }
+        val passwordValues = values.filter { passwordValue(result.lines[it].text) }
+        val pending = mutableListOf<List<Int>>()
         var omitImage = false
         for ((index, line) in result.lines.withIndex()) {
-            val labels = codeLabel.findAll(line.text).toList()
-            if (labels.isEmpty()) continue
-            secretLines += index
+            val fields = labels[index]
+            if (fields.isEmpty()) continue
             val label = boxes[index]
             if (label == null) { omitImage = true; continue }
-            val nearby = values.filter { value ->
-                val box = checkNotNull(boxes[value])
-                if (box.left >= label.right && label.rowOverlap(box) >= .5) true
-                else box.top >= label.bottom && box.top - label.bottom <= maxOf(label.height, box.height) &&
-                    box.left < label.right && label.left < box.right &&
-                    boxes.none { between -> between != null && between.top >= label.bottom && between.bottom <= box.top &&
-                        between.left < label.right && label.left < between.right }
+            for ((position, field) in fields.withIndex()) {
+                val code = codeLabel.matches(field.value)
+                // A value cannot cross the next label. Its whole original OCR rectangle is masked.
+                val end = fields.getOrNull(position + 1)?.range?.first ?: line.text.length
+                val suffix = line.text.substring(field.range.last + 1, end)
+                val nearby = (if (code) codeValues else passwordValues).filter { value ->
+                    val box = checkNotNull(boxes[value])
+                    if (box.left >= label.right && label.rowOverlap(box) >= .5) true
+                    else box.top >= label.bottom && box.top - label.bottom <= maxOf(label.height, box.height) &&
+                        box.left < label.right && label.left < box.right &&
+                        boxes.none { between -> between != null && between.top >= label.bottom && between.bottom <= box.top &&
+                            between.left < label.right && label.left < between.right }
+                }
+                // Ambiguous values are private in text too, even when no image/point can be returned.
+                secretLines += nearby
+                // Never let an apparent inline value skip possible private blocks beside it.
+                if (if (code) inlineCode.containsMatchIn(suffix) else inlinePasswordValue(suffix)) continue
+                // One OCR rectangle supplies no separate geometry for an earlier unresolved label.
+                if (position != fields.lastIndex) omitImage = true else pending += nearby
             }
-            secretLines += nearby
-            // A value in the label's own OCR block is already covered by that whole rectangle.
-            val inline = labels.all { inlineCode.containsMatchIn(line.text.substring(it.range.last + 1)) }
-            if (!inline && nearby.isEmpty()) omitImage = true
         }
+        val claims = pending.flatten().groupingBy { it }.eachCount()
+        if (pending.any { it.size != 1 || claims[it.single()] != 1 }) omitImage = true
         val redacted = mutableListOf<Box>()
         val secrets = mutableListOf<Box>()
         for ((index, line) in result.lines.withIndex()) {
@@ -142,7 +183,7 @@ internal object LocalOcrVisual {
         var truncated = false
         // l10n:keep model OCR format
         val out = StringBuilder("本机文字区域（截图像素 ${geometry.width}×${geometry.height}）：V 编号不是 tap 的原生 id；坐标仅供 tap_xy，仍须原有确认。文字不证明完整、安全或可点击。\n")
-        if (redactions.omitImage) out.append("未能定位验证码值，已省略整张截图；本机文字只读。\n") // l10n:keep model OCR result
+        if (redactions.omitImage) out.append("未能确定秘密字段的值区域，已省略整张截图；本机文字只读。\n") // l10n:keep model OCR result
         var bytes = out.toString().toByteArray(Charsets.UTF_8).size
         val reserve = TRUNCATED.toByteArray(Charsets.UTF_8).size
         val validGeometry = rawWidth > 0 && rawHeight > 0 && viewport.valid &&
