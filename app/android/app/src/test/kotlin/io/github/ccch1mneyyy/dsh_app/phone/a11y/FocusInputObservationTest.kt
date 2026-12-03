@@ -6,6 +6,43 @@ import org.junit.Test
 class FocusInputObservationTest {
     private val editor = FocusInputObservation.Editor("example.editor", 4, 1)
 
+    @Test fun imeActionBelongsToItsFieldNotAnotherEditorInTheSameApp() {
+        val state = FocusInputObservation()
+        val token = state.replaceAdapter()
+        val search = editor.copy(imeOptions = 3)
+        val searchId = "example.editor:id/query"
+        val messageId = "example.editor:id/message"
+        val names = mapOf(4 to searchId, 5 to messageId)
+        state.start(token, search, 0, 0)
+        assertEquals(search, state.editorFor(editor.packageName, searchId) { _, id -> names[id] })
+        // The node changed before the new startInput callback: old SEARCH cannot authorize it.
+        assertNull(state.editorFor(editor.packageName, messageId) { _, id -> names[id] })
+        assertNull(state.editorFor("another.editor", searchId) { _, id -> names[id] })
+        state.start(token, editor.copy(fieldId = 5, imeOptions = 4), 0, 0)
+        assertEquals(4, state.editorFor(editor.packageName, messageId) { _, id -> names[id] }!!.imeOptions)
+        assertNull(state.editorFor(editor.packageName, searchId) { _, id -> names[id] })
+    }
+
+    @Test fun editorReplacementDuringResourceLookupDoesNotReturnOldImeAction() {
+        val state = FocusInputObservation()
+        val token = state.replaceAdapter()
+        state.start(token, editor.copy(imeOptions = 3), 0, 0)
+        assertNull(state.editorFor(editor.packageName, "example.editor:id/query") { _, _ ->
+            state.start(token, editor.copy(imeOptions = 4), 0, 0)
+            "example.editor:id/query"
+        })
+    }
+
+    @Test fun caretMovementDoesNotDiscardTheSameEditorsImeAction() {
+        val state = FocusInputObservation()
+        val token = state.replaceAdapter()
+        state.start(token, editor.copy(imeOptions = 3), 0, 0)
+        assertEquals(3, state.editorFor(editor.packageName, "example.editor:id/query") { _, _ ->
+            state.selection(token, 1, 1, -1, -1)
+            "example.editor:id/query"
+        }!!.imeOptions)
+    }
+
     @Test fun restartRetiresEvenIdenticalEditorAndSelection() {
         val state = FocusInputObservation()
         val token = state.replaceAdapter()

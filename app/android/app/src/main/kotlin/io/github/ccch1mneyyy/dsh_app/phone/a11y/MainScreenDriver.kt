@@ -771,9 +771,13 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val target = info(screenId, el)
             if (!el.editable) return target
             val node = cap.native(found.ref) ?: return target
-            val editor = service.focusInputObservation.snapshot()?.editor
-            val imeSearch = node.isFocused && editor?.packageName == el.packageName &&
-                editor != null && editor.imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEARCH
+            val editor = if (node.isFocused) service.focusInputObservation.editorFor(el.packageName,
+                node.viewIdResourceName) { pkg, field ->
+                try { service.packageManager.getResourcesForApplication(pkg).getResourceName(field) }
+                catch (_: Exception) { null }
+            } else null
+            val imeSearch = editor != null &&
+                editor.imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEARCH
             target.copy(isSearchField = SafetyRules.isSearchInput(node.hintText?.toString(),
                 node.contentDescription?.toString(), node.viewIdResourceName, node.className?.toString(), imeSearch))
         } finally { cap.recycle() }
