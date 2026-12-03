@@ -60,6 +60,7 @@ class PhoneInterpreterTest {
         var observeWaitEvents: Long? = 0
         var dispatchTreeNodes: Long? = null
         var waitEvents: Long? = null
+        var unsettledActions = emptySet<Int>()
         val actions = mutableListOf<PlanAction>()
         val targets = mutableListOf<Int?>()
         val references = mutableMapOf(current.snapshot.id to current)
@@ -107,11 +108,12 @@ class PhoneInterpreterTest {
             awaits++
             if (awaits == interruptAwaitAt) interrupt()
             val check = wait.condition?.invoke(current)
-            val delay = if (check == ConditionCheck.Pending) wait.timeoutMs ?: 20 else 5L
+            val unsettled = check == null && actions.size in unsettledActions
+            val delay = if (check == ConditionCheck.Pending || unsettled) wait.timeoutMs ?: 20 else 5L
             val waited = minOf(delay, wait.remainingMs())
             now += waited
             return RuntimeDispatch(frame = current, waitMs = waited,
-                waitedFor = if (check == ConditionCheck.Pending) WaitedFor.TIMEOUT
+                waitedFor = if (check == ConditionCheck.Pending || unsettled) WaitedFor.TIMEOUT
                     else if (check != null) WaitedFor.EXPECT else WaitedFor.STABLE,
                 waitEventCount = waitEvents, treeNodeVisits = dispatchTreeNodes)
         }
@@ -729,6 +731,28 @@ class PhoneInterpreterTest {
         assertTrue((retained.conditions.first() as PlanCondition.Exists).selector is PlanSelector.Literal)
         assertEquals(PlanCondition.App("another.app"), retained.conditions.last())
         assertEquals("example.app", result.steps.single().packageAfter)
+    }
+
+    @Test fun anUnsettledCompleteFrameCanSupplyTheNextTarget() = continueAfterSettlingTimeout(complete = true)
+
+    @Test fun anUnsettledPartialFrameCanSupplyTheNextTarget() = continueAfterSettlingTimeout(complete = false)
+
+    private fun continueAfterSettlingTimeout(complete: Boolean) {
+        val next = frame("s2", complete = complete, nodes = listOf(button("finish")))
+        val done = frame("s3", nodes = listOf(button("done")))
+        val host = Host(frame()).apply {
+            unsettledActions = setOf(1)
+            nextFrames += next
+            nextFrames += done
+        }
+        val result = execute(host, tap(), tap("finish"))
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(2, host.actions.size)
+        assertEquals(1, host.observes)
+        assertEquals(listOf(WaitedFor.TIMEOUT, WaitedFor.STABLE), result.steps.map { it.waitedFor })
+        assertTrue(result.steps.all { it.completed })
+        assertEquals("finish", result.steps.last().resolved!!.text)
+        assertEquals(done.snapshot.text, result.screen)
     }
 
     @Test fun anUnmetSecondExpectationPreventsTheThirdDispatch() {

@@ -54,6 +54,9 @@ class PhoneRuntimeCoreTest {
             var packageName = "sample.app"
             var available = true
             var reads = 0
+            var observeCalls = 0
+            var completeRead = true
+            var settleTimedOut = false
             var baselineCalls = 0
             var afterBaseline: () -> Unit = {}
             var counter = 0
@@ -103,7 +106,7 @@ class PhoneRuntimeCoreTest {
                 val formatted = ocr?.appendTo(native) ?: native
                 val snapshot = ScreenSnapshot(id, formatted.text, "Sample", packageName,
                     secure = secureRead, hidden = hiddenRead, readPackages = setOf(packageName) + additionalReadPackages)
-                return RuntimeFrame(snapshot, formatted, formatted.elements.map { it.observationKey }, true,
+                return RuntimeFrame(snapshot, formatted, formatted.elements.map { it.observationKey }, completeRead,
                     hasSecretFields = formatted.elements.any { it.password || it.secret }, treeNodeVisits = count)
             }
             private fun publish(): ScreenSnapshot {
@@ -117,6 +120,7 @@ class PhoneRuntimeCoreTest {
                 return frame
             }
             override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
+                observeCalls++
                 beforeObserve()
                 return if (available) publish() else ScreenSnapshot("${screen.prefix}0", "screen unavailable", null, null)
             }
@@ -130,7 +134,7 @@ class PhoneRuntimeCoreTest {
                 time.addAndGet(ms)
                 scope.recordEvents(2)
                 when (val check = scope.request.condition?.invoke(checkNotNull(latest))) {
-                    null -> scope.record(ms, WaitedFor.STABLE)
+                    null -> scope.record(ms, if (settleTimedOut) WaitedFor.TIMEOUT else WaitedFor.STABLE)
                     ConditionCheck.Met -> scope.record(ms, WaitedFor.EXPECT)
                     ConditionCheck.Pending -> scope.record(ms, WaitedFor.TIMEOUT)
                     is ConditionCheck.Ambiguous -> scope.record(ms, WaitedFor.EXPECT, check.candidates)
@@ -256,6 +260,52 @@ class PhoneRuntimeCoreTest {
 
     private fun tap(text: String, vararg extra: Pair<String, Any?>) = mapOf("do" to "tap", "on" to mapOf("text" to text)) + extra
     private fun steps(result: Map<*, *>) = (result["steps"] as List<*>).map { it as Map<*, *> }
+
+    @Test fun unsettledStepReplayCounts() {
+        val results = mutableListOf<Pair<String, String?>>()
+        for (screen in PhoneScreen.entries) {
+            for (scenario in listOf("complete", "partial", "explicit_expect", "stable")) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                assertFalse(f.core.call("screen", mapOf("background" to (screen == PhoneScreen.BACKGROUND),
+                    "image" to false)).isError)
+                f.afterAction = {
+                    val first = f.actions.size == 1
+                    driver.nodes = listOf(button(if (first) "下一步" else "完成"))
+                    driver.settleTimedOut = first && scenario != "stable"
+                    driver.completeRead = !first || scenario != "partial"
+                }
+                val first = if (scenario == "explicit_expect") tap("继续",
+                    "expect" to mapOf("exists" to mapOf("text" to "尚未出现"))) else tap("继续")
+                val result = f.runOn(screen, first, tap("下一步"))
+                val plan = checkNotNull(f.lastOutput!!.nativePlanResult)
+                val output = f.lastOutput!!.text
+                val expectedStop = scenario == "explicit_expect"
+                val expectedHint = !expectedStop && scenario != "stable"
+                val row = linkedMapOf<String, Any?>(
+                    "screen" to screen.name, "scenario" to scenario, "outcome" to result["outcome"],
+                    "run_stops" to if (plan.outcome == PlanOutcome.DONE) 0 else 1,
+                    "fixture_reads" to driver.reads, "observe_calls" to driver.observeCalls,
+                    "fixture_actions" to f.actions.size, "extra_reads" to driver.reads - driver.observeCalls - f.actions.size,
+                    "confirmations" to f.prompts.size, "fake_wait_ms" to plan.steps.sumOf { it.waitMs ?: 0 },
+                    "fake_elapsed_ms" to f.time.get() - 1000,
+                    "hint_visible" to output.contains("屏幕还在变化"), "scripted_tool_requests" to 2,
+                    "model_requests" to null, "device_elapsed_ms" to null)
+                println("R1_SETTLE " + Json.write(row))
+                val problem = when {
+                    plan.outcome != if (expectedStop) PlanOutcome.EXPECT_FAILED else PlanOutcome.DONE -> "unexpected outcome"
+                    f.actions.size != if (expectedStop) 1 else 2 -> "unexpected actions"
+                    output.contains("屏幕还在变化") != expectedHint -> "missing or spurious visible hint"
+                    driver.observeCalls != 2 -> "returned frame caused another observation"
+                    driver.reads != driver.observeCalls + f.actions.size -> "unexpected additional read"
+                    !expectedStop && !plan.screen.orEmpty().contains("完成") -> "final returned frame missing"
+                    !expectedStop && plan.steps.last().resolved?.text != "下一步" -> "next target not selected from returned frame"
+                    else -> null
+                }
+                results += "${screen.name}/$scenario" to problem
+            }
+        }
+        assertTrue(results.toString(), results.all { it.second == null })
+    }
 
     @Test fun textOnlyScreenReplayCounts() {
         val results = mutableListOf<Pair<String, String?>>()
