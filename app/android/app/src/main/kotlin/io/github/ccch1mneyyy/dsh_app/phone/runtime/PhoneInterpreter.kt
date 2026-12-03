@@ -3,6 +3,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.runtime
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ElementKind
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillSelectorProjection
+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources
 
 /** Sequential execution only; physical actions and their authorization stay in the host. */
 internal class PhoneInterpreter(
@@ -176,6 +177,7 @@ internal class PhoneInterpreter(
                     (action is PlanAction.Tap || action is PlanAction.Type) && PhoneSkillSelectorProjection.mayBeClipped(it)
                 }
                 var projectionConflicts = emptyList<Int>()
+                var clippedSources = emptyList<PhoneSkillClippedSources.Fact>()
                 val wait = RuntimeWait(remainingMs, step.timeoutMs,
                     condition?.let { expected -> { current: RuntimeFrame ->
                         rememberOcr(current)
@@ -186,6 +188,8 @@ internal class PhoneInterpreter(
                         rememberOcr(fresh)
                         if (projectedTarget != null && target != null)
                             projectionConflicts = PhoneSkillSelectorProjection.observe(projectedTarget, target, fresh)
+                        if (projectedTarget != null && target != null)
+                            clippedSources = PhoneSkillClippedSources.observe(projectedTarget, target, fresh)
                         expectMetAtDispatch = dispatchExpectation?.let { expected -> fresh?.let { current ->
                             when {
                                 RuntimeConditions.check(expected, current, before, selectorFrames, knownOcrSelectors) == ConditionCheck.Met -> true
@@ -247,7 +251,7 @@ internal class PhoneInterpreter(
                 results[results.lastIndex] = results.last().copy(
                     packageAfter = frame.takeIf { frameCurrent }?.snapshot?.packageName,
                     satisfiedExpect = step.expect, satisfiedUntil = (action as? PlanAction.Wait)?.until,
-                    expectMetAtDispatch = expectMetAtDispatch, projectionConflicts = projectionConflicts)
+                    expectMetAtDispatch = expectMetAtDispatch, projectionConflicts = projectionConflicts, clippedSources = clippedSources)
                 checkpoint()
             } catch (error: InterruptedException) {
                 if (legacy) throw error

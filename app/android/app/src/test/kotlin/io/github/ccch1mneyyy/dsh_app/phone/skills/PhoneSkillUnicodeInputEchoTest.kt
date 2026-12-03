@@ -231,12 +231,26 @@ class PhoneSkillUnicodeInputEchoTest {
         }
     }
 
-    private fun transformedBeforeDisplayClipping(value: String, displayed: String) {
+    private fun clippedSources(element: ScreenElement): List<PhoneSkillClippedSources.Fact> {
+        val budget = PhoneSkillClippedSources.Budget()
+        return listOfNotNull(element.unclippedLabel?.let {
+            PhoneSkillClippedSources.capture(element.label, it, ScreenFormat.LABEL_CAP, budget)
+        }, element.unclippedDescription?.let {
+            PhoneSkillClippedSources.capture(checkNotNull(element.description), it, ScreenFormat.FULL_CAP, budget)
+        })
+    }
+
+    private fun transformedBeforeDisplayClipping(value: String, displayed: String, witnesses: Boolean = false) {
         val (bound, element) = displayedEcho(displayed)
         assertEquals(ScreenFormat.LABEL_CAP, element.label.length)
         assertEquals(ScreenFormat.FULL_CAP, checkNotNull(element.description).length)
         val target = bound.copy(desc = element.description)
-        for (calls in listOf(listOf(typed(value), tap(target)), listOf(tap(target), typed(value)))) {
+        val facts = if (witnesses) checkNotNull(PhoneSkillClippedSources.decode(
+            PhoneSkillClippedSources.encode(clippedSources(element)))) else emptyList()
+        fun observedTap(expect: Map<String, Any?> = done) = tap(target, expect).let { call ->
+            call.copy(result = call.result.copy(steps = call.result.steps.map { it.copy(clippedSources = facts) }))
+        }
+        for (calls in listOf(listOf(typed(value), observedTap()), listOf(observedTap(), typed(value)))) {
             for (legacy in listOf(false, true)) {
                 val script = ready(calls, legacy)
                 val plan = script.bind(script.parameters.associate { it.name to "replacement" })
@@ -251,7 +265,7 @@ class PhoneSkillUnicodeInputEchoTest {
         for (echo in listOf(element.label, checkNotNull(element.description))) {
             for (legacy in listOf(false, true)) {
                 assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL),
-                    compile(listOf(typed(value), tap(status, equals(otherInput, echo))), legacy))
+                    compile(listOf(typed(value), observedTap(equals(otherInput, echo))), legacy))
             }
         }
     }
@@ -263,7 +277,22 @@ class PhoneSkillUnicodeInputEchoTest {
 
     @Test fun aPrefixBeforeDisplayClippingRemainsPrivateInBothCompilers() {
         val value = "account-" + "x".repeat(350)
-        transformedBeforeDisplayClipping(value, "Saved $value")
+        transformedBeforeDisplayClipping(value, "Saved $value", witnesses = true)
+    }
+
+    @Test fun aSharedVisibleCharacterDoesNotBecomeAnInputEchoWithoutACompleteSuffixMatch() {
+        val value = "account-" + "x".repeat(350)
+        val (bound, element) = displayedEcho("P".repeat(58) + "a completely unrelated account result ".repeat(20))
+        val target = bound.copy(desc = element.description)
+        val observed = tap(target).let { call -> call.copy(result = call.result.copy(steps = call.result.steps.map {
+            it.copy(clippedSources = clippedSources(element))
+        })) }
+        for (legacy in listOf(false, true)) {
+            val script = ready(listOf(typed(value), observed), legacy)
+            val plan = script.bind(script.parameters.associate { it.name to "replacement" })
+            assertEquals(target, (plan.steps.last().action as PlanAction.Tap).on)
+        }
+        transformedBeforeDisplayClipping(value, "P".repeat(58) + value, witnesses = true)
     }
 
     @Test fun clippedDisplayConditionsStillRequireExactInputIdentity() {
