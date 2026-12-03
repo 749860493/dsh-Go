@@ -41,7 +41,7 @@ internal class Actuator(private val service: AccessibilityService, private val o
 
     enum class Via { NODE, ANCESTOR, GESTURE }
 
-    class Outcome(val accepted: Boolean, val via: Via?)
+    class Outcome(val accepted: Boolean, val via: Via?, val attempted: Boolean = false)
 
     fun close() { gestureThread.quitSafely() }
 
@@ -55,7 +55,7 @@ internal class Actuator(private val service: AccessibilityService, private val o
         if (able(node)) {
             if (!allowed(node) || deadline?.permits() == false) return Outcome(false, null)
             val ok = node.performAction(action)
-            return Outcome(ok, if (ok) Via.NODE else null)
+            return Outcome(ok, if (ok) Via.NODE else null, attempted = true)
         }
         // A text inside a clickable row: a finger there would hit the row.
         val rect = Rect()
@@ -66,18 +66,20 @@ internal class Actuator(private val service: AccessibilityService, private val o
             if (able(parent) && rect.contains(bounds.centerX, bounds.centerY)) {
                 if (!allowed(parent) || deadline?.permits() == false) return Outcome(false, null)
                 val ok = parent.performAction(action)
-                return Outcome(ok, if (ok) Via.ANCESTOR else null)
+                return Outcome(ok, if (ok) Via.ANCESTOR else null, attempted = true)
             }
             parent = parent.parent
             depth++
         }
+        if (!node.isEnabled) return Outcome(false, null)
         val point = visiblePoint(bounds, screen) ?: return Outcome(false, null)
+        var attempted = false
         val ok = tap(point.first, point.second, long, start = { send ->
-            allowed(null) && deadline?.permits() != false && send()
+            allowed(null) && deadline?.permits() != false && run { attempted = true; send() }
         })
         // Ordinary fallback keeps await's throw-and-clear interruption contract.
         if (Thread.interrupted()) throw InterruptedException()
-        return Outcome(ok, if (ok) Via.GESTURE else null)
+        return Outcome(ok, if (ok) Via.GESTURE else null, attempted)
     }
 
     /** A point of [bounds] that is on screen, preferring the centre. */
@@ -156,7 +158,7 @@ internal class Actuator(private val service: AccessibilityService, private val o
             if (action != null) {
                 if (!allowed() || deadline?.permits() == false) return Outcome(false, null)
                 val ok = node.performAction(action)
-                return Outcome(ok, if (ok) Via.NODE else null)
+                return Outcome(ok, if (ok) Via.NODE else null, attempted = true)
             }
         }
         // Keep clear of the status bar and the gesture-navigation strip at the bottom.
@@ -166,7 +168,10 @@ internal class Actuator(private val service: AccessibilityService, private val o
         val cy = area.centerY
         val dy = area.height * 3 / 10
         val dx = area.width * 3 / 10
-        val start: (() -> Boolean) -> Boolean = { send -> allowed() && deadline?.permits() != false && send() }
+        var attempted = false
+        val start: (() -> Boolean) -> Boolean = { send ->
+            allowed() && deadline?.permits() != false && run { attempted = true; send() }
+        }
         val ok = when (direction) {
             // DOWN = show what is below: the finger moves up.
             PhoneAction.Direction.DOWN -> swipe(cx, cy + dy, cx, cy - dy, start = start)
@@ -175,7 +180,7 @@ internal class Actuator(private val service: AccessibilityService, private val o
             PhoneAction.Direction.LEFT -> swipe(cx - dx, cy, cx + dx, cy, start = start)
         }
         if (Thread.interrupted()) throw InterruptedException()
-        return Outcome(ok, if (ok) Via.GESTURE else null)
+        return Outcome(ok, if (ok) Via.GESTURE else null, attempted)
     }
 
     private fun scrollAction(bits: Int, horizontal: Boolean, direction: PhoneAction.Direction): Int? = when (direction) {

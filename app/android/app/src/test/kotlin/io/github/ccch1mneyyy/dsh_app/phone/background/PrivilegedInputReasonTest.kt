@@ -5,6 +5,22 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PrivilegedInputReasonTest {
+    @Test fun refusalBeforeDispatchExplicitlyAllowsAnotherAttempt() {
+        val reason = Reasons.of("inputNotDispatched")
+        assertTrue(reason, reason.contains("没有发出"))
+        assertTrue(reason, reason.contains("重试"))
+        assertFalse(reason, reason.contains("可能"))
+    }
+
+    @Test fun nativeTargetFailuresDescribeTheTargetInsteadOfAnUnavailableService() {
+        for (code in listOf("targetChanged", "targetUnavailable")) {
+            val reason = Reasons.of(code)
+            assertTrue(reason, reason.contains("目标"))
+            assertTrue(reason, reason.contains("重新"))
+            assertFalse(reason, reason.contains("不打扰模式暂不可用"))
+        }
+    }
+
     // InputManager answers false for a dispatch timeout too, after the event may have landed (#288).
     @Test fun anUnconfirmedInputIsNotCalledRejected() {
         val reason = Reasons.of("inputRejected")

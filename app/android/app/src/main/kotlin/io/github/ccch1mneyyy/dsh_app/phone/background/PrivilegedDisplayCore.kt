@@ -2023,16 +2023,16 @@ class PrivilegedDisplayCore internal constructor(
         val dir = request.getString(Proto.DIR) ?: "down"
         val bounds = if (request.containsKey(Proto.ELEMENT)) {
             val target = resolveElement(pkg, request, onRead = onRead)
-            if (target.flags and Proto.FLAG_SCROLLABLE == 0) throw Fault("inputRejected")
+            if (target.flags and Proto.FLAG_SCROLLABLE == 0) throw Fault("inputNotDispatched")
             Rect(target.bounds).also {
-                if (!it.intersect(0, 0, width, height)) throw Fault("inputRejected")
+                if (!it.intersect(0, 0, width, height)) throw Fault("inputNotDispatched")
             }
         } else null
         val cx = bounds?.centerX() ?: (width / 2)
         val cy = bounds?.centerY() ?: (height / 2)
         val span = if (bounds == null) (if (dir == "left" || dir == "right") width else height) / 3 else
             (if (dir == "left" || dir == "right") bounds.width() else bounds.height()) / 3
-        if (bounds != null && span < 1) throw Fault("inputRejected")
+        if (bounds != null && span < 1) throw Fault("inputNotDispatched")
         val p = when (dir) {
             "up" -> intArrayOf(cx, cy - span, cx, cy + span)
             "down" -> intArrayOf(cx, cy + span, cx, cy - span)
@@ -2050,7 +2050,7 @@ class PrivilegedDisplayCore internal constructor(
             val lastX = SwipeGeometry.coordinate(p[0], p[2], steps - 1, steps)
             val lastY = SwipeGeometry.coordinate(p[1], p[3], steps - 1, steps)
             if (maxOf(kotlin.math.abs(lastX - p[0]), kotlin.math.abs(lastY - p[1])) <= slop)
-                throw Fault("inputRejected")
+                throw Fault("inputNotDispatched")
         }
         requireShown(pkg, null)
         injectSwipe(p[0], p[1], p[2], p[3], duration, actionDeadline)

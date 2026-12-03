@@ -70,9 +70,8 @@ class ReadBackMismatchTest {
         assertEquals("已在「formula」输入，回读一致。", typedNote("formula", ReadBackMatch.SAME))
     }
 
-    @Test fun textThatWillBeSubmittedMustKeepItsSpacing() {
+    @Test fun textThatWillBeSubmittedKeepsWordAndLineBoundaries() {
         assertEquals(ReadBackMatch.DIFFERENT, readBackMatch("newyork", "new york", ignoreSpaces = false))
-        assertEquals(ReadBackMatch.DIFFERENT, readBackMatch("new  york", "new york", ignoreSpaces = false))
         assertEquals(ReadBackMatch.FORMATTED, readBackMatch("newyork", "new york", ignoreSpaces = true))
         // Display formatting and invisible marks still match when submitting.
         assertEquals(ReadBackMatch.FORMATTED, readBackMatch("１２×３", "12*3", ignoreSpaces = false))
@@ -83,6 +82,14 @@ class ReadBackMismatchTest {
         assertEquals(ReadBackMatch.DIFFERENT, readBackMatch("new york", "new\nyork", ignoreSpaces = false))
         assertEquals(ReadBackMatch.FORMATTED, readBackMatch("new\r\nyork", "new\nyork", ignoreSpaces = false))
         assertEquals(ReadBackMatch.DIFFERENT, readBackMatch("👩💻", "👩‍💻", ignoreSpaces = false))
+    }
+
+    @Test fun submittedTextToleratesPaddingAndRepeatedHorizontalWhitespace() {
+        for (value in listOf("  new york  ", "new  york", "new\t\tyork", "\u00A0new\u00A0\u00A0york\u00A0")) {
+            assertEquals(value, ReadBackMatch.FORMATTED, readBackMatch(value, "new york", ignoreSpaces = false))
+        }
+        assertEquals(ReadBackMatch.FORMATTED, readBackMatch(" １２×３ ", "12*3", ignoreSpaces = false))
+        assertEquals(ReadBackMatch.DIFFERENT, readBackMatch(" 12*4 ", "12*3", ignoreSpaces = false))
     }
 
     @Test fun readBackMatchToleratesFormattingOnly() {

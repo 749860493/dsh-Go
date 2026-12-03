@@ -316,6 +316,12 @@ object Reasons {
         "inputApiUnavailable" -> "此系统没有可用的后台屏输入接口，无法点按或输入"
         // l10n:keep privileged protocol
         "inputRejected" -> "未能确认后台屏输入结果；动作可能已发出，请重新观察，不要重复动作"
+        // l10n:keep agent screen result
+        "inputNotDispatched" -> "没有发出后台屏输入，可以按新屏幕重新选择后重试"
+        // l10n:keep agent screen result
+        "targetChanged" -> "后台屏目标已变化，没有继续操作；请按新屏幕重新选择"
+        // l10n:keep agent screen result
+        "targetUnavailable" -> "当前无法读取后台屏目标；请重新读屏后再操作"
         // l10n:keep privileged protocol
         "screenshotFailed" -> "未取得后台屏画面，可重新观察；不要重放已派发的动作"
         // l10n:keep privileged protocol

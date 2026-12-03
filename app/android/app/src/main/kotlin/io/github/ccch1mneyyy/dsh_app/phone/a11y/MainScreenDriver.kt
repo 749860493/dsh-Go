@@ -1101,13 +1101,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val r = res as? Resolved ?: return res as ActionResult
         try {
             refuseWrite(r, nativeSecret = r.node.isPassword || r.node.isEditable && isSecretField(r.node))?.let { return it }
-            if (r.el.kind == ElementKind.LIST) {
+            if (r.el.kind == ElementKind.LIST && !(if (a.long) r.node.isLongClickable else r.node.isClickable)) {
                 // l10n:keep agent screen result
                 return ActionResult(false, "[${a.elementId}] 是列表本身，不能点。看更多用 scroll，整理全部条目用 collect。")
-            }
-            if (!r.node.isEnabled) {
-                // l10n:keep agent screen result
-                return ActionResult(false, "目标 [${a.elementId}] 当前不可用，没有发起点击；请重新查看屏幕。")
             }
             val sources = r.cap.windows.mapNotNull { it.packageName }.toSet()
             refuseHalted { allowed() && actionSourcesAllowed(sources) }?.let { return it }
@@ -1134,6 +1130,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 admitted
             }
             val what = short(r.el.label.ifEmpty { r.el.role })
+            if (!out.accepted && !out.attempted && !deadline.blocked) {
+                // l10n:keep agent screen result
+                return ActionResult(false, "没有发出这次${if (a.long) "长按" else "点击"}「$what」，可以按新屏幕重新选择后重试。",
+                    toSnapshot(publish(r.cap, false)))
+            }
             // l10n:keep agent screen result
             if (!out.accepted) return after(before, r.snap, gen,
                 "系统未确认这次${if (a.long) "长按" else "点击"}「$what」完成，可能已有部分效果；请先核对新屏幕，不要直接重试。", ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
@@ -1164,7 +1165,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 return after(before, r.snap, gen,
                     "输入未获系统确认，输入、焦点或点击可能已产生部分效果；请先核对新屏幕，不要重复输入。", ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
             }
-            // Text that will be submitted must keep its spacing; display formatting is still fine.
+            // Preserve word and line boundaries when submitting, while tolerating display spacing.
             val got = readBack(r.node, a.text, gen, ignoreSpaces = !a.submit)
             // l10n:keep agent screen result
             val name = short(r.el.label.ifEmpty { "输入框" })
@@ -1953,8 +1954,8 @@ internal enum class ReadBackMatch { SAME, FORMATTED, EMPTY, DIFFERENT, UNKNOWN }
 
 /**
  * How a `type` read-back compares with the requested text; null means the node could not be
- * refreshed. [ignoreSpaces] only when nothing will be submitted: an app that dropped or added
- * spaces changed what a search or message would send.
+ * refreshed. Submitted text keeps word and line boundaries, but padding and repeated spaces
+ * do not make an otherwise matching read-back fail.
  */
 internal fun readBackMatch(got: String?, expected: String, ignoreSpaces: Boolean = true): ReadBackMatch = when {
     got == null -> ReadBackMatch.UNKNOWN
@@ -1972,7 +1973,8 @@ private fun typedForm(s: String, ignoreSpaces: Boolean): String = buildString {
         if (c.isWhitespace()) {
             if (ignoreSpaces || (c == '\r' && s.getOrNull(i + 1) == '\n')) continue
             // Before a submit a line break turned into a space is a different message.
-            append(if (c == '\n' || c == '\r' || c == ' ' || c == ' ') '\n' else ' ')
+            val space = if (c == '\n' || c == '\r' || c == ' ' || c == ' ') '\n' else ' '
+            if (isNotEmpty() && last() != space) append(space)
             continue
         }
         append(when (c) {
@@ -1983,7 +1985,7 @@ private fun typedForm(s: String, ignoreSpaces: Boolean): String = buildString {
             else -> c
         })
     }
-}
+}.trim()
 
 /** What `type` says before any submit, for a read-back that did not contradict the text. */
 internal fun typedNote(name: String, match: ReadBackMatch): String = when (match) {
