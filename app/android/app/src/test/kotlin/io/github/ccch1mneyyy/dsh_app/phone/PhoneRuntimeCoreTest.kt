@@ -250,6 +250,44 @@ class PhoneRuntimeCoreTest {
     private fun tap(text: String, vararg extra: Pair<String, Any?>) = mapOf("do" to "tap", "on" to mapOf("text" to text)) + extra
     private fun steps(result: Map<*, *>) = (result["steps"] as List<*>).map { it as Map<*, *> }
 
+    @Test fun textOnlyScreenReplayCounts() {
+        val results = mutableListOf<Pair<String, String?>>()
+        for (screen in PhoneScreen.entries) for (screenshotRefused in listOf(false, true)) {
+            for (scenario in listOf("ordinary", "password_neighbor", "secret_locked", "secret_unlocked", "collect")) Fixture().use { f ->
+                val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+                driver.secureRead = screenshotRefused
+                driver.secureCollect = screenshotRefused
+                if (scenario != "ordinary" && scenario != "collect")
+                    driver.nodes = listOf(button("继续"), input(secret = true))
+                if (scenario == "secret_unlocked") f.policies = f.policies.copy(unlocks = PhoneUnlocks(secretFields = true))
+                if (scenario == "collect") driver.nodes = listOf(UiNode(ref = 5,
+                    className = "androidx.recyclerview.widget.RecyclerView", scrollable = true, bounds = bounds,
+                    children = listOf(button("条目"))))
+                val read = f.core.call(PhoneToolCatalog.SCREEN,
+                    mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to true))
+                val initialCaptures = driver.reads
+                val action = when (scenario) {
+                    "collect" -> mapOf("do" to "collect", "on" to mapOf("role" to "列表"), "max_pages" to 1)
+                    "secret_locked", "secret_unlocked" -> tap("密码")
+                    else -> tap("继续")
+                }
+                val result = f.runOn(screen, action)
+                val outcome = result["outcome"] as? String
+                val expected = if (scenario == "secret_locked") "sensitive" else "done"
+                results += "$screen/$screenshotRefused/$scenario" to if (outcome == expected) null else outcome ?: "missing"
+                println("G2_TEXT_ONLY " + Json.write(linkedMapOf(
+                    "screen" to screen.name, "screenshot_refused" to screenshotRefused, "case" to scenario,
+                    "outcome" to outcome, "read_refusals" to if (read.isError) 1 else 0,
+                    "run_stops" to if (outcome == "done") 0 else 1, "captures" to driver.reads,
+                    "initial_captures" to initialCaptures, "run_captures" to driver.reads - initialCaptures,
+                    "actions" to f.actions.size, "collections" to driver.collectRequests.size,
+                    "confirmations" to f.prompts.size, "clock_ms" to f.time.get() - 1000,
+                    "scripted_tool_requests" to 2, "model_requests" to null, "device_elapsed_ms" to null)))
+            }
+        }
+        assertEquals(emptyList<Pair<String, String?>>(), results.filter { it.second != null })
+    }
+
     @Test fun screenshotRefusalKeepsTreeReadAndOrdinaryPlanUsable() {
         for (screen in PhoneScreen.entries) for (screenshotRefused in listOf(false, true)) Fixture().use { f ->
             val driver = if (screen == PhoneScreen.MAIN) f.main else f.background

@@ -923,6 +923,10 @@ class BackgroundDisplay internal constructor(
             // l10n:keep agent screen protocol
             text += "\n（本页含敏感输入或控件树未完整读取，已省略截图；可继续使用已脱敏的文字信息）"
         }
+        if (response.getBoolean(Proto.IMAGE_UNAVAILABLE)) {
+            // l10n:keep agent screen protocol
+            text += "\n提示：本次未取得可用截图，只有文字；不能使用 tap_xy 或 OCR。"
+        }
         previousLabels = elements.map { it.label }.filter { it.isNotEmpty() }.toSet()
         val image = if (response.getBoolean(Proto.IMAGE_OMITTED)) null else response.getByteArray("imageBytes")
         val coordinate = if (coordinatesAllowed && image != null && coordinateSupported) BackgroundCoordinateImage.Receipt.parse(
