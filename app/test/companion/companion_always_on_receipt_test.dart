@@ -210,12 +210,12 @@ void main() {
       final keep = container.listen(companionAlwaysOnOwnerProvider, (_, _) {});
       final owner = container.read(companionAlwaysOnOwnerProvider);
       final agent = container.read(companionAgentProvider);
-      Future<void> screen(bool interactive) async {
+      Future<void> screen(bool? interactive) async {
         await messenger.handlePlatformMessage(
           overlayChannel.name,
           const StandardMethodCodec().encodeMethodCall(
             // Android keeps the window attached while the screen is paused.
-            MethodCall('status', {'showing': true, 'interactive': interactive}),
+            MethodCall('status', {'showing': true, 'interactive': ?interactive}),
           ),
           (_) {},
         );
@@ -238,6 +238,8 @@ void main() {
         await warming.future.timeout(const Duration(seconds: 5));
         if (!preparing) await accepted.future.timeout(const Duration(seconds: 5));
         final stops = voiceCalls.where((call) => call.method == 'stop').length;
+        await screen(null); // An older native host has no screen-state field.
+        expect(voiceCalls.where((call) => call.method == 'stop'), hasLength(stops));
         await screen(false);
         expect(container.read(petOverlayProvider).showing, isTrue);
         expect(
