@@ -14,7 +14,7 @@ class SafetyGateTest {
                 (gate.checkWrite(WriteKind.TAP, target, pkg, null) as SafetyGate.Verdict.Refuse).rule
             assertEquals("deny-list", rule("com.icbc"))
             assertEquals("own-app", rule(SafetyRules.OWN_PACKAGE))
-            assertEquals("system-page", rule("com.android.settings"))
+            assertEquals("system-page", rule("com.android.packageinstaller"))
             assertEquals("secret-field", rule("example.app", target(password = true)))
             assertEquals("secret-field", rule("example.app", target(secret = true)))
             assertEquals("deny-list", gate.checkRead("com.icbc", null)?.rule)
@@ -32,8 +32,8 @@ class SafetyGateTest {
             fun refused(v: SafetyGate.Verdict) = (v as? SafetyGate.Verdict.Refuse)?.rule
 
             // System pages: through once lifted (asked like any app in ASK, straight in ALWAYS).
-            assertNull(refused(verdict(PhoneUnlocks(systemPages = true), "com.android.settings")))
-            assertNull(refused(verdict(PhoneUnlocks(systemPages = true), "com.android.systemui")))
+            assertNull(refused(verdict(PhoneUnlocks(systemPages = true), "com.android.packageinstaller")))
+            assertNull(refused(verdict(PhoneUnlocks(systemPages = true), "com.android.permissioncontroller")))
             assertEquals("secret-field", refused(verdict(PhoneUnlocks(systemPages = true), "example.app", target(password = true))))
             assertEquals("own-app", refused(verdict(PhoneUnlocks(systemPages = true), SafetyRules.OWN_PACKAGE)))
 
@@ -41,7 +41,7 @@ class SafetyGateTest {
             for (t in listOf(target(password = true), target(secret = true))) {
                 assertNull(refused(verdict(PhoneUnlocks(secretFields = true), "example.app", t)))
             }
-            assertEquals("system-page", refused(verdict(PhoneUnlocks(secretFields = true), "com.android.settings")))
+            assertEquals("system-page", refused(verdict(PhoneUnlocks(secretFields = true), "com.android.packageinstaller")))
 
             // DSH Go itself: read, open, write, and its screens come back whole.
             val own = gate(PhoneUnlocks(ownApp = true))
@@ -50,13 +50,13 @@ class SafetyGateTest {
             assertNull(own.checkOpen(SafetyRules.OWN_PACKAGE, null))
             val screen = ScreenSnapshot("s1", "对话列表", "DSH Go", SafetyRules.OWN_PACKAGE)
             assertSame(screen, own.filterScreen(screen))
-            assertEquals("system-page", refused(own.checkWrite(WriteKind.TAP, target(), "com.android.settings", null)))
+            assertEquals("system-page", refused(own.checkWrite(WriteKind.TAP, target(), "com.android.packageinstaller", null)))
 
             // The 不碰 list is the person's own list, not one of these: it still refuses.
             assertEquals("deny-list", refused(verdict(all, "com.icbc")))
             assertEquals("deny-list", gate(all).checkRead("com.icbc", null)?.rule)
             if (mode == ConfirmMode.ALWAYS) {
-                assertSame(SafetyGate.Verdict.Allow, verdict(all, "com.android.settings"))
+                assertSame(SafetyGate.Verdict.Allow, verdict(all, "com.android.packageinstaller"))
                 assertSame(SafetyGate.Verdict.Allow, verdict(all, "example.app", target(password = true)))
             }
         }
@@ -176,7 +176,7 @@ class SafetyGateTest {
         assertSame(SafetyGate.Verdict.Allow, gate.checkWrite(WriteKind.TAP, target("发送"), pkg, "Example"))
         // 硬规则不因始终允许而放行。
         assertEquals("deny-list", ruleOf(gate.checkWrite(WriteKind.TAP, target(), SafetyRules.DEFAULT_DENY.first(), null)))
-        assertEquals("system-page", ruleOf(gate.checkWrite(WriteKind.TAP, target(), "com.android.settings", null)))
+        assertEquals("system-page", ruleOf(gate.checkWrite(WriteKind.TAP, target(), "com.android.packageinstaller", null)))
         assertEquals("secret-field", ruleOf(gate.checkWrite(WriteKind.TAP, target(password = true), pkg, "Example")))
         // 未列入名单的 app 仍要问。
         assertTrue(gate.checkWrite(WriteKind.TAP, target("打开"), "other.app", "Other") is SafetyGate.Verdict.Confirm)
@@ -252,7 +252,7 @@ class SafetyGateTest {
             }
             assertTrue(gate.checkWrite(WriteKind.TAP_XY, null, SafetyRules.DEFAULT_DENY.first(), "Blocked",
                 coordinate = PhoneAction.TapXY("b1", 1, 1), screen = PhoneScreen.BACKGROUND) is SafetyGate.Verdict.Refuse)
-            assertTrue(gate.checkWrite(WriteKind.TAP_XY, null, "com.android.settings", "Settings",
+            assertTrue(gate.checkWrite(WriteKind.TAP_XY, null, "com.android.packageinstaller", "Settings",
                 coordinate = PhoneAction.TapXY("b1", 1, 1), screen = PhoneScreen.BACKGROUND) is SafetyGate.Verdict.Refuse)
         }
     }

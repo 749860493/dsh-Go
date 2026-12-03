@@ -136,14 +136,10 @@ object SafetyRules {
     const val MASK = "••••"
 
     /**
-     * System pages where the agent may read but never act: settings (accessibility, device admin,
-     * developer options live there), permission controllers, package installers, OEM security
-     * centres, and SystemUI (quick settings, the notification shade with our own confirm buttons,
-     * the lock screen). The contract gives us packages, not pages, so the whole app counts.
+     * Packages dedicated to installation, permissions and security. Ordinary Settings and
+     * SystemUI are operable; the native driver protects sensitive Settings page titles.
      */
     val SYSTEM_PACKAGES = setOf(
-        "com.android.settings",
-        "com.android.systemui",
         "com.android.permissioncontroller", "com.google.android.permissioncontroller",
         "com.android.packageinstaller", "com.google.android.packageinstaller", "com.miui.packageinstaller",
         "com.android.settings.intelligence",

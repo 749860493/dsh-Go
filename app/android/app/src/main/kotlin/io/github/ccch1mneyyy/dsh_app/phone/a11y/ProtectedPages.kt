@@ -28,7 +28,10 @@ object ProtectedPages {
         "无障碍", "辅助功能", "开发者选项", "开发人员选项", "设备管理", "权限", "安装未知应用", "未知来源",
         // l10n:keep external UI matcher
         "安装外部来源", "特殊应用权限", "锁屏", "屏幕锁定", "密码", "指纹", "人脸", "生物识别", "安全", "隐私",
+        // l10n:keep external UI matcher
+        "账户", "账号", "帐号", "恢复出厂", "安装来源",
         "Accessibility", "Developer options", "Device admin", "Permission", "Install unknown", "Security", "Privacy",
+        "Lock screen", "Screen lock", "Password", "Fingerprint", "Face recognition", "Biometrics", "Account", "Factory reset",
     )
 
     /**
