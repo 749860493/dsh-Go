@@ -182,8 +182,9 @@ void main() {
     final after = companionLogFromChat(
       transcript.items, phoneScreenLines: phone, hostScreenLineIds: {receipt.message.id},
     );
-    expect(after.map((entry) => (entry.text, entry.at, entry.screen)),
-        before.map((entry) => (entry.text, entry.at, entry.screen)));
+    // The SDK uses local DateTimes; compare instants with the phone's UTC time.
+    expect(after.map((entry) => (entry.text, entry.at?.millisecondsSinceEpoch, entry.screen)),
+        before.map((entry) => (entry.text, entry.at?.millisecondsSinceEpoch, entry.screen)));
     expect(after.first.messageId, 'a13');
     expect(after.where((entry) => entry.text == text), hasLength(1));
   });
