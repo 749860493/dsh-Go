@@ -278,8 +278,10 @@ void main() {
       characterId: role,
     );
     var calls = 0;
+    final prompts = <String>[];
     final worker = phone.withHttp((request) async {
       final body = jsonDecode(request.body) as Map;
+      prompts.add((body['system']! as String).replaceAll(RegExp(r'\s+'), ' '));
       final context = _input(request);
       final source = (context['sources'] as List).single as Map;
       expect(source['id'], 'screen:host:shown');
@@ -302,6 +304,12 @@ void main() {
       return _reply('已经记下这段一起看屏的经历。');
     });
     expect(await worker.extract(forceTail: true, offsetMinutes: 480), CompanionMemoryWork.committed);
+    expect(prompts, everyElement(allOf(
+      contains('Actively preserve worthwhile facts, preferences, experiences, plans and feelings'),
+      contains('Do not wait for an explicit request to remember.'),
+      contains('Prefer keeping a useful detail over losing it.'),
+      contains('merge duplicates and update changed information'),
+    )));
     expect(phone.maintenanceControlAccepted, [true]);
     expect(calls, 2);
     final card = phone.store.cards().single;
