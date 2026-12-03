@@ -179,12 +179,16 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
 
     override fun coordinateTarget(action: PhoneAction.TapXY): VisualTarget? = synchronized(lock) {
         val snap = latest ?: return null
-        if (snap.id != action.screenId || action.gesture != PhoneAction.CoordinateGesture.TAP ||
+        if (snap.id != action.screenId ||
             !visual.imageAccepted(snap.id) || !coordinateEpochCurrent(snap) || !availability().ok) return null
         val image = snap.image ?: return null
         if (!image.isFresh(SystemClock.uptimeMillis())) return null
-        val scope = visual.scope(snap.id) ?: return null
         val point = image.geometry.toScreen(action.x, action.y) ?: return null
+        mainCoordinateSafetyTarget(snap.id, snap.screen, point.first, point.second)?.let {
+            return VisualTarget(null, it.copy(appLabel = label(it.packageName)))
+        }
+        if (action.gesture != PhoneAction.CoordinateGesture.TAP) return null
+        val scope = visual.scope(snap.id) ?: return null
         val node = snap.visualEvidence?.target(point.first, point.second) ?: return null
         VisualTarget(scope, TargetInfo(snap.id, 0, "按钮", ScreenFormat.clip(ScreenMask.mask(node.text?.takeIf { it.isNotBlank() }
             ?: node.description.orEmpty()), 160), scope.packageName, snap.appLabel,

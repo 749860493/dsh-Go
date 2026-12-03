@@ -1,15 +1,18 @@
 package io.github.ccch1mneyyy.dsh_app.phone
 
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
 import java.time.ZoneId
 import org.junit.Assert.*
 import org.junit.Test
 
 /** Core + real ledger, Tasks and SafetyGate. No Android screenshot or device is simulated as real. */
 class PhoneVisualPermissionTest {
-    private class Fixture : AutoCloseable {
+    private class Fixture(val phoneScreen: PhoneScreen = PhoneScreen.BACKGROUND) : AutoCloseable {
         val tasks = PhoneTasks()
         val ledger = PhoneTaskObservations(tasks)
-        var scope: VisualScope? = VisualScope.Background("display-a", PhoneAppIdentity("example.app", 10123), Any())
+        var scope: VisualScope? = if (phoneScreen == PhoneScreen.MAIN) VisualScope.Main(Any(), Any(), 1, "example.app")
+            else VisualScope.Background("display-a", PhoneAppIdentity("example.app", 10123), Any())
+        var nativeNodes: List<UiNode>? = null
         var knownTarget = true
         var accepted = false
         var nextId = 0
@@ -29,7 +32,7 @@ class PhoneVisualPermissionTest {
         var onAsk: () -> Unit = {}
         val target get() = TargetInfo(id, 1, "button", "Details", "example.app", "Example", false, false, false)
         private val physical = object : PhoneDriver {
-            override val screen = PhoneScreen.BACKGROUND
+            override val screen = phoneScreen
             override fun availability() = Availability(true)
             override fun observe(detail: Boolean, image: Boolean): ScreenSnapshot {
                 id = "b${++nextId}"; accepted = false
@@ -42,8 +45,15 @@ class PhoneVisualPermissionTest {
             }
             override fun visualScope(screenId: String) = scope.takeIf { screenId == id }
             override fun acceptVisualObservation(screenId: String) { if (screenId == id && coordinateCandidate) accepted = true }
-            override fun coordinateTarget(action: PhoneAction.TapXY) = scope?.takeIf { accepted && knownTarget && action.screenId == id }
-                ?.let { VisualTarget(it, target) }
+            override fun coordinateTarget(action: PhoneAction.TapXY): VisualTarget? {
+                if (!accepted || !knownTarget || action.screenId != id) return null
+                val nodes = nativeNodes ?: return scope?.let { VisualTarget(it, target) }
+                val box = Box(0, 0, 400, 800)
+                val root = UiNode(className = "android.widget.FrameLayout", bounds = box, children = nodes, rawChildCount = nodes.size)
+                val window = UiWindow(1, WindowKind.APP, "example.app", null, box, root)
+                val formatted = ScreenFormat.format(ScreenInput(id, "Example", "example.app", 400, 800, false, listOf(window)))
+                return mainCoordinateSafetyTarget(id, formatted, action.x, action.y)?.let { VisualTarget(null, it) }
+            }
             override fun target(screenId: String, elementId: Int): TargetInfo? = null
             override fun perform(action: PhoneAction): ActionResult {
                 if (!accepted) return ActionResult(false, "no image")
@@ -77,20 +87,20 @@ class PhoneVisualPermissionTest {
             override fun notifyFix(kind: String) {}
             override fun sleep(ms: Long) {}
         }, tasks, ActionLog())
-        fun read(image: Boolean = true) = core.call(PhoneToolCatalog.SCREEN, mapOf("background" to true, "image" to image))
+        fun read(image: Boolean = true) = core.call(PhoneToolCatalog.SCREEN,
+            mapOf("background" to (phoneScreen == PhoneScreen.BACKGROUND), "image" to image))
         fun tap(gesture: String = "tap") = core.call(PhoneToolCatalog.TAP_XY,
             mapOf("observation" to id, "x" to 30, "y" to 40, "action" to gesture))
         override fun close() { core.worker.shutdown() }
     }
 
-    @Test fun firstTwoQuestionsAreIndependentAndSecondImageReusesBothPermissions() {
+    @Test fun appRoundConsentCoversTheVisualQuestionAndLaterImages() {
         Fixture().use { f ->
             f.read(); assertFalse(f.tap().isError)
-            assertEquals(2, f.asks.size)
+            assertEquals(1, f.asks.size)
             assertTrue(f.asks[0].firstInApp); assertNull(f.asks[0].visualScope)
-            assertNotNull(f.asks[1].visualScope); assertFalse(f.asks[1].allowRound)
             f.read(); assertFalse(f.tap().isError)
-            assertEquals(2, f.asks.size); assertEquals(2, f.actions)
+            assertEquals(1, f.asks.size); assertEquals(2, f.actions)
         }
     }
     @Test fun ordinaryAlwaysSkipsVisualConfirmationWithoutRecordingGrants() {
@@ -179,24 +189,74 @@ class PhoneVisualPermissionTest {
             assertTrue(f.tap().isError); assertEquals(1, f.actions)
         }
     }
-    @Test fun unknownAndLongTapAskInAskModeButEveryWriteHonorsWaiver() {
+    @Test fun roundConsentCoversUnknownTapsWhileLongTapStillAsks() {
         Fixture().use { f ->
             f.read(); f.tap(); f.asks.clear(); f.decision = { Decision.ALLOW_ONCE }
             f.knownTarget = false; f.read(); f.tap()
             f.knownTarget = true; f.read(); f.tap("long")
             f.policy = PhonePolicies(confirmMode = ConfirmMode.ALWAYS, confirmEveryWritePackages = listOf("example.app"))
             f.read(); f.tap()
-            assertEquals(2, f.asks.size); assertTrue(f.asks.all { it.visualScope == null })
+            assertEquals(1, f.asks.size); assertTrue(f.asks.all { it.visualScope == null })
         }
     }
-    @Test fun scopeTransitionsViaScreensWithoutCoordinatesRevokeBeforeReturningToA() {
+    @Test fun appRoundGrantSurvivesVisualScopeTransitionsInTheSamePackage() {
         Fixture().use { f ->
             f.read(); f.tap(); val a = f.scope
             f.scope = VisualScope.Background("display-b", PhoneAppIdentity("example.app", 1010123), Any()); f.image = null; f.read()
             f.scope = a; f.image = byteArrayOf(1); f.read(); f.tap()
-            assertEquals(3, f.asks.size)
+            assertEquals(1, f.asks.size)
             f.scope = null; f.read(); f.scope = a; f.read(); f.tap()
-            assertEquals(4, f.asks.size)
+            assertEquals(1, f.asks.size)
+        }
+    }
+
+    @Test fun unknownCoordinateRoundConsentAsksOnceButAllowOnceAsksAgain() {
+        for (decision in listOf(Decision.ALLOW_APP_FOR_TASK, Decision.ALLOW_ONCE)) Fixture().use { f ->
+            f.knownTarget = false
+            f.decision = { decision }
+            repeat(2) { f.read(); assertFalse(f.tap().isError) }
+            assertEquals(if (decision == Decision.ALLOW_APP_FOR_TASK) 1 else 2, f.asks.size)
+            assertEquals(2, f.actions)
+        }
+    }
+
+    @Test fun ordinaryAllowOnceKeepsTheIndependentVisualConsent() {
+        Fixture().use { f ->
+            f.decision = { if (it.visualScope != null) Decision.ALLOW_VISUAL_FOR_TASK else Decision.ALLOW_ONCE }
+            f.read(); assertFalse(f.tap().isError)
+            assertEquals(2, f.asks.size)
+            assertNotNull(f.asks[1].visualScope)
+            assertFalse(f.tasks.isApproved("example.app"))
+        }
+    }
+
+    @Test fun nativeSensitiveCoordinateAsksOncePerActionWithoutASecondVisualQuestion() {
+        Fixture(PhoneScreen.MAIN).use { f ->
+            f.read(); assertFalse(f.tap().isError)
+            assertEquals(1, f.asks.size)
+            f.nativeNodes = listOf(UiNode(className = "android.widget.Button", text = "立即支付",
+                bounds = Box(20, 30, 100, 80), clickable = true, actionClick = true, rawChildCount = 0))
+            for (scope in listOf(f.scope, null)) {
+                f.scope = scope
+                f.read(); assertFalse(f.tap().isError)
+            }
+            assertEquals(3, f.actions)
+            assertEquals(3, f.asks.size)
+            assertTrue(f.asks.all { it.visualScope == null })
+        }
+    }
+
+    @Test fun nativeSecretCoordinateStillRefusesAfterAppRoundConsent() {
+        Fixture(PhoneScreen.MAIN).use { f ->
+            f.read(); assertFalse(f.tap().isError)
+            f.nativeNodes = listOf(UiNode(className = "android.widget.EditText", hint = "验证码",
+                editable = true, bounds = Box(20, 30, 100, 80)))
+            for (gesture in listOf("tap", "long")) {
+                f.scope = null
+                f.read(); assertTrue(f.tap(gesture).isError)
+            }
+            assertEquals(1, f.actions)
+            assertEquals(1, f.asks.size)
         }
     }
     @Test fun filteredImageStillRefusesAndWaiverSkipsConfirmationCallback() {
