@@ -24,6 +24,8 @@ internal class MainVisualState(private val driverEpoch: Any) {
     }
     @Synchronized fun scope(id: String): VisualScope.Main? =
         published?.takeIf { it.first == id && it.second === current }?.second
+    /** A fresh local comparison binds dispatch to now; it does not renew the published image's visual grant. */
+    @Synchronized fun currentScope(): VisualScope.Main? = current
     @Synchronized fun isCurrent(scope: VisualScope.Main?, transitions: Long): Boolean =
         current === scope && this.transitions == transitions
     @Synchronized fun transitions(): Long = transitions

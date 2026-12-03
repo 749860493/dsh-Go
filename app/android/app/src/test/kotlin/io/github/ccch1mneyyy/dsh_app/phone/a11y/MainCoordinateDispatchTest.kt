@@ -170,4 +170,21 @@ class MainCoordinateDispatchTest {
         assertFalse(ticket.awaitStart(0))
         assertEquals(0, writes)
     }
+
+    @Test fun aLocallyRecheckedWindowDoesNotNeedToReviveItsOldVisualGrant() {
+        val state = MainVisualState(Any())
+        val old = state.observed(1, "example.app")
+        state.publish("s1"); state.candidate("s1", state.transitions()); state.accept("s1")
+        state.windowChanged()
+        state.observed(null, null) // Strict visual eligibility was lost while IME was present.
+        state.observed(1, "example.app") // The local tree is readable again before dispatch.
+        val checked = state.currentScope()
+        val revision = state.transitions()
+        assertNotSame(old, checked)
+        assertNull(state.scope("s1")) // Old per-visual permission remains retired.
+        assertTrue(state.imageAccepted("s1"))
+        assertTrue(state.isCurrent(checked, revision))
+        state.observed(2, "another.app")
+        assertFalse(state.isCurrent(checked, revision))
+    }
 }

@@ -1351,7 +1351,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         if (!coordinateEpochCurrent(snap) || !visual.consume(snap.id)) return ActionResult(false, "本次截图已失效，没有执行。请重新读屏。") // l10n:keep agent result
         snap.image = null
         val before = clock.count
-        var dispatchScope = visual.scope(snap.id)
+        var dispatchScope = visual.currentScope()
         val waitScope = runtimeWaits.current()
         val admission = coordinateAdmission ?: { claim: () -> Boolean -> allowed() && claim() }
         val revalidate = {
@@ -1371,7 +1371,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     }
                 }
                 if (checked == null) false
-                else { dispatchScope = visual.scope(snap.id); transitions = checked; true }
+                else { dispatchScope = visual.currentScope(); transitions = checked; true }
             }
         }
         val start: (() -> Boolean) -> Boolean = { send ->
