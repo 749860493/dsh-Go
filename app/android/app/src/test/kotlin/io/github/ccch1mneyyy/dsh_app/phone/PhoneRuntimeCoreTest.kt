@@ -1914,6 +1914,133 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun timeoutCollectionsStillHonorTheFinalSourcePolicy() {
+        for (screen in PhoneScreen.entries) for (withScreen in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            driver.collectDeadlineReached = true
+            driver.collectScreen = withScreen
+            driver.collectSources = setOf("earlier.app", "sample.app")
+            driver.collectStop = RuntimeStop(PlanOutcome.TIMEOUT, "deadline stopped before next scroll")
+            // Batch and dispatch checks pass; revoke the earlier page at final result settlement.
+            driver.afterCollect = {
+                f.policyReadDeniedPackages = listOf("earlier.app")
+                f.policyReadCountdown = 3
+            }
+            val out = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to screen.name.lowercase(),
+                "steps" to listOf(mapOf("do" to "collect", "on" to mapOf("role" to "list")),
+                    mapOf("do" to "key", "key" to "back"))))
+            val result = checkNotNull(out.nativePlanResult)
+            assertEquals(listOf("earlier.app"), f.policies.denyPackages)
+            assertEquals(PlanOutcome.TIMEOUT, result.outcome)
+            assertTrue(result.sourceReadDenied)
+            assertNull(result.steps.single().output)
+            assertFalse(Json.write(result.toJson()).contains("row one"))
+            assertFalse(mcpText(out).contains("row one"))
+            assertEquals(1, driver.collectRequests.size)
+            assertEquals(2, driver.reads)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.prompts.isEmpty())
+        }
+    }
+
+    @Test fun anEarlierSourceStillRestrictsASecondTimedOutCollection() {
+        for (revoke in listOf(false, true)) Fixture().use { f ->
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            f.main.collectItems = listOf("first collection")
+            f.main.collectPackage = "final.app"
+            f.main.collectSources = setOf("sample.app")
+            val stopped = "deadline stopped before next scroll"
+            f.main.afterCollect = {
+                f.main.collectItems = listOf("second collection")
+                f.main.collectSources = setOf("final.app")
+                f.main.collectDeadlineReached = true
+                f.main.collectStop = RuntimeStop(PlanOutcome.TIMEOUT, stopped)
+                if (revoke && f.main.collectRequests.size == 2) f.policyReadCountdown = 3
+            }
+            val result = f.run(mapOf("do" to "collect", "on" to mapOf("role" to "list")),
+                mapOf("do" to "collect", "on" to mapOf("role" to "list")),
+                mapOf("do" to "key", "key" to "back"))
+            val out = checkNotNull(f.lastOutput)
+            val plan = checkNotNull(out.nativePlanResult)
+            assertEquals(PlanOutcome.TIMEOUT, plan.outcome)
+            assertEquals(2, plan.stoppedAt)
+            assertEquals(2, plan.steps.size)
+            assertTrue(plan.steps.all { it.completed })
+            assertEquals(revoke, plan.sourceReadDenied)
+            if (revoke) {
+                assertEquals(listOf("sample.app"), f.policies.denyPackages)
+                assertTrue(plan.steps.all { it.output == null })
+                for (text in listOf(Json.write(result), mcpText(out))) {
+                    assertFalse(text.contains("first collection"))
+                    assertFalse(text.contains("second collection"))
+                }
+            } else {
+                val first = "收集到 1 条（翻了 1 页，停下原因：end）：\n1. first collection"
+                val second = "收集到 1 条（翻了 1 页，停下原因：本次手机调用总期限已到）：\n1. second collection"
+                assertEquals(listOf(first, second), plan.steps.map { it.output })
+                assertEquals("$first\n\n$second\n\n$stopped", (Json.parseStrict(mcpText(out)) as Map<*, *>)["message"])
+            }
+            assertEquals(2, f.main.collectRequests.size)
+            assertEquals(3, f.main.reads)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.prompts.isEmpty())
+        }
+    }
+
+    @Test fun timeoutCollectionDoesNotPublishDataForOtherTerminalStops() {
+        for (stop in listOf(PlanOutcome.STOPPED, PlanOutcome.DENIED, PlanOutcome.SENSITIVE)) Fixture().use { f ->
+            f.main.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            f.main.collectDeadlineReached = true
+            f.main.collectStop = RuntimeStop(stop, "collection stopped")
+            f.run(mapOf("do" to "collect", "on" to mapOf("role" to "list")),
+                mapOf("do" to "key", "key" to "back"))
+            val out = checkNotNull(f.lastOutput)
+            val result = checkNotNull(out.nativePlanResult)
+            assertEquals(stop, result.outcome)
+            assertNull(result.steps.single().output)
+            assertFalse(Json.write(result.toJson()).contains("row one"))
+            assertEquals("collection stopped", (Json.parseStrict(mcpText(out)) as Map<*, *>)["message"])
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
+    @Test fun timeoutCollectionBodiesDoNotSurviveWorkerRetirement() {
+        for (screen in PhoneScreen.entries) for (revoke in listOf(false, true)) Fixture().use { f ->
+            var drained = false
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            driver.collectDeadlineReached = true
+            driver.collectStop = RuntimeStop(PlanOutcome.TIMEOUT, "deadline stopped before next scroll")
+            driver.collectSources = setOf("earlier.app", "sample.app")
+            driver.afterCollect = {
+                if (revoke) {
+                    f.policyReadDeniedPackages = listOf("earlier.app")
+                    f.policyReadCountdown = 3
+                }
+                // Retire after full Core settlement, before SerialWorker can deliver its value.
+                f.worker.afterDrained(f.tasks) { drained = true; f.worker.retire() }
+            }
+            val out = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to screen.name.lowercase(),
+                "steps" to listOf(mapOf("do" to "collect", "on" to mapOf("role" to "list")),
+                    mapOf("do" to "key", "key" to "back"))))
+            val result = checkNotNull(out.nativePlanResult)
+            assertTrue(drained)
+            assertEquals(PlanOutcome.STOPPED, result.outcome)
+            assertEquals(revoke, result.sourceReadDenied)
+            assertTrue(result.steps.all { it.output == null && it.resolved == null })
+            assertFalse(Json.write(result.toJson()).contains("row one"))
+            assertFalse(mcpText(out).contains("row one"))
+            assertEquals(1, driver.collectRequests.size)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.prompts.isEmpty())
+        }
+    }
+
     @Test fun readThenCollectPassesTheSameUntilAsTheSingleToolOnBothScreens() {
         for (screen in PhoneScreen.entries) for (until in listOf(null, "Page 3 item 4", "", "  ", "  终点  ")) {
             var directBody: String? = null
