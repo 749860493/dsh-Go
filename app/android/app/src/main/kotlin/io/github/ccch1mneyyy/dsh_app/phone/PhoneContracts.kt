@@ -259,7 +259,7 @@ data class ConfirmRequest(
     val packageName: String?,
     /** First action in this app during this turn: shown in the card's header. */
     val firstInApp: Boolean,
-    val timeoutMs: Long = 30_000,
+    val timeoutMs: Long = 120_000,
     /**
      * Offer 本轮允许 ([Decision.ALLOW_APP_FOR_TASK]): the same app and kind of action is not asked
      * again for the rest of the turn. A gate that hides it still answers correctly, just asks more.
@@ -276,7 +276,7 @@ data class ConfirmRequest(
  * The person's answer. 本轮允许 ([ALLOW_APP_FOR_TASK]) covers ordinary taps in this app during
  * the task; it does not create an independent visual scope grant or bypass the hard rules.
  */
-enum class Decision { ALLOW_ONCE, ALLOW_APP_FOR_TASK, ALLOW_VISUAL_FOR_TASK, DENY, STOP, UNAVAILABLE }
+enum class Decision { ALLOW_ONCE, ALLOW_APP_FOR_TASK, ALLOW_VISUAL_FOR_TASK, DENY, STOP, UNAVAILABLE, TIMEOUT }
 
 enum class HandoffResult { CONTINUE, STOP, TIMEOUT }
 
