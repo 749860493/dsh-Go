@@ -441,7 +441,7 @@ class PhoneCore(
         val interrupted = if (outcome is SerialWorker.Outcome.Done) null else progress.get()?.let {
             val result = PhonePlanResult(if (out.decision == "timeout") PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
                 it.currentStep, steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null,
-                    expectMetAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList(), localActions = step.localActions.map { action -> action.copy(resolved = null) }) },
+                    expectMetAtDispatch = null, repairRegionAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList(), localActions = step.localActions.map { action -> action.copy(resolved = null) }) },
                 message = out.text, sourceReadDenied = completion?.sourceReadDenied == true)
             val local = localActionSummary(result.steps.flatMap { step -> step.localActions })
             out.copy(text = if (name == PhoneToolCatalog.RUN) "" else
@@ -450,7 +450,7 @@ class PhoneCore(
         val terminal = (interrupted ?: out).let { value ->
             if (owner != null && !current(owner) && value.planResult != null) value.copy(planResult = value.planResult.copy(
                 steps = value.planResult.steps.map { step -> step.copy(observedPostconditions = emptyList(), postconditionClippedSources = emptyList(),
-                    projectionConflicts = emptyList(), clippedSources = emptyList(),
+                    projectionConflicts = emptyList(), clippedSources = emptyList(), repairRegionAtDispatch = null,
                     localActions = step.localActions.map { action -> action.copy(resolved = null) }) })) else value
         }
         var reply: ToolOutput? = null
@@ -500,7 +500,7 @@ class PhoneCore(
             out.copy(text = withoutCollections(out.text).orEmpty(), screen = null, openedPackage = null,
                 planResult = out.planResult?.let { result -> result.copy(screen = null, candidates = emptyList(),
                     message = withoutCollections(result.message), steps = result.steps.map { step -> step.copy(
-                        resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null, expectMetAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList(),
+                        resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null, expectMetAtDispatch = null, repairRegionAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList(),
                         localActions = step.localActions.map { action -> action.copy(resolved = null) }) }) })
         }
         val text = if (name == PhoneToolCatalog.RUN && visible.planResult != null) modelPlanText(visible.planResult, interjections) else buildString {
