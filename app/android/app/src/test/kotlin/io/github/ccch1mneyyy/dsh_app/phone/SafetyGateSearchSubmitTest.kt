@@ -11,9 +11,9 @@ class SafetyGateSearchSubmitTest {
     private fun gate(tasks: PhoneTasks = PhoneTasks().apply { begin(); approve("example.app") },
                      policies: PhonePolicies = PhonePolicies()) = SafetyGate({ policies }, tasks, { null })
 
-    @Test fun searchMetadataRemovesSubmitQuestionsAfterAppConsent() {
-        val inputs = listOf(field("搜索地点"), field("Search for shops"),
-            field(id = "example.app:id/search_query"), field(id = "example.app:id/SEARCH_INPUT"))
+    @Test fun systemSearchFactRemovesSubmitQuestionsAfterAppConsent() {
+        val inputs = listOf(field("搜索地点"), field("Query"),
+            field(id = "example.app:id/query"), field()).map { it.copy(isSearchField = true) }
         val gate = gate()
         val confirmations = inputs.count {
             gate.checkWrite(WriteKind.TYPE, it, it.packageName, it.appLabel,
@@ -24,7 +24,8 @@ class SafetyGateSearchSubmitTest {
 
     @Test fun messagesCommentsAndEnteredSearchWordsStillAsk() {
         val gate = gate()
-        for (input in listOf(field("消息"), field("评论"), field(label = "search for coffee"),
+        for (input in listOf(field("消息"), field("评论"), field("Search GIFs and type a message"),
+            field("搜索地点"), field(id = "example.app:id/search_query"), field(label = "search for coffee"),
             field(id = "com.search.chat:id/message"), field("Comment", "example.app:id/research_comment"), field())) {
             val verdict = gate.checkWrite(WriteKind.TYPE, input, input.packageName, input.appLabel,
                 typed = "搜索一下", submit = true)
@@ -33,7 +34,7 @@ class SafetyGateSearchSubmitTest {
     }
 
     @Test fun searchDoesNotSkipFirstAppOrEveryWriteConsent() {
-        val search = field("搜索")
+        val search = field("搜索").copy(isSearchField = true)
         val unapproved = gate(PhoneTasks().apply { begin() })
         assertTrue(unapproved.checkWrite(WriteKind.TYPE, search, search.packageName, null,
             typed = "咖啡", submit = true) is SafetyGate.Verdict.Confirm)

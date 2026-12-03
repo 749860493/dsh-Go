@@ -132,19 +132,15 @@ object SafetyRules {
     fun isSecretTarget(t: TargetInfo?): Boolean =
         t != null && (t.isPassword || t.isSecretField || (t.isEditable && isSecret(t.label, t.viewId)))
 
-    private val searchWord = Regex("(?<![\\p{L}\\p{N}])search(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
-    private val searchIdBoundary = Regex("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+    /** System widget/IME facts only; app-authored labels and ids cannot waive submit consent. */
+    fun isSearchInput(className: String?, imeSearch: Boolean = false): Boolean = imeSearch || when (className) {
+        "android.widget.SearchView", "android.widget.SearchView\$SearchAutoComplete",
+        "androidx.appcompat.widget.SearchView", "androidx.appcompat.widget.SearchView\$SearchAutoComplete",
+        "android.support.v7.widget.SearchView", "android.support.v7.widget.SearchView\$SearchAutoComplete" -> true
+        else -> false
+    }
 
-    /** Input metadata only: entered query/message text never classifies the field. */
-    fun isSearchInput(hint: String?, description: String?, viewId: String?, className: String? = null,
-                      imeSearch: Boolean = false): Boolean =
-        imeSearch || className?.substringAfterLast('.') == "SearchView" ||
-            listOf(hint, description, viewId?.substringAfterLast('/')?.replace(searchIdBoundary, " ")).any {
-                it != null && (it.contains("搜索") || searchWord.containsMatchIn(it)) // l10n:keep external UI matcher
-            }
-
-    internal fun isSearchTarget(t: TargetInfo?): Boolean = t?.isEditable == true &&
-        (t.isSearchField || isSearchInput(t.inputLabel, null, t.viewId))
+    internal fun isSearchTarget(t: TargetInfo?): Boolean = t?.isEditable == true && t.isSearchField
 
     /** What a typed secret shows as in the log, the status line and a confirmation. */
     const val MASK = "••••"

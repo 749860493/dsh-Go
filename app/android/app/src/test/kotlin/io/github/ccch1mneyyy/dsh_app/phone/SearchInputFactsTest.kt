@@ -4,14 +4,16 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class SearchInputFactsTest {
-    @Test fun nativeHintDescriptionIdClassAndImeEachIdentifySearch() {
-        assertTrue(SafetyRules.isSearchInput("搜索地点", null, null))
-        assertTrue(SafetyRules.isSearchInput(null, "Search nearby", null))
-        assertTrue(SafetyRules.isSearchInput(null, null, "app:id/search_field"))
-        assertTrue(SafetyRules.isSearchInput(null, null, null, "android.widget.SearchView"))
-        assertTrue(SafetyRules.isSearchInput(null, null, null, imeSearch = true))
-        assertFalse(SafetyRules.isSearchInput("消息", "评论", "com.search.chat:id/message", "android.widget.EditText"))
-        assertFalse(SafetyRules.isSearchInput(null, null, null))
+    @Test fun nativeWidgetClassesAndBoundImeIdentifySearch() {
+        for (name in listOf("android.widget.SearchView", "android.widget.SearchView\$SearchAutoComplete",
+            "androidx.appcompat.widget.SearchView", "androidx.appcompat.widget.SearchView\$SearchAutoComplete",
+            "android.support.v7.widget.SearchView", "android.support.v7.widget.SearchView\$SearchAutoComplete")) {
+            assertTrue(name, SafetyRules.isSearchInput(name))
+        }
+        assertTrue(SafetyRules.isSearchInput("android.widget.EditText", imeSearch = true))
+        assertFalse(SafetyRules.isSearchInput("android.widget.EditText"))
+        assertFalse(SafetyRules.isSearchInput("com.example.SearchView"))
+        assertFalse(SafetyRules.isSearchInput(null))
     }
 
     @Test fun nativeSearchFactSkipsSubmitButNotSecretPolicy() {
@@ -27,15 +29,17 @@ class SearchInputFactsTest {
             null, typed = "search for coffee", submit = true) is SafetyGate.Verdict.Confirm)
     }
 
-    @Test fun searchWordsAndResourceTokensDoNotMatchResearchComments() {
-        for (id in listOf("search_field", "searchField", "etSearch", "SEARCH_INPUT")) {
-            assertTrue(id, SafetyRules.isSearchInput(null, null, "example.app:id/$id"))
+    @Test fun searchWordsAndResourceNamesCannotCreateASystemSearchFact() {
+        val tasks = PhoneTasks().apply { begin(); approve("example.app") }
+        val gate = SafetyGate({ PhonePolicies() }, tasks, { null })
+        for (label in listOf("搜索地点", "Search nearby", "Search GIFs and type a message", "Research notes")) {
+            for (id in listOf("search_field", "searchField", "etSearch", "SEARCH_INPUT", "research_comment")) {
+                val target = TargetInfo("s1", 1, "输入框", label, "example.app", null,
+                    false, false, true, viewId = "example.app:id/$id", inputLabel = label)
+                val verdict = gate.checkWrite(WriteKind.TYPE, target, target.packageName, null,
+                    typed = "coffee", submit = true)
+                assertEquals("$label/$id", "submit", (verdict as SafetyGate.Verdict.Confirm).reason)
+            }
         }
-        assertTrue(SafetyRules.isSearchInput("Search", null, null))
-        for (id in listOf("research_comment", "researchComment", "researcher")) {
-            assertFalse(id, SafetyRules.isSearchInput("Comment", "Research notes", "example.app:id/$id",
-                "android.widget.EditText", imeSearch = false))
-        }
-        assertFalse(SafetyRules.isSearchInput(null, null, "com.search.app:id/comment"))
     }
 }

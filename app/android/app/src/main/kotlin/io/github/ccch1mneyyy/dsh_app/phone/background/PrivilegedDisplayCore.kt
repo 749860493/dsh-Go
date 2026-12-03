@@ -1736,7 +1736,7 @@ class PrivilegedDisplayCore internal constructor(
         if (node.isPassword) flags = flags or Proto.FLAG_PASSWORD
         if (secret) flags = flags or Proto.FLAG_SECRET
         if (node.isEditable) flags = flags or Proto.FLAG_EDITABLE
-        if (node.isEditable && SafetyRules.isSearchInput(hint, description, node.viewIdResourceName, cls))
+        if (node.isEditable && SafetyRules.isSearchInput(cls))
             flags = flags or Proto.FLAG_SEARCH_FIELD
         if (node.isClickable) flags = flags or Proto.FLAG_CLICKABLE
         if (node.isLongClickable) flags = flags or Proto.FLAG_LONGCLICK
@@ -2092,8 +2092,7 @@ class PrivilegedDisplayCore internal constructor(
                 requireShown(pkg, null)
                 val submit = request.getBoolean(Proto.SUBMIT)
                 val requiresSearchSubmit = submit && request.getBoolean(Proto.REQUIRE_SEARCH_SUBMIT)
-                fun stillSearch() = SafetyRules.isSearchInput(node.hintText?.toString(),
-                    node.contentDescription?.toString(), node.viewIdResourceName, node.className?.toString())
+                fun stillSearch() = SafetyRules.isSearchInput(node.className?.toString())
                 if (submit) {
                     if (!node.isFocused) {
                         actionDeadline?.beforeAction()

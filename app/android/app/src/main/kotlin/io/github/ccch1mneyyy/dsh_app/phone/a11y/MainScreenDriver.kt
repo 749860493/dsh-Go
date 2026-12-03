@@ -782,8 +782,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         } else null
         val imeSearch = editor != null &&
             editor.imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEARCH
-        return SafetyRules.isSearchInput(node.hintText?.toString(), node.contentDescription?.toString(),
-            node.viewIdResourceName, node.className?.toString(), imeSearch)
+        return SafetyRules.isSearchInput(node.className?.toString(), imeSearch)
     }
 
     /** [el] as the core and the gate see it. */
