@@ -124,6 +124,28 @@ void _source(CompanionMemoryStore store) => store.submitMessage(
 );
 
 void main() {
+  test('an unavailable maintenance route notifies the memory owner without consuming its source', () async {
+    final store = _ClosingStore();
+    final owner = _owner(store);
+    addTearDown(() async {
+      owner.dispose();
+      await store.closed.future;
+    });
+    final room = Object();
+    _source(store);
+    owner.enter(
+      room,
+      transport: () => CompanionLightMemoryTransport(apiKey: () => ''),
+      estimateTokens: estimateCompanionMemoryTokens,
+    );
+    var changes = 0;
+    owner.addListener(() => changes++);
+    expect(await owner.extract(room, forceTail: true, offsetMinutes: 480), CompanionMemoryWork.configuration);
+    expect(changes, greaterThan(0), reason: 'the current room must be able to show that maintenance cannot run');
+    expect(store.messages().single['extraction_state'], 'pending');
+    expect(store.requests(), isEmpty);
+  });
+
   test('disposal cancels the worker but waits for its late receipt before closing SQLite', () async {
     final store = _ClosingStore();
     final owner = _owner(store);
