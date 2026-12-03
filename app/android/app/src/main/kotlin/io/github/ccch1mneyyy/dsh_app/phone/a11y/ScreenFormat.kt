@@ -126,6 +126,8 @@ class IndexedElement(
     val fullText: String,
     /** For a list: its items' texts in on-screen order. */
     val itemTexts: List<String>,
+    /** Same masked native facts before the display budget, without a published target id. */
+    internal val element: ScreenElement,
 )
 
 object ScreenFormat {
@@ -241,6 +243,7 @@ object ScreenFormat {
                     item.fingerprint(), item.node.ref, item.window.id, item.kind, item.role, item.node.bounds,
                     item.fullText(),
                     if (item.kind == ElementKind.LIST) item.subs.map { it.fullText() }.filter { it.isNotBlank() } else emptyList(),
+                    item.toElement(0, null, null, item.key()),
                 )
                 walk(item.subs)
             }

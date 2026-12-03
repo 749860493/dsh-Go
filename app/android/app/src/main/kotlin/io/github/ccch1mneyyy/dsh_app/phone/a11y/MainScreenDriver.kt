@@ -124,6 +124,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val runtimeKeys: List<String>,
         val runtimeComplete: Boolean,
         val treeNodeVisits: Long,
+        val coordinateElements: List<ScreenElement>,
     ) {
         var focus: FocusObservation? = null
         @Volatile var ocrScreen: FormattedScreen? = null
@@ -184,8 +185,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val image = snap.image ?: return null
         if (!image.isFresh(SystemClock.uptimeMillis())) return null
         val point = image.geometry.toScreen(action.x, action.y) ?: return null
-        mainCoordinateSafetyTarget(snap.id, snap.screen, point.first, point.second, snap.ocrScreen)?.let {
-            return VisualTarget(null, it.copy(appLabel = label(it.packageName)))
+        val pkg = snap.observation.packageAt(point.first, point.second)
+        mainCoordinateSafetyTarget(snap.id, snap.coordinateElements, point.first, point.second, snap.ocrScreen)?.let {
+            return VisualTarget(null, it.copy(packageName = pkg, appLabel = label(pkg)))
         }
         if (action.gesture == PhoneAction.CoordinateGesture.TAP) {
             val scope = visual.scope(snap.id)
@@ -197,7 +199,6 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         }
         // A point's app comes from its own captured window, including a usable empty canvas.
         // Null is an explicit unknown app; Core must not replace it with the foreground app.
-        val pkg = snap.observation.packageAt(point.first, point.second)
         VisualTarget(null, TargetInfo(snap.id, 0, "坐标", "", pkg, label(pkg),
             isPassword = false, isSecretField = false, isEditable = false)) // l10n:keep native role
     }
@@ -1841,6 +1842,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             cap.hiddenWindowTitle != null, cap.unreadableWindowTitle != null, observed, noteKeys,
             visualEvidence(cap), cap.windows.mapNotNull { it.packageName }.toSet(),
             runtimeKeys(cap, observed), runtimeComplete(cap), cap.visitedNodes.toLong(),
+            ScreenFormat.index(cap.windows).map { it.element },
         )
     }
 

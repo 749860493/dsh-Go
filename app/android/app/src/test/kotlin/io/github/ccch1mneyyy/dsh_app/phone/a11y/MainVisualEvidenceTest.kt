@@ -47,7 +47,7 @@ class MainVisualEvidenceTest {
         val sensitive = UiNode(className = "android.widget.Button", text = "立即支付",
             bounds = Box(20, 40, 180, 100), clickable = true, actionClick = true, rawChildCount = 0)
         assertNull(evidence(sensitive).target(50, 60))
-        val target = mainCoordinateSafetyTarget("s1", formatted(sensitive), 50, 60)!!
+        val target = mainCoordinateSafetyTarget("s1", formatted(sensitive).elements, 50, 60)!!
         assertEquals("example.app", target.packageName)
         assertEquals("立即支付", target.label)
         assertNotNull(SafetyRules.sensitiveWord(target.label, target.viewId))
@@ -58,7 +58,7 @@ class MainVisualEvidenceTest {
             bounds = Box(20, 40, 180, 100), clickable = true, actionClick = true, rawChildCount = 0)
         val formatted = formatted(sensitive)
         assertFalse(formatted.elements.single().label.contains("支付"))
-        val target = mainCoordinateSafetyTarget("s1", formatted, 50, 60)!!
+        val target = mainCoordinateSafetyTarget("s1", formatted.elements, 50, 60)!!
         assertEquals("支付", SafetyRules.sensitiveWord(target.label, target.viewId))
     }
 
@@ -66,7 +66,7 @@ class MainVisualEvidenceTest {
         val sensitive = UiNode(className = "android.widget.Button", text = "继续", desc = "支付",
             bounds = Box(20, 40, 180, 100), clickable = true, actionClick = true, rawChildCount = 0)
         assertNull(evidence(sensitive).target(50, 60))
-        val target = mainCoordinateSafetyTarget("s1", formatted(sensitive), 50, 60)!!
+        val target = mainCoordinateSafetyTarget("s1", formatted(sensitive).elements, 50, 60)!!
         assertEquals("支付", SafetyRules.sensitiveWord(target.label, target.viewId))
     }
 
@@ -75,7 +75,7 @@ class MainVisualEvidenceTest {
             clickable = true, actionClick = true, rawChildCount = 0)
         val secret = UiNode(className = "android.widget.EditText", hint = "验证码", text = "123456",
             editable = true, bounds = Box(20, 40, 180, 100))
-        val target = mainCoordinateSafetyTarget("s1", formatted(sensitive, secret), 50, 60)!!
+        val target = mainCoordinateSafetyTarget("s1", formatted(sensitive, secret).elements, 50, 60)!!
         assertTrue(SafetyRules.isSecretTarget(target))
         assertFalse(target.label.contains("123456"))
     }
@@ -84,9 +84,9 @@ class MainVisualEvidenceTest {
         val sensitive = UiNode(className = "android.widget.Button", text = "支付", bounds = Box(20, 140, 180, 200),
             clickable = true, actionClick = true, rawChildCount = 0)
         val formatted = formatted(button(), sensitive)
-        assertNull(mainCoordinateSafetyTarget("s1", formatted, 50, 60))
-        assertNull(mainCoordinateSafetyTarget("s1", formatted, 300, 300))
-        assertNull(mainCoordinateSafetyTarget("s1", formatted, 180, 160))
+        assertNull(mainCoordinateSafetyTarget("s1", formatted.elements, 50, 60))
+        assertNull(mainCoordinateSafetyTarget("s1", formatted.elements, 300, 300))
+        assertNull(mainCoordinateSafetyTarget("s1", formatted.elements, 180, 160))
     }
 
     private fun ocr(native: FormattedScreen, text: String): FormattedScreen = LocalOcrVisual.format(
@@ -99,9 +99,9 @@ class MainVisualEvidenceTest {
         for (word in listOf("发送", "支付")) {
             val recognized = ocr(native, word)
             assertTrue(recognized.text.contains("⚠"))
-            val target = mainCoordinateSafetyTarget("s1", native, 50, 60, recognized)!!
+            val target = mainCoordinateSafetyTarget("s1", native.elements, 50, 60, recognized)!!
             assertEquals(word, SafetyRules.sensitiveWord(target.label, target.viewId))
-            assertNull(mainCoordinateSafetyTarget("s1", native, 200, 60, recognized))
+            assertNull(mainCoordinateSafetyTarget("s1", native.elements, 200, 60, recognized))
         }
     }
 
@@ -109,10 +109,10 @@ class MainVisualEvidenceTest {
         val sensitive = UiNode(className = "android.widget.Button", text = "支付",
             bounds = Box(20, 40, 180, 100), clickable = true, actionClick = true, rawChildCount = 0)
         val native = formatted(sensitive)
-        val target = mainCoordinateSafetyTarget("s1", native, 50, 60, ocr(native, "Continue"))!!
+        val target = mainCoordinateSafetyTarget("s1", native.elements, 50, 60, ocr(native, "Continue"))!!
         assertEquals("支付", SafetyRules.sensitiveWord(target.label, target.viewId))
         val secret = formatted(UiNode(className = "android.widget.EditText", hint = "验证码",
             editable = true, bounds = Box(20, 40, 180, 100)))
-        assertTrue(SafetyRules.isSecretTarget(mainCoordinateSafetyTarget("s1", secret, 50, 60, ocr(secret, "Continue"))))
+        assertTrue(SafetyRules.isSecretTarget(mainCoordinateSafetyTarget("s1", secret.elements, 50, 60, ocr(secret, "Continue"))))
     }
 }

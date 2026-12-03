@@ -7,7 +7,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.SafetyRules
 import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
 
 /** Native rules take precedence; same-image OCR may add a known risk, never erase native facts. */
-internal fun mainCoordinateSafetyTarget(screenId: String, screen: FormattedScreen, x: Int, y: Int,
+internal fun mainCoordinateSafetyTarget(screenId: String, elements: List<ScreenElement>, x: Int, y: Int,
                                         ocrScreen: FormattedScreen? = null): TargetInfo? {
     fun label(element: ScreenElement): String {
         val name = element.ocrText ?: element.unclippedLabel ?: element.label
@@ -15,11 +15,11 @@ internal fun mainCoordinateSafetyTarget(screenId: String, screen: FormattedScree
         return if (SafetyRules.sensitiveWord(name, element.viewId) == null &&
             SafetyRules.sensitiveWord(description) != null) description!! else name
     }
-    val hits = screen.elements.filter { it.bounds.contains(x, y) }
+    val hits = elements.filter { it.bounds.contains(x, y) }
     val element = hits.firstOrNull {
         it.password || it.secret || (it.editable && SafetyRules.isSecret(label(it), it.viewId))
     } ?: hits.firstOrNull { SafetyRules.sensitiveWord(label(it), it.viewId) != null }
-        ?: return ocrScreen?.let { mainCoordinateSafetyTarget(screenId, it, x, y) }
+        ?: return ocrScreen?.let { mainCoordinateSafetyTarget(screenId, it.elements, x, y) }
     return TargetInfo(screenId, element.id, element.role, label(element), element.packageName, null,
         element.password, element.secret, element.editable, element.viewId,
         inputLabel = element.label.takeIf { element.editable && it.isNotBlank() }, coordinate = element.coordinate)

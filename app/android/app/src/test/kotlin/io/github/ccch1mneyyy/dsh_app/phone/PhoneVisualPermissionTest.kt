@@ -58,7 +58,7 @@ class PhoneVisualPermissionTest {
                 val ocr = if (ocrLines.isEmpty()) null else LocalOcrVisual.format(LocalOcrResult.Recognized(ocrLines),
                     400, 800, VisualBounds(0, 0, 400, 800), ImageGeometry(0, 0, 1f, 1f, 400, 800))
                     .numbered((formatted.elements.maxOfOrNull { it.id } ?: 0) + 1, window.id, window.packageName).appendTo(formatted)
-                mainCoordinateSafetyTarget(id, formatted, action.x, action.y, ocr)?.let { return VisualTarget(null, it) }
+                mainCoordinateSafetyTarget(id, formatted.elements, action.x, action.y, ocr)?.let { return VisualTarget(null, it) }
                 if (pointWindows == null) return null
                 val pkg = ScreenObservation("example.app", windows, box, false, false, false,
                     ScreenFormat.observationKeys(windows)).packageAt(action.x, action.y)
