@@ -36,6 +36,7 @@ import 'package:dsh_app/state/models_state.dart';
 import 'package:dsh_app/state/sessions_state.dart';
 import 'package:dsh_app/state/workspaces_state.dart';
 import 'package:dsh_client/dsh_client.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_riverpod/misc.dart' show Override;
@@ -313,12 +314,15 @@ class _FirstScreenVisit {
     Future<int> Function()? receipt,
     Future<int> Function()? prepareReceipt,
     bool contextSupported = true,
+    bool commitScreenLines = false,
+    String? Function()? screenStatus,
   }) async {
     final writes = <Map<String, Object?>>[];
     final preparations = <Map<String, Object?>>[];
     final order = <String>[];
     final preparedSessions = <String>{};
     final dirtySessions = <String>{};
+    late final CompanionSessionPeer peer;
     final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     addTearDown(() => server.close(force: true));
     server.listen((request) async {
@@ -357,8 +361,20 @@ class _FirstScreenVisit {
         writes.add(body);
         order.add('screen:${body['id']}');
         request.response.statusCode = await (receipt?.call() ?? Future.value(200));
-        if (request.response.statusCode == 200) dirtySessions.add(body['sessionId']! as String);
-        request.response.write(jsonEncode({'ok': true}));
+        final status = screenStatus?.call();
+        if (request.response.statusCode == 200 && status != 'dropped') {
+          final session = body['sessionId']! as String;
+          dirtySessions.add(session);
+          if (commitScreenLines && !(peer.records[session] ?? []).any((event) =>
+              event['type'] == 'assistant/message' && ((event['data']! as Map)['message']! as Map)['id'] == body['id'])) {
+            peer.journal(session, 'assistant/message', {
+              'turn': 0, 'step': 0, 'saidAtUtc': body['saidAtUtc'],
+              'message': {'id': body['id'], 'role': 'assistant',
+                'content': [{'type': 'text', 'text': body['text']}], 'source': {'kind': 'model', ...(body['source']! as Map)}},
+            });
+          }
+        }
+        request.response.write(jsonEncode({'ok': true, if (status != null) 'status': status}));
       } else {
         request.response
           ..statusCode = 404
@@ -366,7 +382,7 @@ class _FirstScreenVisit {
       }
       await request.response.close();
     });
-    final peer = CompanionSessionPeer(DshConnection(Uri.parse('http://127.0.0.1:${server.port}')));
+    peer = CompanionSessionPeer(DshConnection(Uri.parse('http://127.0.0.1:${server.port}')));
     addTearDown(peer.closeAll);
     final bindings = _FirstScreenBinding();
     final visit = await _Visit.open([], connection: HostConnection(client: peer, isLocal: true), sessions: bindings);
@@ -379,8 +395,8 @@ class _FirstScreenVisit {
     return _FirstScreenVisit(visit, peer, bindings, writes, preparations, order);
   }
 
-  MemoryRow screen(int serial, int at, {String? phone, String? role}) => visit.memory.store.submitMessage(
-    id: 'screen::00000000-0000-4000-8000-${serial.toString().padLeft(12, '0')}',
+  MemoryRow screen(int serial, int at, {String? phone, String? role, String? host}) => visit.memory.store.submitMessage(
+    id: 'screen:${host ?? ''}:00000000-0000-4000-8000-${serial.toString().padLeft(12, '0')}',
     sessionId: phone ?? visit.memory.store.lightSessionId,
     role: 'assistant',
     text: '屏幕里的第 $serial 句。',
@@ -4379,6 +4395,110 @@ void main() {
       expect(visit.attachment.preparing, isFalse);
     });
   }
+
+  test(
+    'each full send restores missing bound screen lines before prompting and skips host receipts',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      const session = 'first-screen-session';
+      final receipt = Completer<int>();
+      final fixture = await _FirstScreenVisit.open(receipt: () => receipt.future, commitScreenLines: true);
+      fixture.bindings.binding = const CompanionBinding(session);
+      final seen = fixture.screen(1, _now - 2000, host: session);
+      fixture.peer.journal(session, 'assistant/message', {
+        'turn': 0, 'step': 0, 'saidAtUtc': seen['said_at_utc'],
+        'message': {'id': seen['id'], 'role': 'assistant',
+          'content': [{'type': 'text', 'text': seen['text']}], 'source': {'kind': 'model'}},
+      });
+      final missing = fixture.screen(2, _now - 86400000, phone: 'earlier-phone-conversation', host: session);
+      fixture.screen(3, _now - 1, host: 'another-host-session');
+      fixture.screen(4, _now - 1, host: '$session:another-session');
+      fixture.screen(5, _now - 1);
+      final otherRole = fixture.visit.memory.store.ensureCompanionCharacter(sourceKey: 'workshop:other')['id']! as String;
+      fixture.screen(6, _now - 1, host: session, role: otherRole);
+      Future<void>? pending;
+      try {
+        pending = fixture.visit.attachment.submit('接着聊刚才那一句。');
+        await _until(() => fixture.writes.isNotEmpty || fixture.peer.prompts.isNotEmpty);
+        expect(fixture.writes.map((row) => row['id']), [missing['id']],
+            reason: 'an already bound conversation must recover its missing phone copy');
+        expect(fixture.peer.prompts, isEmpty, reason: 'the user turn waits for the screen receipt');
+        receipt.complete(200);
+        await pending;
+        expect(fixture.writes.single, {
+          'sessionId': session, 'id': missing['id'], 'text': missing['text'], 'saidAtUtc': missing['said_at_utc'],
+          'source': {'provider': 'unknown', 'model': 'unknown'},
+        });
+        expect(fixture.peer.prompts.single.text, '接着聊刚才那一句。');
+        await fixture.visit.attachment.submit('再继续。');
+        expect(fixture.writes, hasLength(1), reason: 'the synchronized host transcript confirms both original ids');
+        expect(fixture.peer.prompts, hasLength(2));
+        expect(fixture.visit.ui.failures, isEmpty);
+      } finally {
+        if (!receipt.isCompleted) receipt.complete(503);
+        await pending;
+      }
+    }, _Loopback()),
+  );
+
+  for (final (httpStatus, result) in [(404, 'appended'), (409, 'appended'), (503, 'appended'), (200, 'dropped')]) {
+    test(
+      'a $httpStatus/$result screen receipt is logged and retried only before the next full send',
+      () => HttpOverrides.runWithHttpOverrides(() async {
+        const session = 'first-screen-session';
+        final logs = <String>[];
+        final previousPrint = debugPrint;
+        debugPrint = (String? message, {int? wrapWidth}) { if (message != null) logs.add(message); };
+        addTearDown(() => debugPrint = previousPrint);
+        var attempt = 0;
+        final fixture = await _FirstScreenVisit.open(
+          receipt: () async => ++attempt == 1 ? httpStatus : 200,
+          screenStatus: () => attempt == 1 ? result : 'appended',
+          commitScreenLines: true,
+        );
+        fixture.bindings.binding = const CompanionBinding(session);
+        final line = fixture.screen(1, _now - 1000, host: session);
+        await fixture.visit.attachment.submit('刚才那句话。');
+        expect(fixture.writes.map((row) => row['id']), [line['id']]);
+        expect(fixture.peer.prompts, hasLength(1), reason: 'failed history delivery does not block ordinary conversation');
+        expect(logs.where((message) => message.contains('Companion screen line') && message.contains(line['id']! as String)),
+            isNotEmpty, reason: 'the unavailable or dropped write must have a visible diagnostic');
+        await fixture.visit.attachment.submit('再说说那句话。');
+        expect(fixture.writes.map((row) => row['id']), [line['id'], line['id']],
+            reason: 'the later user turn retries the same id, never a new assistant line');
+        await fixture.visit.attachment.submit('继续聊。');
+        expect(fixture.writes, hasLength(2), reason: 'a committed host receipt ends replay');
+        expect(fixture.peer.prompts, hasLength(3));
+        expect(fixture.visit.ui.failures, isEmpty);
+      }, _Loopback()),
+    );
+  }
+
+  test(
+    'cancelling a bound screen replay drops the remaining batch and the waiting user turn',
+    () => HttpOverrides.runWithHttpOverrides(() async {
+      const session = 'first-screen-session';
+      final receipt = Completer<int>();
+      final fixture = await _FirstScreenVisit.open(receipt: () => receipt.future, commitScreenLines: true);
+      fixture.bindings.binding = const CompanionBinding(session);
+      fixture.screen(1, _now - 2000, host: session);
+      fixture.screen(2, _now - 1000, host: session);
+      Future<void>? pending;
+      try {
+        pending = fixture.visit.attachment.submit('稍等一下。');
+        await _until(() => fixture.writes.isNotEmpty || fixture.peer.prompts.isNotEmpty);
+        expect(fixture.writes, hasLength(1));
+        expect(fixture.peer.prompts, isEmpty);
+        fixture.visit.attachment.stop();
+        receipt.complete(200);
+        await pending;
+        expect(fixture.writes, hasLength(1));
+        expect(fixture.peer.prompts, isEmpty);
+      } finally {
+        if (!receipt.isCompleted) receipt.complete(503);
+        await pending;
+      }
+    }, _Loopback()),
+  );
 
   for (final selectedCard in [false, true]) {
     test(
