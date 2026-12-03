@@ -246,8 +246,10 @@ Future<PhoneOperatorResult> runPhoneOperator({
         while (!task.isCancelled && await commands.moveNext()) {
           if (interrupted() case final reason?) return handoff(reason);
           switch (commands.current) {
-            case PhoneOperatorFinish(:final evidence):
-              final verified = context.current.verifyEvidence(evidence);
+            case PhoneOperatorFinish(:final evidence, :final ignoreRowNumber):
+              final verified = ignoreRowNumber
+                  ? context.current.verifyEvidenceRows(evidence)
+                  : context.current.verifyEvidence(evidence);
               if (verified == null) return handoff('当前屏幕缺少完成证据'); // l10n:keep
               return PhoneOperatorResult._(true, '', verified, context);
             case PhoneOperatorHandoff(:final reason):
@@ -309,6 +311,9 @@ Future<PhoneOperatorResult> runPhoneOperator({
                 case PhoneOperatorOutcome.skipped:
                   break;
                 default:
+                  if (result.outcome == PhoneOperatorOutcome.sensitive && result.actionConfirmed) {
+                    return handoff('${result.outcome.name} · $summary');
+                  }
                   return handoff(summary);
               }
               // A missing optional target or cached lookup is not another observation.
