@@ -278,6 +278,14 @@ class PhoneSkillUnicodeInputEchoTest {
         transformedBeforeDisplayClipping(value, value.uppercase(java.util.Locale.ROOT))
     }
 
+    @Test fun percentEncodingBeforeDisplayClippingRemainsPrivateInBothCompilers() {
+        for (value in listOf("夜".repeat(80), "orchard path ".repeat(30).trim())) {
+            val encoded = URLEncoder.encode(value, "UTF-8")
+            for (echo in listOf(encoded, encoded.replace("+", "%20")).distinct())
+                transformedBeforeDisplayClipping(value, echo)
+        }
+    }
+
     @Test fun aPrefixBeforeDisplayClippingRemainsPrivateInBothCompilers() {
         val value = "account-" + "x".repeat(350)
         transformedBeforeDisplayClipping(value, "Saved $value", witnesses = true)
