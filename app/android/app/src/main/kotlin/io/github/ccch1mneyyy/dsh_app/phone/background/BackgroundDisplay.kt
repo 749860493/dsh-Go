@@ -340,8 +340,11 @@ class BackgroundDisplay internal constructor(
     override fun visualScope(screenId: String): VisualScope? = coordinateImage.scope(screenId)
     override fun coordinateTarget(action: PhoneAction.TapXY): VisualTarget? {
         if (!coordinateEpochCurrent() || action.gesture != PhoneAction.CoordinateGesture.TAP) return null
-        val index = coordinateImage.targetAt(action.screenId, action.x, action.y) ?: return null
         val scope = coordinateImage.scope(action.screenId) ?: return null
+        coordinateImage.sensitiveTargetAt(action.screenId, action.x, action.y)?.let {
+            return VisualTarget(scope, it.target(action.screenId, scope.packageName))
+        }
+        val index = coordinateImage.targetAt(action.screenId, action.x, action.y) ?: return null
         val target = target(action.screenId, index) ?: return null
         return VisualTarget(scope, target)
     }
@@ -931,7 +934,10 @@ class BackgroundDisplay internal constructor(
         val eligible = if (coordinate == null) emptyMap() else BackgroundCoordinateImage.targets(
             response.get(Proto.COORDINATE_TARGETS_VERSION), response.get(Proto.COORDINATE_TARGET_INDICES),
             response.get(Proto.COORDINATE_TARGET_BOUNDS), elements.size, coordinate.width, coordinate.height)
-        coordinateImage.candidate(id, coordinate, eligible)
+        val sensitive = if (coordinate == null) emptyList() else BackgroundCoordinateTarget.parse(
+            response.get(Proto.COORDINATE_SENSITIVE_INDICES), response.get(Proto.COORDINATE_SENSITIVE_BOUNDS),
+            response.get(Proto.COORDINATE_SENSITIVE_WORDS), coordinate.width, coordinate.height)
+        coordinateImage.candidate(id, coordinate, eligible, sensitiveTargets = sensitive)
         coordinateOcrEpoch = ocrOnlyEpoch
         if (coordinate != null) {
             // l10n:keep agent coordinate protocol
