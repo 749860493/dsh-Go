@@ -786,7 +786,9 @@ class _CompanionAgentVisit {
             );
       recordInteraction('chat', source: source);
       onCommitted?.call(source);
-      if (farewell.hasMatch(raw.trim())) followupRetired = true;
+      // A resident can keep this Visit overnight. New committed words replace
+      // its farewell state; a failed source never reaches this point.
+      followupRetired = farewell.hasMatch(raw.trim());
       if (originCurrent()) origin.committed(raw);
       final now = sourceClock == null
           ? DateTime.now()
