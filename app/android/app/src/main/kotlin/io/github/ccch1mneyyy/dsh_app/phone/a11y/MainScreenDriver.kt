@@ -294,12 +294,13 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 else -> {
                     val window = if (cap.windows.size == 1) cap.windows[0] else null
                     val secrets = secretFieldBounds(cap.windows)
-                    val capturedTransitions = visual.transitions()
+                    val capturedTransitions = cap.imageTransitions ?: visual.transitions()
                     val shot = shooter.shoot(window, cap.screen, snap.screen.elements, secrets, minOf(left - 300, 3_000),
                         image = publicImage,
                         readLocalText = readLocal,
                         localTextPrivacyAllowed = ocrAllowed(cap, snap, generation),
-                        localTextCancelled = { !ocrAllowed(cap, snap, generation) || localOcr.enabledEpoch() != epoch })
+                        localTextCancelled = { !ocrAllowed(cap, snap, generation) || localOcr.enabledEpoch() != epoch },
+                        readableTree = snap.observation.readableTree)
                     localText = when {
                         snap.screen.poorTree && epoch == null -> shooter.localTextWithoutFrame()
                         snap.screen.poorTree && !readLocal -> LocalOcrResult.Unavailable(LocalOcrResult.Reason.PRIVACY_UNVERIFIED)
@@ -313,8 +314,10 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     val privateText = decoded?.sensitiveText == true
                     secure = shot.secure
                     if (secure) visual.observed(null, null)
-                    if (shot.bytes != null && !privateText &&
-                        visual.candidate(snap.id, capturedTransitions)) {
+                    val candidate = !privateText && shot.observation != null &&
+                        (shot.bytes != null || formatted?.hasPoints == true) &&
+                        imageCandidate(snap, cap, capturedTransitions, start + OBSERVE_MS)
+                    if (shot.bytes != null && candidate) {
                         bytes = shot.bytes
                         mime = shot.mime
                         imageReadPackages = ImageReadSources.knownPackages(cap, shot, ownPackage)
@@ -325,11 +328,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         // l10n:keep agent screen result
                         shot.takenAtMillis?.let { text.append("\n截图时间：${shotClock.format(Date(it))}（系统截图时间戳，设备时钟）。") }
                     // l10n:keep agent screen result
-                    } else if (formatted?.hasPoints == true && !privateText && shot.observation != null &&
-                        visual.candidate(snap.id, capturedTransitions)) {
+                    } else if (formatted?.hasPoints == true && candidate) {
                         snap.image = shot.observation
                         snap.ocrOnlyEpoch = epoch
-                    } else if (publicImage && !privateText) text.append("\n提示：${shot.error ?: "截图失败"}。")
+                    } else if (publicImage && !privateText) text.append("\n提示：${shot.error ?: if (shot.bytes != null)
+                        "截图期间窗口已变化，这次没有附截图，请重新读屏" else "截图失败"}。")
                     if (snap.image != null && window != null) {
                         formatted = formatted?.numbered((snap.screen.elements.maxOfOrNull { it.id } ?: 0) + 1,
                             window.id, snap.packageName, ocrNativeTargets(snap))
@@ -1306,7 +1309,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             ?: return ActionResult(false, "屏幕 ${a.screenId} 没有已通过本次过滤的截图。坐标操作要先用 screen 加 image 拿一张实际保留的截图。")
         val geometry = image.geometry
         // l10n:keep agent screen result
-        if (!image.isFresh(SystemClock.uptimeMillis())) return ActionResult(false, "截图已超过 90 秒，没有点击。请重新 screen 加 image 再点。", observeQuiet())
+        if (!image.isFresh(SystemClock.uptimeMillis())) return ActionResult(false, "截图已超过 ${image.ttlMs / 1_000} 秒，没有点击。请重新 screen 加 image 再点。", observeQuiet())
         val point = geometry.toScreen(a.x, a.y)
             // l10n:keep agent screen result
             ?: return ActionResult(false, "坐标 (${a.x}, ${a.y}) 不在这张截图里（${geometry.width}×${geometry.height}）。")
@@ -1326,7 +1329,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val cap = capture()
         try {
             val current = observation(cap)
-            if (!coordinatePageAllowed(cap) || !current.reusableCoordinates(snap.observation, point.first, point.second)) {
+            if (!coordinatePageAllowed(cap) || !current.reusableCoordinates(snap.observation, point, end)) {
                 val reason = if (current.hasSecretFields || snap.observation.hasSecretFields)
                     "当前或上次观察含密码 / 验证码 / 支付框，不执行坐标手势。请 handoff 交给用户。" // l10n:keep agent safety result
                 else "截图目标附近或当前应用已变化，没有点击。请重新看屏幕。" // l10n:keep agent screen result
@@ -1356,7 +1359,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val revalidate = {
             if (abortGen != gen || !published() || !availability().ok || !image.isFresh(SystemClock.uptimeMillis())) false
             else {
-                val checked = visual.revalidateCoordinates(transitions) {
+                val checked = visual.revalidateCoordinates(transitions, image.readableTree) {
                     val left = actionDeadline - SystemClock.uptimeMillis()
                     if (left <= 0 || deadline.permits() == false) false
                     else {
@@ -1365,7 +1368,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                             // The worker's invocation scope is captured before posting; main has no thread-local scope.
                             waitScope?.recordNodes(fresh.visitedNodes.toLong())
                             coordinatePageAllowed(fresh) &&
-                                observation(fresh).reusableCoordinates(snap.observation, point.first, point.second)
+                                observation(fresh).reusableCoordinates(snap.observation, point, end)
                         } finally { fresh.recycle() }
                     }
                 }
@@ -1373,9 +1376,13 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 else { dispatchScope = visual.currentScope(); transitions = checked; true }
             }
         }
+        var gestureAttempted = false
         val start: (() -> Boolean) -> Boolean = { send ->
             actuator.coordinateStart({ published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) &&
-                image.isFresh(SystemClock.uptimeMillis()) && visual.isCurrent(dispatchScope, transitions) }, admission, deadline, revalidate, send)
+                image.isFresh(SystemClock.uptimeMillis()) && visual.isCurrent(dispatchScope, transitions) }, admission, deadline, revalidate) {
+                gestureAttempted = true
+                send()
+            }
         }
         // l10n:keep agent screen result
         val accepted = when (a.gesture) {
@@ -1384,7 +1391,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             PhoneAction.CoordinateGesture.SWIPE -> actuator.swipe(point.first, point.second, end!!.first, end.second, a.durationMs, start)
         }
         if (!accepted) {
-            val message = "系统未确认手势完成；可能已产生部分效果，请先读屏，不要直接重试。" // l10n:keep
+            val message = coordinateFailureMessage(gestureAttempted)
+            if (!gestureAttempted) return ActionResult(false, message, deadlineReached = deadline.blocked)
             if (cancelled(gen)) return ActionResult(false, message)
             return after(before, snap, gen, message, previousImage = beforeImage, ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
         }
@@ -1445,12 +1453,13 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 !snap.protectedPage && old != null && observation.sameContext(old)
             try {
                 if ((compareFrame || readLocal) && remaining > 300) {
-                    val capturedTransitions = visual.transitions()
+                    val capturedTransitions = cap.imageTransitions ?: visual.transitions()
                     val shot = shooter.shoot(cap.windows.singleOrNull(), cap.screen, emptyList(), emptyList(),
                         minOf(2_500, remaining - 300), image = false,
                         readLocalText = readLocal,
                         localTextPrivacyAllowed = readLocal,
-                        localTextCancelled = { !ocrAllowed(cap, snap, gen) || localOcr.enabledEpoch() != epoch })
+                        localTextCancelled = { !ocrAllowed(cap, snap, gen) || localOcr.enabledEpoch() != epoch },
+                        readableTree = observation.readableTree)
                     screenshotSecure = shot.secure
                     if (screenshotSecure) {
                         visual.observed(null, null)
@@ -1466,7 +1475,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         if (SystemClock.uptimeMillis() < actionDeadline && epoch == localOcr.enabledEpoch() &&
                             ocrAllowed(cap, snap, gen)) {
                             if (!result.sensitiveText && result.hasPoints && shot.observation != null &&
-                                visual.candidate(snap.id, capturedTransitions)) {
+                                imageCandidate(snap, cap, capturedTransitions, actionDeadline)) {
                                 snap.image = shot.observation
                                 snap.ocrOnlyEpoch = epoch
                                 result = result.numbered((snap.screen.elements.maxOfOrNull { it.id } ?: 0) + 1,
@@ -1521,7 +1530,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val remaining = actionDeadline - SystemClock.uptimeMillis()
         if (remaining <= 0) return null
         val shot = shooter.shoot(window, cap.screen, emptyList(), emptyList(), minOf(2_500, remaining), image = false,
-            localTextCancelled = { !published() || Thread.currentThread().isInterrupted })
+            localTextCancelled = { !published() || Thread.currentThread().isInterrupted },
+            readableTree = !unavailable(cap) && !cap.truncated && !cap.partial && ScreenFormat.index(cap.windows).isNotEmpty())
         if (shot.secure) visual.observed(null, null)
         return shot
     }
@@ -1743,12 +1753,13 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     } == true
 
     private fun capture(timeoutMs: Long = CAPTURE_MS, typed: Boolean = false): Capture {
-        val transitions = if (typed) visual.transitions() else null
+        val imageTransitions = visual.transitions()
+        val transitions = imageTransitions.takeIf { typed }
         val events = if (typed) clock.count else null
         // Cache invalidation is a qualification input, not an assertion of an atomic WMS snapshot.
         val fresh = Build.VERSION.SDK_INT in 34..37 && runCatching { service.clearCache() }.getOrDefault(false)
         try {
-            return TreeCapture.capture(service, screenBox(), ownPackage, timeoutMs, transitions.takeIf { fresh }, events.takeIf { fresh }).also { cap ->
+            return TreeCapture.capture(service, screenBox(), ownPackage, timeoutMs, transitions.takeIf { fresh }, events.takeIf { fresh }, imageTransitions).also { cap ->
                 runtimeWaits.current()?.recordNodes(cap.visitedNodes.toLong())
                 val window = cap.windows.singleOrNull()
                 val titles = cap.windows.mapNotNull { it.title } + ProtectedPages.titleTexts(window?.root, cap.screen.height)
@@ -1776,9 +1787,20 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
 
     private fun unavailable(cap: Capture) = WindowContent.unavailable(cap.hiddenWindowTitle != null, cap.unreadableWindowTitle != null, cap.windows)
 
+    /** Event-free images use the original enumeration. An event only adds a package-metadata read. */
+    private fun imageCandidate(snap: Snapshot, cap: Capture, capturedTransitions: Long, deadline: Long): Boolean =
+        visual.candidate(snap.id, capturedTransitions, snap.observation.readableTree, cap.imagePackages) {
+            val remaining = deadline - SystemClock.uptimeMillis()
+            if (remaining <= 0 || !published()) null
+            else TreeCapture.imagePackages(service, cap.screen, minOf(CAPTURE_MS, remaining))?.let { (packages, visits) ->
+                runtimeWaits.current()?.recordNodes(visits.toLong())
+                packages
+            }
+        }
+
     private fun observation(cap: Capture) = ScreenObservation(
         cap.packageName, cap.windows, cap.screen, cap.keyboardShown, unavailable(cap), cap.truncated || cap.partial,
-        ScreenFormat.observationKeys(cap.windows), cap.visualOcclusions,
+        ScreenFormat.observationKeys(cap.windows), cap.visualOcclusions, cap.imagePackages,
     )
 
     private fun locate(cap: Capture, el: ScreenElement): IndexedElement? =

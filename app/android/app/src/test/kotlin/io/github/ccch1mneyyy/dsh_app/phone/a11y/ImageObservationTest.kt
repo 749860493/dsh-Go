@@ -53,7 +53,7 @@ class ImageObservationTest {
     }
 
     @Test fun expiryUsesCaptureTimeAndDoesNotAllowFutureOrOlderFrames() {
-        val old = ImageObservation(geometry, 1_000, frame())
+        val old = ImageObservation(geometry, 1_000, frame(), readableTree = true)
         assertFalse(old.isFresh(999))
         assertTrue(old.isFresh(1_000))
         assertTrue(old.isFresh(31_000))

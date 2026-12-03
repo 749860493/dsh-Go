@@ -54,8 +54,14 @@ internal class VisualFrame private constructor(
     }
 }
 
-internal class ImageObservation(val geometry: ImageGeometry, val capturedUptimeMs: Long, val frame: VisualFrame) {
-    fun isFresh(nowUptimeMs: Long): Boolean = nowUptimeMs - capturedUptimeMs in 0..TTL_MS
+internal class ImageObservation(val geometry: ImageGeometry, val capturedUptimeMs: Long, val frame: VisualFrame,
+                                val readableTree: Boolean = false) {
+    val ttlMs: Long get() = if (readableTree) TTL_MS else UNREADABLE_TTL_MS
+    fun isFresh(nowUptimeMs: Long): Boolean = nowUptimeMs - capturedUptimeMs in 0..ttlMs
+
+    /** The peer captures pixels before its existing tree read; binding that read never renews the image. */
+    fun forTree(readable: Boolean): ImageObservation =
+        ImageObservation(geometry, capturedUptimeMs, frame, readableTree = readable)
 
     /** Time and viewport only. The caller separately checks the existing tree/window context. */
     fun sameViewportAs(current: ImageObservation, nowUptimeMs: Long): Boolean =
@@ -70,5 +76,8 @@ internal class ImageObservation(val geometry: ImageGeometry, val capturedUptimeM
     fun changeFrom(previous: ImageObservation): VisualFrame.Change =
         if (geometry == previous.geometry) frame.changeFrom(previous.frame) else VisualFrame.Change.UNAVAILABLE
 
-    companion object { const val TTL_MS = 90_000L }
+    companion object {
+        const val TTL_MS = 90_000L
+        const val UNREADABLE_TTL_MS = 30_000L
+    }
 }

@@ -43,13 +43,13 @@ class ScreenCoordinateReuseTest {
         }
     }
 
-    @Test fun ordinaryDescriptionAndHintChangesDoNotRetireTheCoordinate() {
+    @Test fun descriptionIsIdentityWhileAnOrdinaryHiddenHintCanChange() {
         val before = screen(listOf(target()))
-        for (changed in listOf(target(desc = "下一页"), target(hint = "继续"))) {
-            assertTrue(screen(listOf(changed)).reusableCoordinates(before, 200, 200))
-        }
+        assertFalse(screen(listOf(target(desc = "下一页"))).reusableCoordinates(before, 200, 200))
+        assertTrue(screen(listOf(target(hint = "继续"))).reusableCoordinates(before, 200, 200))
         val sensitive = screen(listOf(target(desc = "发送")))
         assertTrue(screen(listOf(target(desc = "发送"))).reusableCoordinates(sensitive, 200, 200))
+        assertFalse(screen(listOf(target(desc = "下一页"))).reusableCoordinates(sensitive, 200, 200))
     }
 
     @Test fun aDistantRiskChangeDoesNotRetireTheCoordinate() {
@@ -101,11 +101,13 @@ class ScreenCoordinateReuseTest {
             .reusableCoordinates(before, 200, 200))
     }
 
-    @Test fun emptyOrUnreadableContentMayUseItsAlreadyAcceptedImage() {
+    @Test fun emptyOrUnreadableContentNeedsTheWholeObservedContextToStayIdentical() {
         for (unreadable in listOf(false, true)) {
             val before = screen(emptyList(), keyboard = null, unavailable = unreadable)
+            assertFalse(before.readableTree)
+            assertTrue(screen(emptyList(), keyboard = null, unavailable = unreadable).reusableCoordinates(before, 200, 200))
             val current = screen(emptyList(), keyboard = true, unavailable = unreadable)
-            assertTrue(current.reusableCoordinates(before, 200, 200))
+            assertFalse(current.reusableCoordinates(before, 200, 200))
             assertFalse(current.reusableCoordinates(before))
             assertFalse(current.comparableTo(before)) // The gesture still does not prove semantic success.
         }
@@ -159,5 +161,31 @@ class ScreenCoordinateReuseTest {
         )
         assertEquals(1, cases.count { (old, current) -> current.reusableCoordinates(old) })
         assertEquals(5, cases.count { (old, current) -> current.reusableCoordinates(old, 200, 200) })
+    }
+
+    @Test fun aSwipeComparesItsEndNeighbourhoodAsWellAsItsStart() {
+        val end = 200 to 650
+        val before = screen(listOf(target(), target("End", Box(160, 630, 240, 670))))
+        val changed = screen(listOf(target(), target("Changed", Box(160, 630, 240, 670))))
+        assertTrue(changed.reusableCoordinates(before, 200, 200))
+        assertFalse(changed.reusableCoordinates(before, 200 to 200, end))
+        assertTrue(before.reusableCoordinates(before, 200 to 200, end))
+    }
+
+    @Test fun swipeStillIgnoresAChangeOutsideBothEndpointNeighbourhoods() {
+        val before = screen(listOf(target(), target("End", Box(160, 630, 240, 670))))
+        val far = screen(listOf(target(), target("End", Box(160, 630, 240, 670)),
+            UiNode(text = "09:01", bounds = Box(0, 380, 80, 410))))
+        assertTrue(far.reusableCoordinates(before, 200 to 200, 200 to 650))
+    }
+
+    @Test fun aNewImageSourceOutsideTheTargetStillRetiresItsCoordinates() {
+        val windows = listOf(window(listOf(target())))
+        fun sources(packages: Set<String>) = ScreenObservation("example.app", windows, frame, false, false, false,
+            ScreenFormat.observationKeys(windows), imagePackages = packages)
+        val before = sources(setOf("example.app", "keyboard.app"))
+        assertTrue(sources(setOf("example.app", "keyboard.app")).reusableCoordinates(before, 200, 200))
+        assertTrue(sources(setOf("example.app")).reusableCoordinates(before, 200, 200))
+        assertFalse(sources(setOf("example.app", "keyboard.app", "denied.app")).reusableCoordinates(before, 200, 200))
     }
 }

@@ -82,7 +82,7 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
     fun shoot(window: UiWindow?, screen: Box, marks: List<ScreenElement>, secrets: List<Box>, timeoutMs: Long, image: Boolean = true,
         readLocalText: Boolean = false, localTextPrivacyAllowed: Boolean = false,
         localTextCancelled: () -> Boolean = { false }, frameWanted: ((ByteArray) -> Boolean)? = null,
-        maxImageSide: Int = 1300): Shot {
+        maxImageSide: Int = 1300, readableTree: Boolean = false): Shot {
         require(maxImageSide in 1..1300)
         val deadline = SystemClock.uptimeMillis() + timeoutMs
         // l10n:keep agent screenshot result
@@ -126,7 +126,7 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
             val sx = w.toFloat() / origin.width.coerceAtLeast(1)
             val sy = h.toFloat() / origin.height.coerceAtLeast(1)
             val geometry = ImageGeometry(origin.left, origin.top, sx, sy, w, h)
-            val observation = ImageObservation(geometry, raw.capturedUptimeMs, frame)
+            val observation = ImageObservation(geometry, raw.capturedUptimeMs, frame, readableTree = readableTree)
             val viewport = io.github.ccch1mneyyy.dsh_app.phone.VisualBounds(origin.left, origin.top, origin.right, origin.bottom)
             if (!image) return Shot(null, null, geometry, false, null, takenAt, observation,
                 localText, bitmap.width, bitmap.height, viewport,

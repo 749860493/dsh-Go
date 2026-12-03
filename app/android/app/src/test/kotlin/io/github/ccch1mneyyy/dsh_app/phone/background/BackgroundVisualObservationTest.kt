@@ -13,7 +13,7 @@ class BackgroundVisualObservationTest {
 
     private fun image(at: Long = 100, color: Int = 0xff303030.toInt(), width: Int = 48) =
         ImageObservation(ImageGeometry(0, 0, 1f, 1f, width, 48), at,
-            VisualFrame.capture(width, 48) { _, row -> row.fill(color) })
+            VisualFrame.capture(width, 48) { _, row -> row.fill(color) }, readableTree = true)
     private fun observation(scope: BackgroundVisualObservation.Scope = this.scope,
         frame: ImageObservation = image(), now: Long = frame.capturedUptimeMs) =
         BackgroundVisualObservation.create(scope, frame, true, false, false, now)!!

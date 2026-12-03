@@ -7,7 +7,8 @@ class ImageCoordinateReuseTest {
     private val frame = VisualFrame.capture(8, 8) { _, row -> row.fill(0xff808080.toInt()) }
     private val cropped = ImageGeometry(20, 80, 0.5f, 0.5f, 240, 400)
     private val display = ImageGeometry(0, 0, 1f, 1f, 600, 1000)
-    private fun image(time: Long, geometry: ImageGeometry = cropped) = ImageObservation(geometry, time, frame)
+    private fun image(time: Long, geometry: ImageGeometry = cropped, readable: Boolean = true) =
+        ImageObservation(geometry, time, frame, readableTree = readable)
 
     @Test fun aVerificationDisplayCaptureKeepsTheOriginalCroppedPixelMapping() {
         val original = image(1_000)
@@ -33,5 +34,24 @@ class ImageCoordinateReuseTest {
         assertNull(original.reusablePoint(image(2_000), -1, 100, 2_000))
         assertNull(original.reusablePoint(image(2_000), 240, 100, 2_000))
         assertNull(original.reusablePoint(image(2_000), 100, 400, 2_000))
+    }
+
+    @Test fun anUnreadableImageKeepsThirtySecondsEvenWithAFreshReadableVerification() {
+        val original = image(1_000, readable = false)
+        assertEquals(30_000L, original.ttlMs)
+        assertEquals(220 to 280, original.reusablePoint(image(31_000), 100, 100, 31_000))
+        assertNull(original.reusablePoint(image(31_001), 100, 100, 31_001))
+        assertNull(original.reusablePoint(image(90_000), 100, 100, 90_000))
+    }
+
+    @Test fun bindingTheExistingTreeDoesNotRenewThePixelsTimestamp() {
+        val raw = image(1_000, readable = false)
+        val bound = raw.forTree(true)
+        assertEquals(raw.capturedUptimeMs, bound.capturedUptimeMs)
+        assertSame(raw.frame, bound.frame)
+        assertEquals(raw.geometry, bound.geometry)
+        assertTrue(bound.isFresh(91_000))
+        assertFalse(bound.isFresh(91_001))
+        assertFalse(raw.forTree(false).isFresh(31_001))
     }
 }

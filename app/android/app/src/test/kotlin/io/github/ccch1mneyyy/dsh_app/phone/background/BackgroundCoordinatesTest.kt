@@ -11,7 +11,7 @@ class BackgroundCoordinatesTest {
     private val scope = BackgroundCoordinateObservation.Scope(Any(), "owner", PhoneAppIdentity("example.app", 1010123))
     private val window = BackgroundVisualObservation.Window(7, 0, 0, 48, 48)
     private fun image(at: Long = 100, color: Int = 0xff303030.toInt()) = ImageObservation(
-        ImageGeometry(0, 0, 1f, 1f, 48, 48), at, VisualFrame.capture(48, 48) { _, row -> row.fill(color) })
+        ImageGeometry(0, 0, 1f, 1f, 48, 48), at, VisualFrame.capture(48, 48) { _, row -> row.fill(color) }, readableTree = true)
     private fun observed() = BackgroundCoordinateObservation.create("nonce", scope, window, "canvas-root-context", image(), true, false, false, 100)!!
     private fun request(gesture: String = "tap") = mutableMapOf<String, Any?>(
         Proto.OP to Proto.OP_COORDINATE, Proto.OWNER to "owner", Proto.PKG to "example.app",

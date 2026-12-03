@@ -18,7 +18,7 @@ class MainCoordinateDispatchTest {
         return ScreenObservation(pkg, windows, frame, false, empty, false, ScreenFormat.observationKeys(windows))
     }
 
-    private class Run(val state: MainVisualState = MainVisualState(Any())) {
+    private class Run(val state: MainVisualState = MainVisualState(Any()), val readableTree: Boolean = true) {
         var scope = state.observed(1, "example.app")
         var revision = state.transitions()
         var reads = 0
@@ -32,7 +32,7 @@ class MainCoordinateDispatchTest {
                 tasks.runIfCurrent(owner) { accepted = claim() }
                 accepted
             }, deadline, revalidate = {
-                val checked = state.revalidateCoordinates(revision) { reads++; check() }
+                val checked = state.revalidateCoordinates(revision, readableTree) { reads++; check() }
                 if (checked == null) false else { revision = checked; true }
             }) { writes++; true }
     }
@@ -87,24 +87,24 @@ class MainCoordinateDispatchTest {
         }
     }
 
-    @Test fun anOrdinaryDescriptionOrHintChangeStillDispatchesAfterOneLocalRead() {
-        for (changed in listOf(observation(desc = "下一页"), observation(hint = "继续"))) {
+    @Test fun anOrdinaryDescriptionChangeStopsButAnOrdinaryHintChangeStillDispatches() {
+        for ((changed, expected) in listOf(observation(desc = "下一页") to false, observation(hint = "继续") to true)) {
             val run = Run()
             val before = observation()
             val ticket = run.ticket { changed.reusableCoordinates(before, 200, 200) }
             run.state.windowChanged()
             ticket.run()
-            assertTrue(ticket.awaitStart(0))
+            assertEquals(expected, ticket.awaitStart(0))
             assertEquals(1, run.reads)
-            assertEquals(1, run.writes)
+            assertEquals(if (expected) 1 else 0, run.writes)
         }
     }
 
-    @Test fun anAcceptedImageAllowsAnEmptyTreeWithoutInventingOrReusingImageAuthority() {
-        val run = Run()
+    @Test fun anAcceptedEmptyTreeImageIsRetiredByAnEventWithoutAnotherRead() {
+        val run = Run(readableTree = false)
         run.scope = run.state.observed(null, null)
         run.state.publish("image")
-        run.state.candidate("image", run.revision)
+        run.state.candidate("image", run.revision, readableTree = false)
         assertFalse(run.state.consume("image"))
         run.state.accept("image")
         assertTrue(run.state.consume("image"))
@@ -112,10 +112,48 @@ class MainCoordinateDispatchTest {
         val ticket = run.ticket { observation(empty = true).reusableCoordinates(before, 200, 200) }
         run.state.windowChanged()
         ticket.run()
-        assertTrue(ticket.awaitStart(0))
-        assertEquals(1, run.reads)
-        assertEquals(1, run.writes)
+        assertFalse(ticket.awaitStart(0))
+        assertEquals(0, run.reads)
+        assertEquals(0, run.writes)
         assertFalse(run.state.consume("image"))
+    }
+
+    @Test fun anAcceptedEmptyTreeImageCanDispatchWhenNoEventIntervenes() {
+        val run = Run(readableTree = false)
+        run.scope = run.state.observed(null, null)
+        run.state.publish("image")
+        assertTrue(run.state.candidate("image", run.revision, readableTree = false))
+        run.state.accept("image")
+        assertTrue(run.state.consume("image"))
+        val ticket = run.ticket { error("no event needs no additional tree") }
+        ticket.run()
+        assertTrue(ticket.awaitStart(0))
+        assertEquals(0, run.reads)
+        assertEquals(1, run.writes)
+    }
+
+    @Test fun aLateChangeAtOnlyTheSwipeEndpointStopsTheActualSend() {
+        val start = 200 to 200
+        val end = 200 to 650
+        fun screen(endLabel: String) : ScreenObservation {
+            val nodes = listOf(UiNode(text = "Start", clickable = true, bounds = Box(160, 180, 240, 220)),
+                UiNode(text = endLabel, clickable = true, bounds = Box(160, 630, 240, 670)))
+            val windows = listOf(UiWindow(1, WindowKind.APP, "example.app", null, frame,
+                UiNode(bounds = frame, children = nodes)))
+            return ScreenObservation("example.app", windows, frame, false, false, false, ScreenFormat.observationKeys(windows))
+        }
+        val before = screen("End")
+        for (changed in listOf(false, true)) {
+            val run = Run()
+            val current = screen(if (changed) "Changed" else "End")
+            assertTrue(current.reusableCoordinates(before, start.first, start.second))
+            val ticket = run.ticket { current.reusableCoordinates(before, start, end) }
+            run.state.windowChanged()
+            ticket.run()
+            assertEquals(!changed, ticket.awaitStart(0))
+            assertEquals(1, run.reads)
+            assertEquals(if (changed) 0 else 1, run.writes)
+        }
     }
 
     @Test fun stopDuringTheLocalReadWinsAndTheReadDoesNotHoldTheTaskLock() {

@@ -8,6 +8,7 @@ internal class MainVisualState(private val driverEpoch: Any) {
     private var published: Pair<String, VisualScope.Main?>? = null
     private var imageId: String? = null
     private var accepted = false
+    private var imageReadableTree = false
     /** Window transitions reported by accessibility events; no capture needed, known scope or not. */
     private var transitions = 0L
 
@@ -30,17 +31,34 @@ internal class MainVisualState(private val driverEpoch: Any) {
         current === scope && this.transitions == transitions
     @Synchronized fun transitions(): Long = transitions
     /** Read only after an intervening event, outside this monitor; the caller checks the returned revision at claim. */
-    fun revalidateCoordinates(capturedTransitions: Long, readLocal: () -> Boolean): Long? {
+    fun revalidateCoordinates(capturedTransitions: Long, readableTree: Boolean = true,
+                              readLocal: () -> Boolean): Long? {
         val observedTransitions = transitions()
-        return if (observedTransitions == capturedTransitions || readLocal()) observedTransitions else null
+        return if (observedTransitions == capturedTransitions || readableTree && readLocal()) observedTransitions else null
     }
-    /** Events request a fresh local comparison at dispatch; a toast or IME alone does not retire an image. */
-    @Synchronized fun windowChanged() { transitions++ }
-    @Synchronized fun candidate(id: String, @Suppress("UNUSED_PARAMETER") capturedTransitions: Long): Boolean {
-        if (published?.first != id) return false
-        imageId = id
-        accepted = false
-        return true
+    /** Only a readable tree can compare its target after an event. A canvas keeps the old lifetime. */
+    @Synchronized fun windowChanged() {
+        transitions++
+        if (!imageReadableTree) { imageId = null; accepted = false }
+    }
+    /** A changed window list must not let a newly opened app enter an image's old source policy. */
+    fun candidate(id: String, capturedTransitions: Long, readableTree: Boolean = true,
+                  packages: Set<String> = emptySet(), readPackages: () -> Set<String>? = { null }): Boolean {
+        val revision = transitions()
+        if (revision != capturedTransitions) {
+            if (!readableTree) return false
+            val currentPackages = readPackages() ?: return false
+            if (!packages.containsAll(currentPackages)) return false
+        }
+        return synchronized(this) {
+            if (published?.first != id || transitions != revision) false
+            else {
+                imageId = id
+                imageReadableTree = readableTree
+                accepted = false
+                true
+            }
+        }
     }
     @Synchronized fun accept(id: String) { if (imageId == id && published?.first == id) accepted = true }
     @Synchronized fun imageAccepted(id: String): Boolean = accepted && imageId == id && published?.first == id
