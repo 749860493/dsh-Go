@@ -130,7 +130,8 @@ internal class PhoneInterpreter(
                 }
                 var target: ScreenElement? = null
                 if (!legacy && selector != null) {
-                    when (val found = PhoneSelector.resolve(selector, frame!!.formatted)) {
+                    when (val found = PhoneSelector.resolve(selector, frame!!.formatted,
+                        complete = frame!!.complete && frame!!.formatted.hidden == 0)) {
                         is SelectorResolution.Found -> {
                             target = found.element
                             resolved = found.resolved.takeIf { found.recordable }
@@ -143,7 +144,9 @@ internal class PhoneInterpreter(
                         }
                         is SelectorResolution.Ambiguous -> {
                             record(item.bindMs + host.nowMs() - started)
-                            return finish(PlanOutcome.AMBIGUOUS, number, found.candidates)
+                            return finish(PlanOutcome.AMBIGUOUS, number, found.candidates,
+                                if (!frame!!.complete || frame!!.formatted.hidden != 0)
+                                    "页面观测不完整，不能按序号或多个匹配定位；没有执行这一步。" else null) // l10n:keep
                         }
                     }
                 }
@@ -310,6 +313,10 @@ internal class PhoneInterpreter(
                 if (legacy) throw error
                 return finish(PlanOutcome.STOPPED, number, reason = failureMessage(error))
             }
+        }
+        if (!legacy && frameCurrent && frame?.let { !it.complete || it.formatted.hidden != 0 } == true) {
+            return finish(PlanOutcome.STOPPED, currentStep,
+                reason = "返回页面仍不完整，尚不能确认计划完成；请根据当前屏幕继续观察。") // l10n:keep
         }
         return finish(PlanOutcome.DONE, null)
     }

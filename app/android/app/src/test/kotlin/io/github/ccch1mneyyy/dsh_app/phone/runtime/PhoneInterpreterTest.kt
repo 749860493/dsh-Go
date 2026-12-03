@@ -735,7 +735,7 @@ class PhoneInterpreterTest {
 
     @Test fun anUnsettledCompleteFrameCanSupplyTheNextTarget() = continueAfterSettlingTimeout(complete = true)
 
-    @Test fun anUnsettledPartialFrameCanSupplyTheNextTarget() = continueAfterSettlingTimeout(complete = false)
+    @Test fun anUnsettledPartialFrameCanStillSupplyOneUnnumberedTarget() = continueAfterSettlingTimeout(complete = false)
 
     private fun continueAfterSettlingTimeout(complete: Boolean) {
         val next = frame("s2", complete = complete, nodes = listOf(button("finish")))
@@ -753,6 +753,51 @@ class PhoneInterpreterTest {
         assertTrue(result.steps.all { it.completed })
         assertEquals("finish", result.steps.last().resolved!!.text)
         assertEquals(done.snapshot.text, result.screen)
+    }
+
+    @Test fun anIncompleteReturnedFrameCannotShiftAnIndexedTargetToAnotherRow() {
+        for (hidden in listOf(false, true)) {
+            val partial = frame("s2", complete = hidden,
+                nodes = listOf(button("delete", 200), button("delete", 300))).let {
+                if (hidden) it.copy(formatted = it.formatted.copy(hidden = 1)) else it
+            }
+            val host = Host(frame()).apply {
+                unsettledActions = setOf(1)
+                nextFrames += partial
+            }
+            val indexed = PlanStep(PlanAction.Tap(PlanSelector.Literal(text = "delete", index = 1)), optional = true)
+            val result = execute(host, tap(), indexed)
+            assertEquals(PlanOutcome.AMBIGUOUS, result.outcome)
+            assertEquals(2, result.stoppedAt)
+            assertEquals(1, host.actions.size)
+            assertEquals(2, result.candidates.size)
+            assertFalse(result.steps.last().skipped)
+            assertEquals(partial.snapshot.text, result.screen)
+            assertTrue(result.message.orEmpty().contains("页面观测不完整"))
+        }
+    }
+
+    @Test fun aPartialFinalFrameDoesNotClaimThePlanCompleted() {
+        val partial = frame("s2", complete = false, nodes = listOf(button("done")))
+        val host = Host(frame()).apply {
+            unsettledActions = setOf(1)
+            nextFrames += partial
+        }
+        val result = execute(host, tap())
+        assertEquals(PlanOutcome.STOPPED, result.outcome)
+        assertEquals(1, host.actions.size)
+        assertEquals(partial.snapshot.text, result.screen)
+        assertTrue(result.message.orEmpty().contains("尚不能确认计划完成"))
+    }
+
+    @Test fun aPartialFrameCannotSatisfyAnIndexedExpectation() {
+        val host = Host(frame()).apply {
+            nextFrames += frame("s2", complete = false, nodes = listOf(button("marker")))
+        }
+        val result = execute(host, tap(expect = PlanCondition.Exists(PlanSelector.Literal(text = "marker", index = 0))))
+        assertEquals(PlanOutcome.AMBIGUOUS, result.outcome)
+        assertEquals(1, host.actions.size)
+        assertNull(result.steps.single().satisfiedExpect)
     }
 
     @Test fun anUnmetSecondExpectationPreventsTheThirdDispatch() {

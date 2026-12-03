@@ -121,7 +121,8 @@ internal object BackgroundRuntime {
                  ready: (T) -> Boolean = { true }, same: (T, T) -> Boolean = { a, b -> a == b },
                  changed: (T) -> Boolean = { false },
                  yieldForLocalAction: ((T) -> Boolean)? = null,
-                 settleWithoutCondition: Boolean = yieldForLocalAction == null): Poll<T> {
+                 settleWithoutCondition: Boolean = yieldForLocalAction == null,
+                 refreshIncomplete: Boolean = false): Poll<T> {
         val started = nowMs()
         // Local-only cleanup inspects the already-returned postread without adding an observation or delay.
         if (condition == null && !settleWithoutCondition) {
@@ -172,7 +173,7 @@ internal object BackgroundRuntime {
             } }, fixedFallback = true,
             yieldForLocalAction = yieldForLocalAction?.let { detect -> { current: T? ->
                 current != null && detect(current)
-            } })
+            } }, refreshIncomplete = refreshIncomplete)
         // A missing sample cannot prove a condition or stability. Retain the last actual
         // observation only for the result, never as a replacement sample in the waiter.
         return Poll(lastValue, result.waitMs, result.waitedFor,

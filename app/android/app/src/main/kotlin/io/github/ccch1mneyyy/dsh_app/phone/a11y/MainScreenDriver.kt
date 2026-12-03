@@ -1570,6 +1570,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     }
                 }, unfinishedMs = extra, fixedFallback = fixedFallback,
                 yieldForLocalAction = localAction?.let { detect -> { observed -> detect(frame(observed)) } },
+                refreshIncomplete = scope != null && runtimeCondition,
             )
             scope?.record(waited.waitMs, waited.waitedFor, (condition as? ConditionCheck.Ambiguous)?.candidates.orEmpty())
             if (waited.yieldedForLocalAction) scope?.recordLocalActionYield()
