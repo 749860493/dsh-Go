@@ -1,0 +1,103 @@
+package io.github.ccch1mneyyy.dsh_app.phone.a11y
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class ScreenCoordinateReuseTest {
+    private val frame = Box(0, 0, 400, 800)
+    private val targetBox = Box(160, 180, 240, 220)
+    private fun target(text: String = "Continue", bounds: Box = targetBox, enabled: Boolean = true) =
+        UiNode(className = "android.widget.Button", text = text, bounds = bounds, clickable = true, enabled = enabled)
+    private fun window(nodes: List<UiNode>, id: Int = 1, pkg: String = "example.app", bounds: Box = frame) =
+        UiWindow(id, WindowKind.APP, pkg, null, bounds, UiNode(bounds = bounds, children = nodes))
+    private fun observation(windows: List<UiWindow>, pkg: String = "example.app", keyboard: Boolean? = false,
+                            unavailable: Boolean = false, occlusions: List<Box> = emptyList()) =
+        ScreenObservation(pkg, windows, frame, keyboard, unavailable, false,
+            ScreenFormat.observationKeys(windows), occlusions)
+    private fun screen(nodes: List<UiNode>, keyboard: Boolean? = false, unavailable: Boolean = false) =
+        observation(listOf(window(nodes)), keyboard = keyboard, unavailable = unavailable)
+
+    @Test fun distantTickerChangesDoNotInvalidateAnUnchangedTarget() {
+        fun capture(ticker: String) = screen(listOf(target(), UiNode(text = ticker, bounds = Box(0, 600, 400, 650))))
+        val before = capture("09:00")
+        val current = capture("09:01")
+        assertTrue(current.reusableCoordinates(before, 200, 200))
+        assertFalse(current.reusableCoordinates(before)) // Existing scroll/OCR context still compares the full screen.
+    }
+
+    @Test fun targetLabelStateAndBoundsChangesRequireANewObservation() {
+        val before = screen(listOf(target()))
+        for (changed in listOf(target("发送"), target(enabled = false), target(bounds = Box(165, 180, 245, 220)))) {
+            assertFalse(screen(listOf(changed)).reusableCoordinates(before, 200, 200))
+        }
+    }
+
+    @Test fun theNeighbourhoodUsesOneEighthOfEachScreenDimensionIncludingItsBoundary() {
+        val before = screen(listOf(target()))
+        // For (200,200), x=150..250 and y=100..300 belong to the neighbourhood.
+        for (bounds in listOf(Box(150, 150, 151, 151), Box(250, 150, 251, 151),
+            Box(190, 100, 191, 101), Box(190, 300, 191, 301))) {
+            assertFalse(screen(listOf(target(), UiNode(text = "new", bounds = bounds))).reusableCoordinates(before, 200, 200))
+        }
+        for (bounds in listOf(Box(148, 150, 150, 151), Box(251, 150, 252, 151),
+            Box(190, 98, 191, 100), Box(190, 301, 191, 302))) {
+            assertTrue(screen(listOf(target(), UiNode(text = "new", bounds = bounds))).reusableCoordinates(before, 200, 200))
+        }
+    }
+
+    @Test fun aDistantPopupAndKeyboardCanChangeWithoutRetiringTheTarget() {
+        val main = window(listOf(target()))
+        val before = observation(listOf(main))
+        val toast = window(listOf(UiNode(text = "Saved", bounds = Box(10, 650, 200, 700))), id = 2,
+            bounds = Box(0, 620, 400, 720))
+        val current = observation(listOf(toast, main), keyboard = true, occlusions = listOf(Box(0, 500, 400, 800)))
+        assertTrue(current.reusableCoordinates(before, 200, 200))
+        assertFalse(current.reusableCoordinates(before))
+    }
+
+    @Test fun aNewPopupOrImeCoveringTheTargetRequiresANewObservation() {
+        val main = window(listOf(target()))
+        val before = observation(listOf(main))
+        val popup = window(emptyList(), id = 2, bounds = Box(150, 100, 260, 300))
+        assertFalse(observation(listOf(popup, main)).reusableCoordinates(before, 200, 200))
+        assertFalse(observation(listOf(main), keyboard = true, occlusions = listOf(Box(0, 250, 400, 800)))
+            .reusableCoordinates(before, 200, 200))
+    }
+
+    @Test fun emptyOrUnreadableContentMayUseItsAlreadyAcceptedImage() {
+        for (unreadable in listOf(false, true)) {
+            val before = screen(emptyList(), keyboard = null, unavailable = unreadable)
+            val current = screen(emptyList(), keyboard = true, unavailable = unreadable)
+            assertTrue(current.reusableCoordinates(before, 200, 200))
+            assertFalse(current.reusableCoordinates(before))
+            assertFalse(current.comparableTo(before)) // The gesture still does not prove semantic success.
+        }
+    }
+
+    @Test fun secretFieldsAndRealAppOrWindowChangesStillRejectEmptyTreeCoordinates() {
+        val before = screen(emptyList(), unavailable = true)
+        val secret = UiNode(bounds = targetBox, password = true, editable = true)
+        assertFalse(screen(listOf(secret), unavailable = true).reusableCoordinates(before, 200, 200))
+        assertFalse(observation(listOf(window(emptyList(), pkg = "another.app")), pkg = "another.app", unavailable = true)
+            .reusableCoordinates(before, 200, 200))
+        assertFalse(observation(listOf(window(emptyList(), id = 2)), unavailable = true).reusableCoordinates(before, 200, 200))
+        assertFalse(before.reusableCoordinates(before, -1, 200))
+        assertFalse(before.reusableCoordinates(before, 400, 200))
+    }
+
+    @Test fun aChangedInputValueInTheNeighbourhoodIsComparedPastTheDisplayBudget() {
+        fun capture(value: String) = screen(listOf(UiNode(className = "android.widget.EditText", editable = true,
+            hint = "Search", text = value, bounds = targetBox), UiNode(text = "Stable", bounds = Box(0, 600, 400, 650))))
+        val before = capture("a".repeat(200))
+        assertFalse(capture("a".repeat(200) + "b").reusableCoordinates(before, 200, 200))
+        assertTrue(capture("a".repeat(200)).reusableCoordinates(before, 200, 200))
+    }
+
+    @Test fun aRealDisplaySizeChangeRejectsOtherwiseIdenticalLocalElements() {
+        val windows = listOf(window(listOf(target())))
+        val before = observation(windows)
+        val rotated = ScreenObservation("example.app", windows, Box(0, 0, 800, 400), false, false, false,
+            ScreenFormat.observationKeys(windows))
+        assertFalse(rotated.reusableCoordinates(before, 200, 200))
+    }
+}

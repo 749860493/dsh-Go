@@ -27,13 +27,15 @@ internal class MainVisualState(private val driverEpoch: Any) {
     @Synchronized fun isCurrent(scope: VisualScope.Main?, transitions: Long): Boolean =
         current === scope && this.transitions == transitions
     @Synchronized fun transitions(): Long = transitions
-    /**
-     * Any window shown after a screenshot retires its coordinates: the agent must look again. The
-     * scope (and so the per-app visual permission) survives; only a different observed window renews it.
-     */
-    @Synchronized fun windowChanged() { transitions++; imageId = null; accepted = false }
+    /** Read only after an intervening event, outside this monitor; the caller checks the returned revision at claim. */
+    fun revalidateCoordinates(capturedTransitions: Long, readLocal: () -> Boolean): Long? {
+        val observedTransitions = transitions()
+        return if (observedTransitions == capturedTransitions || readLocal()) observedTransitions else null
+    }
+    /** Events request a fresh local comparison at dispatch; a toast or IME alone does not retire an image. */
+    @Synchronized fun windowChanged() { transitions++ }
     @Synchronized fun candidate(id: String, capturedTransitions: Long): Boolean {
-        if (published?.first != id || transitions != capturedTransitions) return false
+        if (published?.first != id || capturedTransitions > transitions) return false
         imageId = id
         accepted = false
         return true

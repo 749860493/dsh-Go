@@ -4,20 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MainVisualStateTest {
-    @Test fun windowTransitionDuringScreenshotCannotRegisterItsLateCandidate() {
+    @Test fun windowEventDuringScreenshotKeepsItsCandidateForLocalVerification() {
         val state = MainVisualState(Any())
         val scope = state.observed(1, "example.app")
         state.publish("s1")
         val capturedTransitions = state.transitions()
         state.windowChanged()
-        state.candidate("s1", capturedTransitions)
-        state.accept("s1")
+        assertTrue(state.candidate("s1", capturedTransitions))
         assertFalse(state.imageAccepted("s1"))
-        assertFalse(state.consume("s1"))
+        state.accept("s1")
+        assertTrue(state.imageAccepted("s1"))
+        assertTrue(state.consume("s1"))
         assertSame(scope, state.scope("s1"))
     }
 
-    @Test fun returningToTheSameWindowCannotRegisterTheOldScreenshotAgain() {
+    @Test fun repeatedWindowEventsDoNotPreventFinalImageAcceptance() {
         val state = MainVisualState(Any())
         state.observed(1, "example.app")
         state.publish("s1")
@@ -28,6 +29,7 @@ class MainVisualStateTest {
         state.windowChanged()
         state.candidate("s1", capturedTransitions)
         state.accept("s1")
+        assertTrue(state.consume("s1"))
         assertFalse(state.consume("s1"))
     }
 
@@ -56,13 +58,13 @@ class MainVisualStateTest {
         assertNotSame(returned, state.observed(1, "example.app")); assertNull(state.scope("s2"))
     }
 
-    @Test fun windowTransitionAfterTheScreenshotRetiresItsCoordinatesButKeepsTheScope() {
+    @Test fun windowEventsAfterTheScreenshotKeepCoordinatesForLocalVerification() {
         val state = MainVisualState(Any())
         val scope = state.observed(1, "example.app"); state.publish("s1"); state.candidate("s1", state.transitions()); state.accept("s1")
         assertTrue(state.imageAccepted("s1"))
-        // Away and back before any capture: nothing observed the other window, the image is still stale.
+        // Toast/IME events alone are not evidence that the target neighbourhood changed.
         state.windowChanged(); state.windowChanged()
-        assertFalse(state.imageAccepted("s1")); assertFalse(state.consume("s1"))
+        assertTrue(state.imageAccepted("s1")); assertTrue(state.consume("s1"))
         state.accept("s1"); assertFalse(state.imageAccepted("s1"))
         assertSame(scope, state.scope("s1"))
         state.publish("s2"); state.candidate("s2", state.transitions()); state.accept("s2"); assertTrue(state.consume("s2"))
@@ -87,15 +89,16 @@ class MainVisualStateTest {
         assertNull(state.scope("s1")); assertFalse(state.imageAccepted("s1")); assertFalse(state.isCurrent(old, state.transitions()))
         assertNotEquals(old, MainVisualState(Any()).observed(1, "example.app"))
     }
-    @Test fun candidateResultReportsObservedTransitionWithoutRevivingOldImage() {
+    @Test fun anEventKeepsTheCandidateButDoesNotReplaceFinalAcceptance() {
         val state = MainVisualState(Any())
         state.observed(1, "example.app")
         state.publish("s1")
         val captured = state.transitions()
         state.windowChanged()
-        assertFalse(state.candidate("s1", captured))
-        state.accept("s1")
+        assertTrue(state.candidate("s1", captured))
         assertFalse(state.imageAccepted("s1"))
+        state.accept("s1")
+        assertTrue(state.imageAccepted("s1"))
         state.publish("s2")
         assertTrue(state.candidate("s2", state.transitions()))
         assertFalse(state.imageAccepted("s2"))

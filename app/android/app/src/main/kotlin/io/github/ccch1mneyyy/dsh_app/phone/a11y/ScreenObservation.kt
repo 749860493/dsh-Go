@@ -9,12 +9,18 @@ internal class ScreenObservation(
     val unavailable: Boolean,
     val incomplete: Boolean,
     val elements: List<String>,
+    coordinateOcclusions: List<Box> = emptyList(),
 ) {
     // A masked screenshot does not authorize gestures on a password/code page, even after approval.
     val hasSecretFields = secretFieldBounds(windows).isNotEmpty()
     val poorTree = windows.isNotEmpty() && ScreenFormat.textCount(windows) < ScreenFormat.POOR_TREE
     private data class Window(val id: Int, val kind: WindowKind, val packageName: String?, val title: String?, val bounds: Box)
+    // The index and observation keys use the same flatten order. Retain masked keys/bounds, not the raw tree.
+    private val coordinateElements = ScreenFormat.index(windows).map { it.bounds }.let { bounds ->
+        if (bounds.size == elements.size) bounds.zip(elements) else null
+    }
     private val windows = windows.map { Window(it.id, it.kind, it.packageName, it.title, it.bounds) }
+    private val coordinateOcclusions = coordinateOcclusions.toList()
 
     /** Equality of observed state, including an unreadable state; not evidence of action success. */
     fun sameState(previous: ScreenObservation): Boolean =
@@ -51,6 +57,30 @@ internal class ScreenObservation(
             !hasSecretFields && !previous.hasSecretFields &&
             keyboardShown != null && keyboardShown == previous.keyboardShown &&
             sameContext(previous) && elements == previous.elements
+
+    /** Coordinate taps compare only the target neighbourhood; an accepted image may cover an empty tree. */
+    fun reusableCoordinates(previous: ScreenObservation, x: Int, y: Int): Boolean {
+        if (packageName == null || packageName != previous.packageName || screen != previous.screen ||
+            !screen.contains(x, y) || incomplete || previous.incomplete || hasSecretFields || previous.hasSecretFields)
+            return false
+        val region = Box(x - screen.width / 8, y - screen.height / 8,
+            x + screen.width / 8 + 1, y + screen.height / 8 + 1).intersect(screen)
+        fun localWindows(observation: ScreenObservation) = observation.windows.mapNotNull { window ->
+            window.bounds.intersect(region).takeUnless { it.isEmpty }?.let { area ->
+                window.copy(title = null, bounds = area)
+            }
+        }
+        fun localElements(observation: ScreenObservation) = observation.coordinateElements?.filter {
+            !it.first.intersect(region).isEmpty
+        }
+        fun localOcclusions(observation: ScreenObservation) = observation.coordinateOcclusions.mapNotNull {
+            it.intersect(region).takeUnless(Box::isEmpty)
+        }
+        val currentKeys = localElements(this) ?: return false
+        val previousKeys = localElements(previous) ?: return false
+        return localWindows(this) == localWindows(previous) && currentKeys == previousKeys &&
+            localOcclusions(this) == localOcclusions(previous)
+    }
 }
 
 /** The displayed comparison and the physical dispatch observation have different lifetimes. */

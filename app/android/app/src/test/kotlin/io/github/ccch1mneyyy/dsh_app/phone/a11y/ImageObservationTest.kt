@@ -57,12 +57,16 @@ class ImageObservationTest {
         assertFalse(old.isFresh(999))
         assertTrue(old.isFresh(1_000))
         assertTrue(old.isFresh(31_000))
-        assertFalse(old.isFresh(31_001))
+        assertTrue(old.isFresh(31_001))
+        assertTrue(old.isFresh(91_000))
+        assertFalse(old.isFresh(91_001))
         assertTrue(old.sameViewportAs(ImageObservation(geometry, 2_000, frame()), 2_000))
         assertFalse(old.sameViewportAs(ImageObservation(geometry, 900, frame()), 2_000))
         assertFalse(old.sameViewportAs(ImageObservation(geometry, 2_001, frame()), 2_000))
         // A fresh verification frame cannot renew an expired original screenshot.
-        assertFalse(old.sameViewportAs(ImageObservation(geometry, 31_001, frame()), 31_001))
+        assertTrue(old.sameViewportAs(ImageObservation(geometry, 31_001, frame()), 31_001))
+        assertTrue(old.sameViewportAs(ImageObservation(geometry, 91_000, frame()), 91_000))
+        assertFalse(old.sameViewportAs(ImageObservation(geometry, 91_001, frame()), 91_001))
     }
 
     @Test fun unrelatedPixelChangesDoNotInvalidateTheViewport() {

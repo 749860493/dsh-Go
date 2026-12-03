@@ -62,8 +62,13 @@ internal class ImageObservation(val geometry: ImageGeometry, val capturedUptimeM
         isFresh(nowUptimeMs) && current.isFresh(nowUptimeMs) &&
             current.capturedUptimeMs >= capturedUptimeMs && geometry == current.geometry
 
+    /** After a local tree check, keep the original pixel mapping even if verification captured a different viewport. */
+    fun reusablePoint(current: ImageObservation, x: Int, y: Int, nowUptimeMs: Long): Pair<Int, Int>? =
+        if (isFresh(nowUptimeMs) && current.isFresh(nowUptimeMs) && current.capturedUptimeMs >= capturedUptimeMs)
+            geometry.toScreen(x, y) else null
+
     fun changeFrom(previous: ImageObservation): VisualFrame.Change =
         if (geometry == previous.geometry) frame.changeFrom(previous.frame) else VisualFrame.Change.UNAVAILABLE
 
-    companion object { const val TTL_MS = 30_000L }
+    companion object { const val TTL_MS = 90_000L }
 }
