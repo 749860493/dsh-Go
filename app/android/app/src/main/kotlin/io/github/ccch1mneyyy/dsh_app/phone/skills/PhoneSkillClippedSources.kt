@@ -16,6 +16,13 @@ object PhoneSkillClippedSources {
     internal const val MAX_WORK = 2_000_000
     internal class Budget { internal var remaining = MAX_WORK }
     internal data class DisplayDigest(val length: Int, val digest: String, val suffix: String?)
+    /** Masked strings from this call's after frame, never retained in a prepared run. */
+    class Source internal constructor(private val displayed: String, private val source: String, private val cap: Int) {
+        private val displays = forms(displayed)
+        internal fun matchesDisplay(foldedValues: List<String>): Boolean =
+            foldedValues.any { value -> displays.any(value::contains) }
+        internal fun capture(budget: Budget): Fact? = PhoneSkillClippedSources.capture(displayed, source, cap, budget)
+    }
     class Fact internal constructor(
         internal val displays: List<DisplayDigest>, hashes: ByteArray,
         val work: Int, val limited: Boolean = false,
@@ -88,16 +95,54 @@ object PhoneSkillClippedSources {
                 val element = (PhoneSelector.resolve(current, frame.formatted) as? SelectorResolution.Found)?.element ?: break
                 if (!element.secret && !element.password && element.coordinate == null) {
                     addAll(element.clippedSources)
-                    element.unclippedLabel?.let { source ->
-                        capture(element.label, source, ScreenFormat.LABEL_CAP, budget)?.let(::add)
-                    }
-                    element.unclippedDescription?.let { source -> element.description?.let { displayed ->
-                        capture(displayed, source, ScreenFormat.FULL_CAP, budget)?.let(::add)
-                    } }
+                    addAll(captureElement(element, budget))
                 }
                 current = current.within as? PlanSelector.Literal
             }
         }
+    }
+
+    /** Only actual after candidates and their scopes, using masked sources in that same frame.
+     * Hashing waits for projection of a matching literal; an unused candidate consumes no work.
+     * Dispatch attachments are deliberately not reused as evidence for a later observation. */
+    internal fun observePostconditions(conditions: List<PlanCondition>, frame: RuntimeFrame?): List<Source> {
+        if (frame == null || !frame.complete || frame.snapshot.secure || frame.hasSecretFields) return emptyList()
+        val seenLabels = mutableSetOf<ScreenElement>()
+        val seenDescriptions = mutableSetOf<ScreenElement>()
+        val sources = mutableListOf<Source>()
+        fun add(displayed: String, source: String?, cap: Int) {
+            if (source != null && source.length > cap && ScreenFormat.clip(source, cap) == displayed)
+                sources += Source(displayed, source, cap)
+        }
+        for (condition in conditions) {
+            var current = when (condition) {
+                is PlanCondition.Exists -> condition.selector
+                is PlanCondition.TextEquals -> condition.selector
+                else -> null
+            } as? PlanSelector.Literal ?: continue
+            if (!PhoneSkillSelectorProjection.mayBeClipped(current)) continue
+            while (true) {
+                val element = (PhoneSelector.resolve(current, frame.formatted) as? SelectorResolution.Found)?.element ?: break
+                if (!element.secret && !element.password && element.coordinate == null) {
+                    val label = current.text != null && seenLabels.add(element)
+                    val description = current.desc != null && seenDescriptions.add(element)
+                    if (label) add(element.label, element.unclippedLabel, ScreenFormat.LABEL_CAP)
+                    if (description) element.description?.let { add(it, element.unclippedDescription, ScreenFormat.FULL_CAP) }
+                }
+                current = current.within as? PlanSelector.Literal ?: break
+            }
+        }
+        return sources
+    }
+
+    private fun captureElement(element: ScreenElement, budget: Budget,
+        label: Boolean = true, description: Boolean = true): List<Fact> = buildList {
+        if (label) element.unclippedLabel?.let { source ->
+            capture(element.label, source, ScreenFormat.LABEL_CAP, budget)?.let(::add)
+        }
+        if (description) element.unclippedDescription?.let { source -> element.description?.let { displayed ->
+            capture(displayed, source, ScreenFormat.FULL_CAP, budget)?.let(::add)
+        } }
     }
 
     /** Optional bounded transport. Invalid or absent packets remain unknown to old consumers. */

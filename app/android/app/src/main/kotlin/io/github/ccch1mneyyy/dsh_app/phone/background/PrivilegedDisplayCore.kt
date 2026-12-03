@@ -1170,6 +1170,7 @@ class PrivilegedDisplayCore internal constructor(
             val sources = dispatchReadPackages(identity.packageName, tree.elements) ?: return@encode null
             val payload = detailedElements(tree.elements, tree.complete).apply {
                 putInt(Proto.DISPATCH_OBSERVATION_VERSION, 1)
+                putBoolean(Proto.PORTRAIT, height >= width)
                 putInt(Proto.TARGET_IDENTITY_VERSION, 1)
                 putString(Proto.PKG, identity.packageName)
                 putInt(Proto.TARGET_UID, identity.uid)

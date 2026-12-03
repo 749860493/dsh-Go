@@ -229,6 +229,7 @@ class PhoneOperatorBridgeTest {
     private var appLabel = "Maps"
     private var launches = 0
     private var openedForeground = "example.maps"
+    private var systemOverride: SystemApi? = null
     private val env = object : PhoneEnv {
         override fun enabled() = true
         override fun policies() = policyRead()
@@ -244,7 +245,7 @@ class PhoneOperatorBridgeTest {
         override fun backgroundUnavailable() = "unavailable"
         override fun zone(): ZoneId = ZoneId.of("UTC")
         override fun notifyFix(kind: String) {}
-        override fun system(): SystemApi = java.lang.reflect.Proxy.newProxyInstance(
+        override fun system(): SystemApi = systemOverride ?: java.lang.reflect.Proxy.newProxyInstance(
             SystemApi::class.java.classLoader, arrayOf(SystemApi::class.java)) { _, method, args ->
                 when (method.name) {
                     "apps" -> listOf(AppEntry(appLabel, PhoneAppIdentity("example.maps", 42)))
@@ -545,6 +546,123 @@ class PhoneOperatorBridgeTest {
     }
 
     @After fun close() { bridge.detach(host); pool.shutdownNow(); worker.shutdown() }
+
+    private fun packageOpenSystem(apps: () -> List<AppEntry>, prepared: MutableList<String>, committed: MutableList<String>) {
+        systemOverride = object : SystemApi by env.system() {
+            override fun apps() = apps.invoke()
+            override fun prepareLaunch(app: AppEntry): Either<String, SystemLaunch> {
+                prepared += app.packageName
+                return Either.Right(object : SystemLaunch {
+                    override val target = SystemTarget.Known(app)
+                    override val packageName = app.packageName
+                })
+            }
+            override fun launch(plan: SystemLaunch, dispatch: PhoneTasks.SystemDispatch): SysResult {
+                check(dispatch.commitStart())
+                committed += (plan.target as SystemTarget.Known).app.packageName
+                launches++
+                return SysResult(true, "opened", plan.target)
+            }
+        }
+    }
+
+    @Test fun privatePackageOpenKeepsItsPackageAndOrdinaryNameCompatibilityInTheSameInvocation() {
+        val selected = AppEntry("Maps", PhoneAppIdentity("org.example.maps", 10041))
+        val other = AppEntry(selected.packageName, PhoneAppIdentity("org.example.other", 10042))
+        val prepared = mutableListOf<String>()
+        val committed = mutableListOf<String>()
+        packageOpenSystem({ listOf(selected, other) }, prepared, committed)
+        openedForeground = selected.packageName
+        val (_, reply) = startRun()
+        val id = invocation()
+        val listing = step(id, "apps")
+        assertFalse(listing.text, listing.isError)
+        assertTrue(listing.text, "Maps · ${selected.packageName}" in listing.text)
+        val opened = step(id, "openPackage", mapOf("app" to selected.packageName))
+        assertFalse(opened.text, opened.isError)
+        assertEquals(listOf(selected.packageName), committed)
+        assertEquals(setOf(selected.packageName), prepared.toSet())
+        assertEquals(selected.packageName, opened.openedPackage)
+        assertEquals(selected.packageName, PhoneOperatorBridge.output(opened, "openPackage")["openedPackage"])
+
+        // This ordinary name must not inherit the preceding package-only interpretation.
+        assertFalse(step(id, "open", mapOf("app" to selected.label)).isError)
+        assertEquals(listOf(selected.packageName, selected.packageName), committed)
+        assertEquals(0, confirms.get())
+        finish(null)
+        val parent = toolResult(reply.get(3, TimeUnit.SECONDS)).text
+        assertEquals(2, Regex("open → ok").findAll(parent).count())
+        assertFalse(parent, "openPackage" in parent)
+        val tools = (trace.current().single()["calls"] as List<*>).map { (it as Map<*, *>)["tool"] }
+        assertEquals(listOf("screen", "apps", "open", "open"), tools)
+    }
+
+    @Test fun missingPrivatePackageDoesNotLaunchItsNamesakeOrChangeTheNextOrdinaryOpen() {
+        val selected = AppEntry("Maps", PhoneAppIdentity("org.example.maps", 10041))
+        val other = AppEntry(selected.packageName, PhoneAppIdentity("org.example.other", 10042))
+        var installed = listOf(selected, other)
+        val prepared = mutableListOf<String>()
+        val committed = mutableListOf<String>()
+        packageOpenSystem({ installed }, prepared, committed)
+        val (_, reply) = startRun()
+        val id = invocation()
+        val listing = step(id, "apps")
+        assertFalse(listing.text, listing.isError)
+        assertTrue(listing.text, "Maps · ${selected.packageName}" in listing.text)
+        installed = listOf(other)
+        val refused = step(id, "openPackage", mapOf("app" to selected.packageName))
+        assertTrue(refused.text, refused.isError)
+        assertTrue(prepared.toString(), prepared.isEmpty())
+        assertTrue(committed.toString(), committed.isEmpty())
+        assertEquals(0, launches)
+        assertNull(refused.openedPackage)
+
+        // The same string is still a legal ordinary app label, even after a private refusal.
+        openedForeground = other.packageName
+        val ordinary = step(id, "open", mapOf("app" to selected.packageName))
+        assertFalse(ordinary.text, ordinary.isError)
+        assertEquals(listOf(other.packageName), committed)
+        assertEquals(setOf(other.packageName), prepared.toSet())
+        assertEquals(other.packageName, ordinary.openedPackage)
+        assertEquals(0, confirms.get())
+        finish(ToolOutput("done"))
+        assertEquals("done", toolResult(reply.get(3, TimeUnit.SECONDS)).text)
+        // An old host also dispatches nothing, but reports an unknown step rather than this exact lookup failure.
+        assertTrue(refused.text, "没找到应用「${selected.packageName}」" in refused.text)
+    }
+
+    @Test fun privatePackageOpenProjectsTheSameNativeMetadataAsOrdinaryOpen() {
+        val note = "保留这条补充"
+        fun receipt(error: Boolean = false, packageName: String? = "org.example.maps") =
+            ToolOutput("opaque", error).also {
+                it.openedPackage = packageName
+                it.nativeInterjections = listOf(note)
+            }
+        val actual = receipt()
+        assertEquals("org.example.maps", PhoneOperatorBridge.output(actual, "openPackage")["openedPackage"])
+        assertEquals(listOf(note), PhoneOperatorBridge.output(actual, "openPackage")["userInterjections"])
+        for (value in listOf(actual, receipt(error = true), receipt(packageName = null))) {
+            assertEquals(PhoneOperatorBridge.output(value, "open"), PhoneOperatorBridge.output(value, "openPackage"))
+        }
+        assertFalse(PhoneOperatorBridge.output(receipt(error = true), "openPackage").containsKey("openedPackage"))
+        assertFalse(PhoneOperatorBridge.output(receipt(packageName = null), "openPackage").containsKey("openedPackage"))
+    }
+
+    @Test fun privatePackageOpenRejectsNonPackageShapesBeforeAdmission() {
+        val (_, reply) = startRun()
+        val id = invocation()
+        for (args in listOf(emptyMap(), mapOf("url" to "https://example.invalid"), mapOf("app" to 7),
+            mapOf("app" to "example.maps", "url" to "https://example.invalid"),
+            mapOf("app" to "example.maps", "background" to "true"))) {
+            assertTrue(args.toString(), step(id, "openPackage", args).isError)
+        }
+        assertEquals(0, launches)
+        assertEquals(0, confirms.get())
+        val tools = (trace.current().single()["calls"] as List<*>).map { (it as Map<*, *>)["tool"] }
+        assertEquals(listOf("screen"), tools)
+        finish(ToolOutput("done"))
+        assertEquals("done", toolResult(reply.get(3, TimeUnit.SECONDS)).text)
+    }
 
     @Test fun directOpenProjectsOnlyItsActualNativePackage() {
         val text = "已打开 requested.app"
@@ -998,6 +1116,83 @@ class PhoneOperatorBridgeTest {
             if (!post) assertTrue("Missing post-screen must remain explicit", "后屏未确认" in out.text)
         }
         assertTrue(step(id, "screen").isError)
+    }
+
+    @Test fun anAcceptedSensitiveKeyRemainsExecutedOnceInNativeFallback() =
+        sensitiveNativeFallback("key", dispatchFirst = true)
+
+    @Test fun anAcceptedSensitiveTapRemainsExecutedWithoutClaimingItsEffectInNativeFallback() =
+        sensitiveNativeFallback("tap", dispatchFirst = true)
+
+    @Test fun aPreDispatchSensitiveRefusalHasNoAcknowledgementInNativeFallback() =
+        sensitiveNativeFallback("key", dispatchFirst = false)
+
+    @Test fun anAcceptedSensitiveKeyKeepsOnlyItsGenericFactAfterSourceRevocationInNativeFallback() =
+        sensitiveNativeFallback("key", dispatchFirst = true, denySource = true)
+
+    @Test fun aSensitiveReceiptRemainsExecutedOnceWhenCleanupAborts() =
+        sensitiveNativeFallback("key", dispatchFirst = true, abortInCleanup = true)
+
+    private fun sensitiveNativeFallback(action: String, dispatchFirst: Boolean, denySource: Boolean = false,
+                                       abortInCleanup: Boolean = false) {
+        val driver = drivers.getValue(PhoneScreen.MAIN)
+        driver.tapInput = true
+        decision = Decision.ALLOW_ONCE
+        val guardedDriver = object : PhoneDriver by driver {
+            override fun <T> withRuntimeWait(wait: RuntimeWait, block: () -> T): RuntimeDriverResult<T> {
+                val observed = driver.withRuntimeWait(wait, block)
+                return if (actions.get() > 0) observed.copy(stop =
+                    io.github.ccch1mneyyy.dsh_app.phone.runtime.RuntimeStop(PlanOutcome.SENSITIVE,
+                        "当前是受保护页面，请交回用户。")) else observed
+            }
+        }
+        driverLookup = { if (it == PhoneScreen.MAIN) guardedDriver else drivers.getValue(it) }
+        val (_, reply) = startRun()
+        val id = invocation()
+        var stoppedInCleanup = false
+        if (abortInCleanup) {
+            val task = sessions.all().single { it.sessionId == caller.sessionId }
+            afterSessionChanged = {
+                val last = task.core.log.last()
+                if (!stoppedInCleanup && last?.tool == "run" && last.decision == "sensitive") {
+                    stoppedInCleanup = true
+                    assertTrue(bridge.abort(host, id))
+                }
+            }
+        }
+        val protected = ScreenSnapshot("s2", "当前是受保护页面，请交回用户。",
+            "Example", "example.app", secure = true)
+        if (dispatchFirst) actionResult = ActionResult(true, "action accepted", protected)
+        else driver.observation = protected
+        if (denySource) afterPhysicalAction = { policies = PhonePolicies(denyPackages = listOf("example.app")) }
+        val command = if (action == "tap") mapOf("do" to "tap", "on" to mapOf("text" to "Continue"),
+            "expect" to mapOf("changed" to true))
+            else mapOf("do" to "key", "key" to "back", "expect" to mapOf("changed" to true))
+        val child = step(id, "run", mapOf("steps" to listOf(command)))
+        if (!abortInCleanup) {
+            val plan = checkNotNull(child.nativePlanResult)
+            assertEquals(PlanOutcome.SENSITIVE, plan.outcome)
+            assertFalse(plan.sourceReadDenied)
+            assertEquals(dispatchFirst, child.sensitiveWriteAcknowledged)
+            val projected = PhoneOperatorBridge.output(child, "run")
+            assertEquals(dispatchFirst, projected["sensitiveWriteAcknowledged"] == true)
+            assertEquals(dispatchFirst, projected.containsKey("sensitiveWriteAcknowledged"))
+        }
+        assertEquals(if (dispatchFirst) 1 else 0, actions.get())
+        assertEquals(if (action == "tap" && dispatchFirst) 1 else 0, confirms.get())
+        assertEquals(2, reads.get())
+        assertEquals(abortInCleanup, stoppedInCleanup)
+        if (!abortInCleanup) finish(null)
+        val parent = toolResult(reply.get(3, TimeUnit.SECONDS))
+        assertTrue(parent.isError)
+        if (abortInCleanup) assertEquals(parent.text, child.text)
+        val receiptLines = parent.text.substringAfter("步骤及结果：").substringBefore("\n停在：").lines()
+        assertEquals(parent.text, 1, receiptLines.count { it.startsWith("$action → ") })
+        assertEquals(parent.text, dispatchFirst, receiptLines.single().startsWith("$action → 已执行"))
+        assertEquals(parent.text, dispatchFirst, "效果未核实" in receiptLines.single())
+        assertTrue(parent.text, "sensitive" in receiptLines.single())
+        assertFalse(parent.text, "→ done" in parent.text || "在途步骤" in parent.text || "action accepted" in parent.text)
+        if (denySource) assertFalse(parent.text, "公开屏幕" in parent.text || "安全窗口" in parent.text)
     }
 
     @Test fun runsKeepTheOriginalOwnerAndSaveTheActualActionAndPostScreenForNativeHandoff() {

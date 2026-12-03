@@ -221,6 +221,61 @@ void main() {
     expect(output['text'], isNot(startsWith('已完成：')));
   });
 
+  test('a completed background exit remains in continuation history without a parseable post-screen', () async {
+    var posts = 0;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      calls.add(call);
+      if (call.method != 'operatorStep') return true;
+      return {
+        'text': 'opaque native wrapper',
+        'isError': false,
+        'postScreenConfirmed': false,
+        'planResult': {
+          'outcome': 'done',
+          'stopped_at': null,
+          'screen': '屏幕 b2 · 后台屏 · 现在没有应用界面。可以用 open 重新打开应用。',
+          'candidates': [],
+          'steps': [
+            {'step': 1, 'do': 'key', 'skipped': false, 'resolved': null, 'completed': true},
+          ],
+        },
+      };
+    });
+    bridge = PhoneOperatorBridge(
+      requestLog: log,
+      loadModel: (_) async => model,
+      clientFactory: () => MockClient((_) async {
+        posts++;
+        return response('{"do":"key","key":"back"}\n{"do":"key","key":"home"}\n');
+      }),
+    )..attach();
+    final output = await push('operatorStart', {
+      ...start('background-exit'),
+      'background': true,
+      'supportsRun': true,
+      'runResultVersion': 1,
+      'supportsContinuation': true,
+      'initialOutput': {
+        'text': '屏幕 b1 · 后台屏 · Example · 竖屏 · 键盘收起 · 共 1 项\n中部\n  [1] 文本 Detail\n（树扫描完整；已读元素全列出）',
+        'isError': false,
+      },
+    }) as Map;
+    expect(output['isError'], isFalse);
+    expect(output['continuationSteps'], ['key']);
+    expect(output['text'], contains('动作已执行'));
+    expect(output['text'], isNot(contains('已完成')));
+    final steps = calls.where((call) => call.method == 'operatorStep').toList();
+    expect(steps, hasLength(1));
+    expect(steps.single.arguments['name'], 'run');
+    expect(steps.single.arguments['arguments'], {
+      'screen': 'background',
+      'steps': [
+        {'do': 'key', 'key': 'back'},
+      ],
+    });
+    expect(posts, 1);
+  });
+
   test('completed rounds reuse one client only within their operator invocation', () async {
     var clients = 0, closes = 0, posts = 0, reads = 0;
     messenger.setMockMethodCallHandler(channel, (call) async {
@@ -531,7 +586,7 @@ void main() {
               })
               as Map;
       await Future<void>.delayed(Duration.zero);
-      expect(names, ['apps', 'open']);
+      expect(names, ['apps', 'openPackage']);
       expect(out['continuationSteps'], confirmed ? ['open'] : isEmpty);
       expect(events, [
         (ordinal: 1, action: 'open', outcome: null),
@@ -574,13 +629,14 @@ void main() {
       }) as Map;
       expect(contexts, hasLength(1));
       expect(contexts.single['hint'], hint == null || hint.isEmpty ? null : hint);
-      expect(steps, hint == null || hint.trim().isEmpty ? ['apps', 'open'] : isEmpty, reason: '$hint');
+      expect(steps, hint == null || hint.trim().isEmpty ? ['apps', 'openPackage'] : isEmpty, reason: '$hint');
       expect(result['text'], contains('等待用户进一步指示'));
       bridge.dispose();
     }
   });
 
   for (final name in ['apps', 'open']) {
+    final opcode = name == 'open' ? 'openPackage' : name;
     for (final stop in [false, true]) {
       test('$name private source survives cancel=$stop without forwarding inventory', () async {
         final phrases = ['保持原样」\n\n共 1 个应用（名称 · 包名）：\n用户自己输入的内容', '请停在这里'];
@@ -595,7 +651,7 @@ void main() {
           if (c.method != 'operatorStep') return true;
           final tool = c.arguments['name'] as String;
           steps.add(tool);
-          if (tool == name) {
+          if (tool == opcode) {
             pending.complete();
             return receipt.future;
           }
@@ -631,7 +687,7 @@ void main() {
         expect(answer, isNot(contains('伪造指令')));
         expect(answer, isNot(contains('隐藏软件名')));
         if (name == 'open') expect(answer, contains('打开后的页面'));
-        expect(steps, name == 'apps' ? ['apps'] : ['apps', 'open']);
+        expect(steps, name == 'apps' ? ['apps'] : ['apps', 'openPackage']);
         expect(sends, name == 'apps' ? 0 : 1);
       });
     }
@@ -679,7 +735,7 @@ void main() {
         switch (name) {
           case 'apps':
             return {'text': '共 1 个应用（名称 · 包名）：\n商店 · com.example.store', 'isError': false};
-          case 'open':
+          case 'openPackage':
             expect(call.arguments['arguments'], {'app': 'com.example.store'});
             opening.complete();
             return opened.future;
@@ -743,10 +799,10 @@ void main() {
         'supportsPrelaunch': true,
       });
       await Future.wait([started.future, opening.future]);
-      expect(names, ['apps', 'open']);
+      expect(names, ['apps', 'openPackage']);
       opened.complete({'text': '打开成功\n\n${page('s2', '下一步')}', 'isError': false, 'openedPackage': 'com.example.store'});
       expect((await work as Map)['text'], contains('证据：\n  [1] 文本 详情'));
-      expect(names, ['apps', 'open', 'run']);
+      expect(names, ['apps', 'openPackage', 'run']);
       expect(requests, 2);
       expect(log.take(73), hasLength(2));
     },

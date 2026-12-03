@@ -89,7 +89,11 @@ internal object BackgroundRuntime {
             elements.map { it.observationKey }
         return RuntimeFrame(snapshot, formatted, keys,
             complete && hidden == 0 && !snapshot.secure && snapshot.packageName != null,
-            facts.any { it.element.isPassword || it.element.isSecretField })
+            facts.any { it.element.isPassword || it.element.isSecretField },
+            observationMetadataKeys = buildSet {
+                if (portrait != null) add(Proto.PORTRAIT)
+                if (keyboardUp != null) add(Proto.KEYBOARD_UP)
+            })
     }
 
     data class Poll<T>(val value: T?, val waitMs: Long, val waitedFor: WaitedFor,

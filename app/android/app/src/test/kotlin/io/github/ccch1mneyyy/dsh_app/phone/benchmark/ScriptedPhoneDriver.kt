@@ -263,7 +263,9 @@ internal class ScriptedPhoneDriver(
             accept(runtimeCapture(dispatchFrame ?: capture()))
         }
         if (dispatchFrame != null) {
-            runtimeWaits.current()?.request?.onDispatchObservation?.invoke(runtimeCapture(dispatchFrame))
+            val observed = runtimeCapture(dispatchFrame)
+            runtimeWaits.current()?.request?.onExistingDispatchCapture?.invoke(observed)
+            runtimeWaits.current()?.request?.onDispatchObservation?.invoke(observed)
         }
         val since = begin(tool, element, action)
         val captured = if (waitPolicy == BenchmarkWaitPolicy.RUNTIME) {

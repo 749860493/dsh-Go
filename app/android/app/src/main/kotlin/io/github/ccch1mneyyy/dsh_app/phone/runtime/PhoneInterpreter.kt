@@ -2,6 +2,7 @@ package io.github.ccch1mneyyy.dsh_app.phone.runtime
 
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ElementKind
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenElement
+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillPostconditions
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillSelectorProjection
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources
 
@@ -177,6 +178,7 @@ internal class PhoneInterpreter(
                     else -> null
                 }
                 var expectMetAtDispatch: Boolean? = null
+                var observedBefore: RuntimeFrame? = null
                 val projectedTarget = resolved?.takeIf {
                     (action is PlanAction.Tap || action is PlanAction.Type) && PhoneSkillSelectorProjection.mayBeClipped(it)
                 }
@@ -187,9 +189,13 @@ internal class PhoneInterpreter(
                         rememberOcr(current)
                         RuntimeConditions.check(expected, current, before, selectorFrames, knownOcrSelectors)
                     } },
-                    onBeforeDispatch = if (needsDispatchBaseline) { fresh -> before = fresh; rememberOcr(fresh) } else null,
-                    onDispatchObservation = if (dispatchExpectation == null && projectedTarget == null) null else { fresh ->
-                        rememberOcr(fresh)
+                    onBeforeDispatch = if (needsDispatchBaseline) { fresh ->
+                        before = fresh; rememberOcr(fresh)
+                        observedBefore = fresh
+                    } else null,
+                    onDispatchObservation = if (!legacy || dispatchExpectation != null || projectedTarget != null) { fresh ->
+                        if (fresh != null) observedBefore = fresh
+                        if (dispatchExpectation != null || projectedTarget != null) rememberOcr(fresh)
                         if (projectedTarget != null && target != null)
                             projectionConflicts = PhoneSkillSelectorProjection.observe(projectedTarget, target, fresh)
                         if (projectedTarget != null && target != null)
@@ -207,7 +213,8 @@ internal class PhoneInterpreter(
                                 else -> null
                             }
                         } }
-                    })
+                    } else null,
+                    onExistingDispatchCapture = if (!legacy) { fresh -> observedBefore = fresh } else null)
                 val resolveMs = item.bindMs + host.nowMs() - started
                 check()?.let {
                     record(resolveMs)
@@ -257,10 +264,16 @@ internal class PhoneInterpreter(
                 }
                 // Publish postconditions together only after the returned frame has passed
                 // every required check. Failed, skipped and unacknowledged steps keep none.
+                val afterFrame = frame.takeIf { frameCurrent }
+                val postconditions = if (legacy) emptyList() else PhoneSkillPostconditions.observe(action, resolved,
+                    (prepared.getOrNull(index + 1)?.bound as? Bound.Value<PlanStep>)?.value?.action?.let(::selector),
+                    observedBefore, afterFrame)
                 results[results.lastIndex] = results.last().copy(
-                    packageAfter = frame.takeIf { frameCurrent }?.snapshot?.packageName,
+                    packageAfter = afterFrame?.snapshot?.packageName,
                     satisfiedExpect = step.expect, satisfiedUntil = (action as? PlanAction.Wait)?.until,
-                    expectMetAtDispatch = expectMetAtDispatch, projectionConflicts = projectionConflicts, clippedSources = clippedSources)
+                    expectMetAtDispatch = expectMetAtDispatch, projectionConflicts = projectionConflicts, clippedSources = clippedSources,
+                    observedPostconditions = postconditions,
+                    postconditionClippedSources = PhoneSkillClippedSources.observePostconditions(postconditions, afterFrame))
                 checkpoint()
             } catch (error: InterruptedException) {
                 if (legacy) throw error
