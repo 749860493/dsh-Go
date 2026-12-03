@@ -43,7 +43,10 @@ internal class MainVisualState(private val driverEpoch: Any) {
     }
     /** A changed window list must not let a newly opened app enter an image's old source policy. */
     fun candidate(id: String, capturedTransitions: Long, readableTree: Boolean = true,
-                  packages: Set<String> = emptySet(), readPackages: () -> Set<String>? = { null }): Boolean {
+                  packages: Set<String> = emptySet(), completedTransitions: Long = capturedTransitions,
+                  readPackages: () -> Set<String>? = { null }): Boolean {
+        // A later enumeration cannot identify a transient window that supplied the pixels.
+        if (completedTransitions != capturedTransitions) return false
         val revision = transitions()
         if (revision != capturedTransitions) {
             if (!readableTree) return false

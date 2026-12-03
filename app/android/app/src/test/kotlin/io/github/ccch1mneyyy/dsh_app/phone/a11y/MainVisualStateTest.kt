@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MainVisualStateTest {
-    @Test fun windowEventDuringScreenshotKeepsItsCandidateForLocalVerification() {
+    @Test fun windowEventAfterScreenshotKeepsItsCandidateForLocalVerification() {
         val state = MainVisualState(Any())
         val scope = state.observed(1, "example.app")
         state.publish("s1")
@@ -16,6 +16,22 @@ class MainVisualStateTest {
         assertTrue(state.imageAccepted("s1"))
         assertTrue(state.consume("s1"))
         assertSame(scope, state.scope("s1"))
+    }
+
+    @Test fun aTransientAppDuringCaptureCannotBorrowTheOriginalAppsFinalMetadata() {
+        val state = MainVisualState(Any())
+        state.observed(1, "example.app")
+        state.publish("s1")
+        val captureStarted = state.transitions()
+        state.windowChanged() // denied.app supplies the frame
+        state.windowChanged() // example.app is visible again before the metadata read
+        val captureCompleted = state.transitions()
+        var metadataReads = 0
+        assertFalse(state.candidate("s1", captureStarted, packages = setOf("example.app"),
+            completedTransitions = captureCompleted) { metadataReads++; setOf("example.app") })
+        state.accept("s1")
+        assertFalse(state.imageAccepted("s1"))
+        assertEquals(0, metadataReads)
     }
 
     @Test fun repeatedWindowEventsDoNotPreventFinalImageAcceptance() {

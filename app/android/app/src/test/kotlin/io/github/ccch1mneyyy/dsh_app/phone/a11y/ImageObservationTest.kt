@@ -127,4 +127,20 @@ class ImageObservationTest {
         assertEquals(VisualFrame.Change.UNCHANGED, before.changeFrom(frame(8, 8) { _, _ -> 0xff202020.toInt() }))
         assertEquals(VisualFrame.Change.CHANGED, after.changeFrom(before))
     }
+
+    @Test fun bindingAReadableTreeKeepsSecretRegionsAndTheOriginalExpiry() {
+        val secret = Box(4, 5, 20, 21)
+        val image = ImageObservation(geometry, 1_000, frame(), secretBounds = listOf(secret))
+        val readable = image.forTree(true)
+        assertEquals(listOf(secret), readable.secretBounds)
+        assertEquals(1_000L, readable.capturedUptimeMs)
+        assertSame(image.frame, readable.frame)
+        assertSame(image.geometry, readable.geometry)
+        assertTrue(readable.isFresh(91_000))
+        assertFalse(readable.isFresh(91_001))
+        val unreadable = readable.forTree(false)
+        assertEquals(listOf(secret), unreadable.secretBounds)
+        assertTrue(unreadable.isFresh(31_000))
+        assertFalse(unreadable.isFresh(31_001))
+    }
 }

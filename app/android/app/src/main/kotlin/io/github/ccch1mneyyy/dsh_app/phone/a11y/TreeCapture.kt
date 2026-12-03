@@ -62,8 +62,8 @@ internal class Capture(
     /** Window-event revision from before this enumeration, also used while the image is captured. */
     val imageTransitions: Long? = null,
 ) {
-    val imagePackages: Set<String> = imageWindows.mapNotNull { it.packageName }.toSet() +
-        windows.mapNotNull { it.packageName }
+    val imagePackages: Set<String>? = if (imageWindows.any { it.packageName.isNullOrBlank() }) null
+        else imageWindows.mapNotNull { it.packageName }.toSet() + windows.mapNotNull { it.packageName }
 
     fun native(ref: Int): AccessibilityNodeInfo? = natives.getOrNull(ref)
 
@@ -228,15 +228,16 @@ internal object TreeCapture {
         )
     }
 
-    /** Only a screenshot-time event needs this second window list; never walks child/text nodes. */
-    fun imagePackages(service: AccessibilityService, screen: Box, budgetMs: Long): Pair<Set<String>?, Int>? {
+    /** Only an event after capture needs this second window list; never walks child/text nodes. */
+    fun imagePackages(service: AccessibilityService, screen: Box, budgetMs: Long,
+                      shot: Shot, ownPackage: String): Pair<Set<String>?, Int>? {
         val all = try { service.windows } catch (_: Exception) { return null } ?: return null
         val st = State(SystemClock.uptimeMillis() + budgetMs, null, null, null)
         try {
             val packages = try {
                 val windows = imageWindowMetadata(all, screen, st)
                 if (Thread.currentThread().isInterrupted || SystemClock.uptimeMillis() >= st.deadline) null
-                else windows.mapNotNull { it.packageName }.toSet()
+                else ImageReadSources.windowPackages(windows, shot, ownPackage)
             } catch (e: InterruptedException) { throw e }
               catch (_: Exception) { null }
             return packages to st.visitedNodes

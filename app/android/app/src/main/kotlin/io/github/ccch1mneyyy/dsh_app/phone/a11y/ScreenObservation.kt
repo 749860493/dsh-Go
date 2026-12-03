@@ -12,7 +12,7 @@ internal class ScreenObservation(
     val incomplete: Boolean,
     val elements: List<String>,
     coordinateOcclusions: List<Box> = emptyList(),
-    val imagePackages: Set<String> = windows.mapNotNull { it.packageName }.toSet(),
+    val imagePackages: Set<String>? = windows.mapNotNull { it.packageName }.toSet(),
 ) {
     // A masked screenshot does not authorize gestures on a password/code page, even after approval.
     val hasSecretFields = secretFieldBounds(windows).isNotEmpty()
@@ -91,7 +91,7 @@ internal class ScreenObservation(
     fun reusableCoordinates(previous: ScreenObservation, x: Int, y: Int): Boolean {
         if (packageName == null || packageName != previous.packageName || screen != previous.screen ||
             !screen.contains(x, y) || incomplete || previous.incomplete || hasSecretFields || previous.hasSecretFields ||
-            !previous.imagePackages.containsAll(imagePackages))
+            imagePackages == null || previous.imagePackages == null || !previous.imagePackages.containsAll(imagePackages))
             return false
         if (!readableTree || !previous.readableTree)
             return sameState(previous) && coordinateOcclusions == previous.coordinateOcclusions

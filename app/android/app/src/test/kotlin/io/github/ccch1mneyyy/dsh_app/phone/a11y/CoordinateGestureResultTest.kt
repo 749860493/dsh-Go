@@ -10,7 +10,7 @@ class CoordinateGestureResultTest {
         ticket.run()
         assertFalse(ticket.awaitStart(0))
         assertEquals(0, sends)
-        assertEquals("手势没有发出，可以重试。", coordinateFailureMessage(sends != 0))
+        assertEquals("没有发出手势，请重新读屏（带截图）后再试。", coordinateFailureMessage(sends != 0))
     }
 
     @Test fun failedRevalidationReportsNoGestureAndDoesNotCallSend() {

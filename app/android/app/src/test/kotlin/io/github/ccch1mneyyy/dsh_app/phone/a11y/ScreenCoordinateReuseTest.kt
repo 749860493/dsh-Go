@@ -14,7 +14,7 @@ class ScreenCoordinateReuseTest {
         UiWindow(id, WindowKind.APP, pkg, null, bounds, UiNode(bounds = bounds, children = nodes))
     private fun observation(windows: List<UiWindow>, pkg: String = "example.app", keyboard: Boolean? = false,
                             unavailable: Boolean = false, occlusions: List<Box> = emptyList(),
-                            packages: Set<String> = windows.mapNotNull { it.packageName }.toSet()) =
+                            packages: Set<String>? = windows.mapNotNull { it.packageName }.toSet()) =
         ScreenObservation(pkg, windows, frame, keyboard, unavailable, false,
             ScreenFormat.observationKeys(windows), occlusions, packages)
     private fun screen(nodes: List<UiNode>, keyboard: Boolean? = false, unavailable: Boolean = false) =
@@ -26,6 +26,15 @@ class ScreenCoordinateReuseTest {
         val current = capture("09:01")
         assertTrue(current.reusableCoordinates(before, 200, 200))
         assertFalse(current.reusableCoordinates(before)) // Existing scroll/OCR context still compares the full screen.
+    }
+
+    @Test fun unreadableWindowIdentityCannotPassAnUnchangedLocalTarget() {
+        val windows = listOf(window(listOf(target())))
+        val known = observation(windows)
+        val unknown = observation(windows, packages = null)
+        assertFalse(unknown.reusableCoordinates(known, 200, 200))
+        assertFalse(known.reusableCoordinates(unknown, 200, 200))
+        assertFalse(unknown.reusableCoordinates(unknown, 200, 200))
     }
 
     @Test fun targetLabelStateAndBoundsChangesRequireANewObservation() {

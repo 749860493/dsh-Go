@@ -74,4 +74,4 @@ internal class CoordinateDispatch(
 /** A rejected admission never reached the physical send and must not claim a partial effect. */
 internal fun coordinateFailureMessage(attempted: Boolean): String = if (attempted)
     "系统未确认手势完成；可能已产生部分效果，请先读屏，不要直接重试。" // l10n:keep agent gesture result
-else "手势没有发出，可以重试。" // l10n:keep agent gesture result
+else "没有发出手势，请重新读屏（带截图）后再试。" // l10n:keep agent gesture result

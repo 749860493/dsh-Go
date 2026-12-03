@@ -228,8 +228,9 @@ class MainCoordinateDispatchTest {
 
     @Test fun anImageThatExpiresDuringTheLocalReadCannotDispatch() {
         val image = ImageObservation(ImageGeometry(0, 0, 1f, 1f, 8, 8), 1_000,
-            VisualFrame.capture(8, 8) { _, row -> row.fill(0xff808080.toInt()) })
+            VisualFrame.capture(8, 8) { _, row -> row.fill(0xff808080.toInt()) }, readableTree = true)
         var now = 91_000L
+        assertTrue(image.isFresh(now))
         var writes = 0
         val ticket = CoordinateDispatch(Thread.currentThread(), { image.isFresh(now) }, { it() },
             revalidate = { now++; true }) { writes++; true }
