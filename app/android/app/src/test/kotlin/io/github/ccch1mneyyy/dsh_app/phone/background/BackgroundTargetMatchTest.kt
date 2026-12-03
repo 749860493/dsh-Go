@@ -11,9 +11,10 @@ class BackgroundTargetMatchTest {
     private fun element(id: Int = 1, label: String = "目标", bounds: ElementBounds = left,
                         window: Int = 41, checked: Boolean? = null, viewId: String? = "example:id/target") =
         Element(id, "按钮", BackgroundTree.label(label, "", false, false, false), Region.MIDDLE, viewId = viewId,
-            nativeWindowId = window, nativeBounds = bounds, nativeChecked = checked)
-    private fun match(old: Element, current: List<Element>) =
-        BackgroundTargetMatch.resolve(BackgroundTargetMatch.request(old)::get, current)
+            nativeWindowId = window, nativeBounds = bounds, nativeChecked = checked,
+            nativeLabelHash = BackgroundTree.labelHash(label, "", false, false, false))
+    private fun match(old: Element, current: List<Element>, original: List<Element> = listOf(old)) =
+        BackgroundTargetMatch.resolve(BackgroundTargetMatch.request(old, original)::get, current)
 
     @Test fun aMovedUniqueNativeTargetUsesItsNewIndexAndBounds() {
         val old = element()
@@ -27,7 +28,13 @@ class BackgroundTargetMatchTest {
     @Test fun anExactTargetWinsOverAnotherIdenticalMovedTarget() {
         val old = element()
         val fresh = listOf(element(bounds = right), element(2))
-        assertSame(fresh[1], (match(old, fresh) as DispatchTargetMatch.Result.Found<Element>).target)
+        assertSame(fresh[1], (match(old, fresh, listOf(old, element(2, bounds = third))) as DispatchTargetMatch.Result.Found<Element>).target)
+    }
+
+    @Test fun aRemainingMovedDuplicateCannotStandInForTheMissingOriginal() {
+        val old = element()
+        val result = match(old, listOf(element(bounds = right)), listOf(old, element(2, bounds = third)))
+        assertEquals(DispatchTargetMatch.Result.Ambiguous(1, previousCount = 2), result)
     }
 
     @Test fun aDifferentLabelAtTheOldPositionRefusesTheMovedTarget() {
@@ -62,6 +69,14 @@ class BackgroundTargetMatchTest {
         assertEquals(DispatchTargetMatch.Result.Missing, match(old, listOf(replacement)))
     }
 
+    @Test fun aClippedReplacementAtTheSameBoundsIsNotAnExactMatch() {
+        val prefix = "shared-prefix-".repeat(8)
+        val old = element(label = prefix + "original")
+        val replacement = element(label = prefix + "replacement")
+        assertEquals(old.label, replacement.label)
+        assertEquals(DispatchTargetMatch.Result.Replaced(replacement.label), match(old, listOf(replacement)))
+    }
+
     @Test fun theSameFullLabelCanStillMoveAfterDisplayClipping() {
         val name = "shared-prefix-".repeat(8) + "original"
         val old = element(label = name)
@@ -69,18 +84,39 @@ class BackgroundTargetMatchTest {
         assertSame(moved, (match(old, listOf(moved)) as DispatchTargetMatch.Result.Found<Element>).target)
     }
 
+    @Test fun differentFullLabelsWithTheSameClippedPrefixAreNotDuplicateIdentities() {
+        val prefix = "shared-prefix-".repeat(8)
+        val old = element(label = prefix + "original")
+        val other = element(2, label = prefix + "other", bounds = third)
+        val moved = element(label = prefix + "original", bounds = right)
+        assertEquals(old.label, other.label)
+        assertSame(moved, (match(old, listOf(moved), listOf(old, other)) as DispatchTargetMatch.Result.Found<Element>).target)
+    }
+
+    @Test fun secretAndPasswordContentsNeverEnterTheLabelHash() {
+        assertEquals(BackgroundTree.labelHash("first-secret", "验证码", true, false, true),
+            BackgroundTree.labelHash("second-secret", "验证码", true, false, true))
+        assertEquals(BackgroundTree.labelHash("first-password", "one", true, true, true),
+            BackgroundTree.labelHash("second-password", "two", true, true, true))
+        assertNotEquals(BackgroundTree.labelHash("\uD800", "", false, false, false),
+            BackgroundTree.labelHash("\uD801", "", false, false, false))
+    }
+
     @Test fun nativeIdentitySurvivesTheActualRequestCodecWithoutChangingPublicText() {
         val native = mapOf<String, Any?>(Proto.ELEMENT_MATCH_VERSION to 1,
             Proto.A_WINDOW_ID to intArrayOf(73), Proto.A_NATIVE_BOUNDS to intArrayOf(10, 20, 90, 60),
-            Proto.A_CHECKED to intArrayOf(0))
+            Proto.A_CHECKED to intArrayOf(0),
+            Proto.A_LABEL_HASH to arrayOf(BackgroundTree.labelHash("选项|c=false", "", false, false, false)))
         val decoded = checkNotNull(BackgroundTargetMatch.native(1, native::get)).single()
         val ordinary = Element(1, "勾选框", "选项|c=false", Region.MIDDLE, viewId = null,
-            nativeWindowId = decoded.windowId, nativeBounds = decoded.bounds, nativeChecked = decoded.checked)
-        val expected = checkNotNull(BackgroundTargetMatch.expected(BackgroundTargetMatch.request(ordinary)::get))
+            nativeWindowId = decoded.windowId, nativeBounds = decoded.bounds, nativeChecked = decoded.checked,
+            nativeLabelHash = decoded.labelHash)
+        val expected = checkNotNull(BackgroundTargetMatch.expected(BackgroundTargetMatch.request(ordinary, listOf(ordinary))::get))
         assertEquals(73, expected.identity.windowId)
         assertEquals(false, expected.identity.checked)
         assertNull(expected.identity.viewId)
         assertEquals("选项|c=false", expected.identity.label)
+        assertEquals(ordinary.nativeLabelHash, expected.identity.labelHash)
         assertNull(ordinary.bounds)
         val plain = BackgroundTree.render("b1", "Example", true, false, listOf(ordinary), true, false)
         val before = BackgroundTree.render("b1", "Example", true, false, listOf(ordinary.copy(
@@ -91,7 +127,7 @@ class BackgroundTargetMatchTest {
 
     @Test fun olderPeersKeepTheirExistingIndexAndThreeFieldCheck() {
         val old = element().copy(nativeWindowId = null, nativeBounds = null)
-        val request = BackgroundTargetMatch.request(old)
+        val request = BackgroundTargetMatch.request(old, listOf(old))
         assertNull(BackgroundTargetMatch.expected(request::get))
         assertFalse(request.containsKey(Proto.ELEMENT_MATCH_VERSION))
         val same = element(bounds = right)

@@ -219,7 +219,7 @@ internal class ScriptedPhoneDriver(
         val element = old.formatted.element(elementId)
             ?: return Either.Left(ActionResult(false, "", staleSnapshot = true))
         val captured = capture()
-        val selected = select(captured, element)
+        val selected = select(captured, element, old.formatted)
         if (selected !is DispatchTargetMatch.Result.Found) {
             targetChangeRefusals++
             return Either.Left(ActionResult(false, DispatchTargetMatch.refusal(selected, element.label), snapshot(publish(captured)), targetMatchRefused = true,
@@ -233,7 +233,7 @@ internal class ScriptedPhoneDriver(
             DeviceFrame.LABEL, element.password, element.secret, element.editable, element.viewId,
                 inputLabel = element.label.takeIf { screen == PhoneScreen.MAIN && element.editable && it.isNotBlank() })
 
-    private fun select(frame: DeviceFrame, element: ScreenElement): DispatchTargetMatch.Result<ScreenElement> {
+    private fun select(frame: DeviceFrame, element: ScreenElement, original: FormattedScreen): DispatchTargetMatch.Result<ScreenElement> {
         runtimeWaits.current()?.request?.dispatchSelector?.let { literal ->
             return when (val found = PhoneSelector.resolve(literal, runtimeCapture(frame).formatted)) {
                 is SelectorResolution.Found -> DispatchTargetMatch.Result.Found(found.element)
@@ -243,9 +243,10 @@ internal class ScriptedPhoneDriver(
         }
         val current = ScreenFormat.index(frame.windows)
         return when (val matched = DispatchTargetMatch.resolve(element.dispatchIdentity, element.bounds, current,
+            previousMatchCount = original.elements.count { it.dispatchIdentity == element.dispatchIdentity },
             identity = { it.target?.dispatchIdentity }, bounds = { it.bounds }, exact = { it.fingerprint == element.fingerprint })) {
             is DispatchTargetMatch.Result.Found -> DispatchTargetMatch.Result.Found(checkNotNull(matched.target.target))
-            is DispatchTargetMatch.Result.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(matched.count)
+            is DispatchTargetMatch.Result.Ambiguous -> matched
             is DispatchTargetMatch.Result.Replaced -> DispatchTargetMatch.Result.Replaced(matched.label)
             DispatchTargetMatch.Result.Missing -> DispatchTargetMatch.Result.Missing
         }
@@ -304,7 +305,7 @@ internal class ScriptedPhoneDriver(
                     return ActionResult(false, "Action deadline reached", deadlineReached = true)
                 val captured = capture()
                 dispatchFrame = captured
-                when (val selected = select(captured, expected)) {
+                when (val selected = select(captured, expected, previous.formatted)) {
                     is DispatchTargetMatch.Result.Found -> element = selected.target
                     else -> {
                         targetChangeRefusals++

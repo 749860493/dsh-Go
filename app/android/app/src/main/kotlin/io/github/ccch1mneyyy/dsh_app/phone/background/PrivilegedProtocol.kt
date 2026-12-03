@@ -51,6 +51,8 @@ object Proto {
     const val EXPECT_BOUNDS = "expectBounds"
     const val EXPECT_KIND = "expectKind"
     const val EXPECT_CHECKED = "expectChecked"
+    const val EXPECT_MATCH_COUNT = "expectMatchCount"
+    const val EXPECT_LABEL_HASH = "expectLabelHash"
     const val DISPATCH_SELECTOR = "dispatchSelector"
     const val DISPATCH_TARGET_AUTHORIZATION = "dispatchTargetAuthorization"
     /** The peer has selected this current target but has not dispatched any input. */
@@ -201,6 +203,7 @@ object Proto {
     // parallel element arrays (index i ↔ element id i+1)
     const val A_ROLE = "role"
     const val A_LABEL = "label"
+    const val A_LABEL_HASH = "labelHash"
     const val A_INPUT_LABEL = "inputLabel"
     const val A_VIEW_ID = "viewId"
     const val A_STATES = "states"       // states joined by \u0001

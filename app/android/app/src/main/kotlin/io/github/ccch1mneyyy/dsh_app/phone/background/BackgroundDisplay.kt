@@ -786,7 +786,7 @@ class BackgroundDisplay internal constructor(
 
     private fun fingerprint(elementId: Int, request: Bundle) {
         val e = lastElements.getOrNull(elementId - 1) ?: return
-        for ((key, value) in BackgroundTargetMatch.request(e)) when (value) {
+        for ((key, value) in BackgroundTargetMatch.request(e, lastElements)) when (value) {
             is String -> request.putString(key, value)
             is Int -> request.putInt(key, value)
             is IntArray -> request.putIntArray(key, value)
@@ -1200,6 +1200,7 @@ class BackgroundDisplay internal constructor(
                     nativeWindowId = native?.get(i)?.windowId,
                     nativeBounds = native?.get(i)?.bounds,
                     nativeChecked = native?.get(i)?.checked,
+                    nativeLabelHash = native?.get(i)?.labelHash,
                 ),
             )
         }

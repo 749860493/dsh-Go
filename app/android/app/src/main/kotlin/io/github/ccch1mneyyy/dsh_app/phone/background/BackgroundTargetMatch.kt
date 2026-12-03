@@ -10,7 +10,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.SelectorResolution
 
 /** Ordinary native element identities. These fields never grant screenshot coordinates. */
 internal object BackgroundTargetMatch {
-    data class Native(val windowId: Int, val bounds: ElementBounds, val checked: Boolean?)
+    data class Native(val windowId: Int, val bounds: ElementBounds, val checked: Boolean?, val labelHash: String)
     data class Reference(val identity: DispatchTargetMatch.Identity, val bounds: Box)
 
     fun native(count: Int, value: (String) -> Any?): List<Native>? {
@@ -18,22 +18,24 @@ internal object BackgroundTargetMatch {
         val windows = (value(Proto.A_WINDOW_ID) as? IntArray)?.takeIf { it.size == count } ?: return null
         val bounds = (value(Proto.A_NATIVE_BOUNDS) as? IntArray)?.takeIf { it.size.toLong() == count.toLong() * 4 } ?: return null
         val checked = (value(Proto.A_CHECKED) as? IntArray)?.takeIf { it.size == count && it.all { state -> state in -1..1 } } ?: return null
+        val labels = (value(Proto.A_LABEL_HASH) as? Array<*>)?.takeIf { it.size == count && it.all { hash -> hash is String } } ?: return null
         return List(count) { index -> Native(windows[index],
             ElementBounds(bounds[index * 4], bounds[index * 4 + 1], bounds[index * 4 + 2], bounds[index * 4 + 3]),
-            checked[index].takeUnless { it == -1 }?.let { it == 1 }) }
+            checked[index].takeUnless { it == -1 }?.let { it == 1 }, labels[index] as String) }
     }
 
     fun reference(element: Element): Reference? {
         val window = element.nativeWindowId ?: return null
         val bounds = element.nativeBounds ?: return null
+        val labelHash = element.nativeLabelHash ?: return null
         return Reference(DispatchTargetMatch.Identity(window,
             when { element.isEditable -> ElementKind.INPUT; element.isScrollable -> ElementKind.LIST; else -> ElementKind.ITEM },
-            element.role, element.viewId, element.label, element.nativeChecked),
+            element.role, element.viewId, element.label, element.nativeChecked, labelHash),
             Box(bounds.left, bounds.top, bounds.right, bounds.bottom))
     }
 
     /** The old three fields remain usable by peers that do not transmit native identities. */
-    fun request(element: Element): Map<String, Any?> = linkedMapOf<String, Any?>(
+    fun request(element: Element, original: List<Element>): Map<String, Any?> = linkedMapOf<String, Any?>(
         Proto.ELEMENT to element.id, Proto.EXPECT_ROLE to element.role, Proto.EXPECT_LABEL to element.label,
     ).apply {
         element.viewId?.let { put(Proto.EXPECT_VIEW_ID, it) }
@@ -42,6 +44,8 @@ internal object BackgroundTargetMatch {
             put(Proto.EXPECT_WINDOW_ID, native.identity.windowId)
             put(Proto.EXPECT_KIND, native.identity.kind.name)
             put(Proto.EXPECT_CHECKED, native.identity.checked?.let { if (it) 1 else 0 } ?: -1)
+            put(Proto.EXPECT_MATCH_COUNT, original.count { reference(it)?.identity == native.identity })
+            put(Proto.EXPECT_LABEL_HASH, native.identity.labelHash)
             put(Proto.EXPECT_BOUNDS, with(native.bounds) { intArrayOf(left, top, right, bottom) })
         }
     }
@@ -54,8 +58,9 @@ internal object BackgroundTargetMatch {
         val checked = (value(Proto.EXPECT_CHECKED) as? Int)?.takeIf { it in -1..1 } ?: return null
         val role = value(Proto.EXPECT_ROLE) as? String ?: return null
         val label = value(Proto.EXPECT_LABEL) as? String ?: return null
+        val labelHash = value(Proto.EXPECT_LABEL_HASH) as? String ?: return null
         return Reference(DispatchTargetMatch.Identity(window, kind, role, value(Proto.EXPECT_VIEW_ID) as? String,
-            label, checked.takeUnless { it == -1 }?.let { it == 1 }), Box(bounds[0], bounds[1], bounds[2], bounds[3]))
+            label, checked.takeUnless { it == -1 }?.let { it == 1 }, labelHash), Box(bounds[0], bounds[1], bounds[2], bounds[3]))
     }
 
     fun resolve(value: (String) -> Any?, current: List<Element>): DispatchTargetMatch.Result<Element> {
@@ -63,6 +68,7 @@ internal object BackgroundTargetMatch {
             val previous = expected(value) ?: return DispatchTargetMatch.Result.Missing
             val native = current.filter { reference(it) != null }
             return DispatchTargetMatch.resolve(previous.identity, previous.bounds, native,
+                previousMatchCount = value(Proto.EXPECT_MATCH_COUNT) as? Int ?: 0,
                 identity = { reference(it)?.identity }, bounds = { checkNotNull(reference(it)).bounds },
                 exact = { reference(it) == previous })
         }
