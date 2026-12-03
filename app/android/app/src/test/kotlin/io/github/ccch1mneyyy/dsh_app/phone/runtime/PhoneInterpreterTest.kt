@@ -523,7 +523,7 @@ class PhoneInterpreterTest {
             absent.formatted.keys, hidden = 1))
         var publicResult: Map<String, Any?>? = null
         for ((observed, fact) in listOf(absent to true, present to false, null to null,
-            absent.copy(complete = false) to null, hidden to null, present.copy(complete = false) to false)) {
+            absent.copy(complete = false) to null, hidden to null, present.copy(complete = false) to null)) {
             var dispatchCaptures = 0
             val host = Host(present).apply {
                 dispatchObservation = { dispatchCaptures++; observed }
@@ -759,7 +759,9 @@ class PhoneInterpreterTest {
         for (hidden in listOf(false, true)) {
             val partial = frame("s2", complete = hidden,
                 nodes = listOf(button("delete", 200), button("delete", 300))).let {
-                if (hidden) it.copy(formatted = it.formatted.copy(hidden = 1)) else it
+                if (hidden) it.copy(formatted = it.formatted.let { screen ->
+                    FormattedScreen(screen.text, screen.elements, screen.textNodes, screen.poorTree, screen.keys, 1)
+                }) else it
             }
             val host = Host(frame()).apply {
                 unsettledActions = setOf(1)

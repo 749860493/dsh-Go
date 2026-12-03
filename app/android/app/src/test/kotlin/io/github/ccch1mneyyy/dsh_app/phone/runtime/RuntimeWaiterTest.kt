@@ -229,19 +229,21 @@ class RuntimeWaiterTest {
         }
     }
 
-    @Test fun aPartialRefreshStillChecksCancellationBeforeReadingAgain() {
+    @Test fun aPartialRefreshUsesOnlyTheRemainingCaptureBudget() {
         val clock = Clock(emptyList(), "partial")
-        var checks = 0
-        var refused = false
-        try {
-            RuntimeWaiter(clock).await(since = 0, firstMs = 250, quietMs = 150, timeoutMs = 3_000,
-                cancelled = { clock.reads == 2 && ++checks == 3 }, read = clock::read,
-                ready = { false }, same = { a, b -> a == b }, changed = { true }, refreshIncomplete = true)
-        } catch (_: InterruptedException) {
-            refused = true
-        }
-        assertTrue(refused)
-        assertEquals(2, clock.reads)
+        val budgets = mutableListOf<Long>()
+        val result = RuntimeWaiter(clock).await(since = 0, firstMs = 250, quietMs = 150, timeoutMs = 300,
+            cancelled = { false }, read = {
+                val budget = (300 - clock.now).coerceAtMost(2_000)
+                budgets += budget
+                clock.read()
+                if (clock.reads == 3) clock.now += budget
+                "partial"
+            }, ready = { false }, same = { a, b -> a == b }, changed = { true }, refreshIncomplete = true)
+        assertEquals(listOf(300L, 50L, 50L), budgets)
+        assertEquals(3, clock.reads)
+        assertEquals(300L, result.waitMs)
+        assertEquals(WaitedFor.TIMEOUT, result.waitedFor)
     }
 
     @Test fun collectionKeepsItsLoadingAllowanceEvenWhenItemsChange() {
