@@ -4609,7 +4609,7 @@ void main() {
   );
 
   test(
-    'the first full binding imports only the recent unbound segment before its user admission',
+    'the first full binding imports the latest eight saved unbound lines before its user admission',
     () => HttpOverrides.runWithHttpOverrides(() async {
       final receipt = Completer<int>();
       final fixture = await _FirstScreenVisit.open(receipt: () => receipt.future);
@@ -4617,9 +4617,12 @@ void main() {
       fixture.screen(99, _now - 1); // Newer wall time, but before a real conversation boundary.
       store.submitMessage(id: 'earlier-user', sessionId: store.lightSessionId, text: '之前的一轮。',
           saidAtUtc: _now - 20000, offsetMinutes: 480, characterId: fixture.visit.attachment.characterId);
-      final expected = [for (var i = 0; i < 10; i++) fixture.screen(i, _now - 10000 + i * 1000)].skip(2).toList();
-      fixture.screen(10, _now - 1800001);
-      fixture.screen(11, _now + 1);
+      final segment = [
+        for (var i = 0; i < 10; i++) fixture.screen(i, _now - 10000 + i * 1000),
+        fixture.screen(10, _now - 1800001), // Older UTC still belongs to this saved segment.
+        fixture.screen(11, _now + 1), // Saved before the user even if the wall clock rolled back.
+      ];
+      final expected = segment.skip(4).toList();
       final otherRole = store.ensureCompanionCharacter(sourceKey: 'workshop:other')['id']! as String;
       fixture.screen(12, _now - 1, role: otherRole);
       fixture.screen(13, _now - 1, phone: 'another-phone-conversation');
