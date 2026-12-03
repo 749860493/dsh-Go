@@ -282,9 +282,11 @@ class PhoneCore(
 
     /** Sessions owns begin/callStarted; initial PM preparation runs before resource admission. */
     internal fun prepareCall(name: String, args: Map<String, Any?>, owner: PhoneTasks.Owner,
-                             remainingMs: () -> Long = { MAX_TOTAL_MS }): Either<ToolOutput, PreparedCall> {
+                             exactOpenPackage: Boolean = false, remainingMs: () -> Long = { MAX_TOTAL_MS }): Either<ToolOutput, PreparedCall> {
         val completion = planCompletion(name)
-        val result = try { ownedPlanPreparation(name, owner) { prepare(name, Args(args.toMap()), owner, completion = completion) } }
+        val result = try { ownedPlanPreparation(name, owner) {
+            prepare(name, Args(args.toMap()), owner, completion = completion, exactOpenPackage = exactOpenPackage)
+        } }
         catch (_: InterruptedException) { Thread.currentThread().interrupt(); Either.Left(stoppedOut(name)) }
         catch (e: Exception) { Either.Left(failedOut(name, e)) }
         return when (result) {
@@ -439,7 +441,7 @@ class PhoneCore(
         val interrupted = if (outcome is SerialWorker.Outcome.Done) null else progress.get()?.let {
             val result = PhonePlanResult(if (out.decision == "timeout") PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
                 it.currentStep, steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null,
-                    expectMetAtDispatch = null, localActions = step.localActions.map { action -> action.copy(resolved = null) }) },
+                    expectMetAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList(), localActions = step.localActions.map { action -> action.copy(resolved = null) }) },
                 message = out.text, sourceReadDenied = completion?.sourceReadDenied == true)
             val local = localActionSummary(result.steps.flatMap { step -> step.localActions })
             out.copy(text = if (name == PhoneToolCatalog.RUN) "" else
@@ -447,7 +449,8 @@ class PhoneCore(
         }
         val terminal = (interrupted ?: out).let { value ->
             if (owner != null && !current(owner) && value.planResult != null) value.copy(planResult = value.planResult.copy(
-                steps = value.planResult.steps.map { step -> step.copy(
+                steps = value.planResult.steps.map { step -> step.copy(observedPostconditions = emptyList(), postconditionClippedSources = emptyList(),
+                    projectionConflicts = emptyList(), clippedSources = emptyList(),
                     localActions = step.localActions.map { action -> action.copy(resolved = null) }) })) else value
         }
         var reply: ToolOutput? = null
@@ -497,7 +500,7 @@ class PhoneCore(
             out.copy(text = withoutCollections(out.text).orEmpty(), screen = null, openedPackage = null,
                 planResult = out.planResult?.let { result -> result.copy(screen = null, candidates = emptyList(),
                     message = withoutCollections(result.message), steps = result.steps.map { step -> step.copy(
-                        resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null, expectMetAtDispatch = null,
+                        resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null, expectMetAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList(),
                         localActions = step.localActions.map { action -> action.copy(resolved = null) }) }) })
         }
         val text = if (name == PhoneToolCatalog.RUN && visible.planResult != null) modelPlanText(visible.planResult, interjections) else buildString {
@@ -769,6 +772,7 @@ class PhoneCore(
         val collectedSources = mutableSetOf<String>()
         val inputSources = mutableSetOf<String>()
         val dispatchReadSources = mutableSetOf<String>()
+        val postconditionSources = mutableSetOf<String>()
         val localSources = mutableSetOf<String>()
         data class ReceiptPart(val text: String, val sources: Set<String>? = null, val fallback: String = "")
         val receiptParts = mutableMapOf<String, List<ReceiptPart>>()
@@ -860,6 +864,7 @@ class PhoneCore(
                 synchronized(runtimeFrames) { runtimeFrames.remove(plan.screen) }
                 return null
             }
+            postconditionSources += source.readPackages + listOfNotNull(source.packageName)
             return snapshot?.let { cachedFrame(owner, it.id)?.copy(snapshot = shown) }
         }
         fun readRefusal(snapshot: ScreenSnapshot?, policy: PhonePolicies) = snapshot?.let {
@@ -923,7 +928,15 @@ class PhoneCore(
                 } },
                 onBeforeDispatch = wait.onBeforeDispatch?.let { accept -> { frame: RuntimeFrame? ->
                     val policy = env.policies()
-                    accept(frame?.takeIf { !it.snapshot.secure && readRefusal(it.snapshot, policy) == null })
+                    val observed = frame?.takeIf { !it.snapshot.secure && readRefusal(it.snapshot, policy) == null }
+                    observed?.snapshot?.let { postconditionSources += it.readPackages + listOfNotNull(it.packageName) }
+                    accept(observed)
+                } },
+                onExistingDispatchCapture = wait.onExistingDispatchCapture?.let { accept -> { frame: RuntimeFrame? ->
+                    val observed = frame?.takeIf { current(owner) && !it.snapshot.secure && !sensitive(it) &&
+                        readRefusal(it.snapshot, env.policies()) == null }
+                    observed?.snapshot?.let { postconditionSources += it.readPackages + listOfNotNull(it.packageName) }
+                    accept(observed)
                 } },
                 onDispatchObservation = wait.onDispatchObservation?.let { accept -> { frame: RuntimeFrame? ->
                     val observed = frame?.takeIf { current(owner) && !it.snapshot.secure && !sensitive(it) &&
@@ -1024,7 +1037,8 @@ class PhoneCore(
                 }
                 fun remainingWait() = wait.timeoutMs?.let { (it - result.waitMs).coerceAtLeast(0) }
                 fun nextWait(automatic: Boolean) = wait.copy(timeoutMs = remainingWait(), onBeforeDispatch = null,
-                    onDispatchObservation = null, onLocalAction = wait.onLocalAction.takeIf { automatic })
+                    onDispatchObservation = null, onExistingDispatchCapture = null,
+                    onLocalAction = wait.onLocalAction.takeIf { automatic })
                 while (result.outcome == PlanOutcome.DONE) {
                     interrupted()?.let { return result.copy(outcome = it.outcome, message = it.message, localActions = actions.toList()) }
                     val frame = result.frame ?: break
@@ -1281,6 +1295,7 @@ class PhoneCore(
             val candidatesReadable = candidateReadSources?.let { safety.checkReadSources(policy, it) == null } ?: screenReadable
             val inputReadable = screenReadable && safety.checkReadSources(policy, inputSources) == null
             val dispatchReadable = screenReadable && safety.checkReadSources(policy, dispatchReadSources) == null
+            val postconditionsReadable = dispatchReadable && safety.checkReadSources(policy, postconditionSources) == null
             val localReadable = current(owner) && latestShown?.secure != true && readRefusal(latestShown, policy) == null &&
                 safety.checkReadSources(policy, localSources) == null
             finalFrame(null, policy)
@@ -1292,20 +1307,24 @@ class PhoneCore(
             lastOut = lastOut?.let { it.copy(text = filteredReceipt(it.text, policy, screenReadable).orEmpty()) }
             val readable = traced.copy(message = filteredReceipt(traced.message, policy, screenReadable),
                 candidates = if (candidatesReadable) traced.candidates else emptyList(),
-                steps = if (inputReadable && dispatchReadable) traced.steps else traced.steps.map {
+                steps = if (inputReadable && dispatchReadable && postconditionsReadable) traced.steps else traced.steps.map {
                     it.copy(inputLabel = it.inputLabel.takeIf { inputReadable },
                         expectMetAtDispatch = it.expectMetAtDispatch.takeIf { dispatchReadable },
+                        observedPostconditions = it.observedPostconditions.takeIf { postconditionsReadable }.orEmpty(),
+                        postconditionClippedSources = it.postconditionClippedSources.takeIf { postconditionsReadable }.orEmpty(),
+                        projectionConflicts = it.projectionConflicts.takeIf { dispatchReadable }.orEmpty(),
+                        clippedSources = it.clippedSources.takeIf { dispatchReadable }.orEmpty(),
                         repairRegionAtDispatch = it.repairRegionAtDispatch.takeIf { dispatchReadable })
                 })
             val it = if (finalSourceRefusal == null) readable else readable.copy(
                 outcome = if (raw.outcome == PlanOutcome.DONE) PlanOutcome.DENIED else raw.outcome,
                 message = finalSourceRefusal!!.message,
                 sourceReadDenied = true,
-                steps = readable.steps.map { step -> step.copy(output = null, inputLabel = null, expectMetAtDispatch = null, repairRegionAtDispatch = null) })
+                steps = readable.steps.map { step -> step.copy(output = null, inputLabel = null, expectMetAtDispatch = null, repairRegionAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList()) })
             when {
                 !legacy && !current(owner) -> it.copy(outcome = if (it.outcome == PlanOutcome.TIMEOUT) PlanOutcome.TIMEOUT else PlanOutcome.STOPPED,
                     stoppedAt = it.stoppedAt ?: latestProgress?.currentStep, screen = null, candidates = emptyList(),
-                    steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null, expectMetAtDispatch = null, repairRegionAtDispatch = null) }, message = PhoneTasks.STOPPED_MESSAGE)
+                    steps = it.steps.map { step -> step.copy(resolved = null, output = null, satisfiedExpect = null, inputLabel = null, satisfiedUntil = null, expectMetAtDispatch = null, repairRegionAtDispatch = null, observedPostconditions = emptyList(), postconditionClippedSources = emptyList(), projectionConflicts = emptyList(), clippedSources = emptyList()) }, message = PhoneTasks.STOPPED_MESSAGE)
                 latestShown != null -> it.copy(screen = latestShown!!.text)
                 else -> it
             }
@@ -1380,8 +1399,11 @@ class PhoneCore(
         return Out(text, summary = if (q == null) ui.get("phone_log_apps", "列出应用") else ui.get("phone_log_apps_filtered", "列出应用（筛选）")) // l10n:keep test default
     }
 
-    private fun resolveApp(query: String): Either<String, AppEntry> =
-        when (val r = AppMatch.resolve(env.system().apps(), query)) {
+    private fun resolveApp(query: String, exactPackage: Boolean = false): Either<String, AppEntry> {
+        val apps = env.system().apps()
+        val matched = if (exactPackage) apps.firstOrNull { it.packageName == query }?.let { AppMatch.Result.Found(it) }
+            ?: AppMatch.Result.NotFound else AppMatch.resolve(apps, query)
+        return when (val r = matched) {
             is AppMatch.Result.Found -> Either.Right(r.app)
             is AppMatch.Result.Ambiguous -> Either.Left(
                 // l10n:keep agent tool result
@@ -1390,9 +1412,11 @@ class PhoneCore(
             // l10n:keep agent tool result
             AppMatch.Result.NotFound -> Either.Left("没找到应用「$query」。用 apps 查一下名称或包名。")
         }
+    }
 
     private fun prepare(name: String, a: Args, owner: PhoneTasks.Owner,
-                        selectedApp: AppEntry? = null, completion: PlanCallCompletion? = null): Either<Out, PreparedCall> {
+                        selectedApp: AppEntry? = null, completion: PlanCallCompletion? = null,
+                        exactOpenPackage: Boolean = false): Either<Out, PreparedCall> {
         if (!current(owner)) return Either.Left(stoppedOut(name))
         if (name == PhoneToolCatalog.RUN || name in LITERAL_TOOLS && a.provided(literalParameter(name))) {
             val plan = try { parseRuntimePlan(name, a, owner, completion) } catch (e: PlanParseException) {
@@ -1440,7 +1464,7 @@ class PhoneCore(
                         is Either.Right -> result.value
                     }
                 } else {
-                    val selected = selectedApp ?: when (val result = resolveApp(checkNotNull(appQ))) {
+                    val selected = selectedApp ?: when (val result = resolveApp(checkNotNull(appQ), exactPackage = exactOpenPackage)) {
                         is Either.Left -> return Either.Left(Out(result.value, error = true))
                         is Either.Right -> result.value
                     }

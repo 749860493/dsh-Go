@@ -262,8 +262,11 @@ internal class ScriptedPhoneDriver(
             // actions take the same extra on-demand baseline as the platform.
             accept(runtimeCapture(dispatchFrame ?: capture()))
         }
-        if (action is PhoneAction.Tap) runtimeWaits.current()?.request?.onDispatchObservation?.invoke(
-            dispatchFrame?.let(::runtimeCapture))
+        if (dispatchFrame != null) {
+            val observed = runtimeCapture(dispatchFrame)
+            runtimeWaits.current()?.request?.onExistingDispatchCapture?.invoke(observed)
+            runtimeWaits.current()?.request?.onDispatchObservation?.invoke(observed)
+        }
         val since = begin(tool, element, action)
         val captured = if (waitPolicy == BenchmarkWaitPolicy.RUNTIME) {
             // Global keys have no dispatch capture in MainScreenDriver; do not borrow a stale screen.
