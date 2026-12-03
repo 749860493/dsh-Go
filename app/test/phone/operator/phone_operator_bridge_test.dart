@@ -920,7 +920,6 @@ void main() {
         expect(args['name'], typed ? 'run' : 'key');
         if (typed) {
           expect(args['arguments'], {
-            'screen': 'main',
             'steps': [
               {'do': 'key', 'key': 'back'},
             ],
