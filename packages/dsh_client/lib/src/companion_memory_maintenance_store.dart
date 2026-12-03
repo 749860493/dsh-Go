@@ -732,6 +732,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   }
 
   void _skipIncompleteAgentSources(Row claim, String? characterId) {
+    // A local control retired this work; it cannot consume retained originals
+    // when its late response settles or the store reopens.
+    if (!_agentParentCurrent(claim)) return;
     final events = _agentRevisions(claim['event_sequences'] as String);
     final revisions = _agentRevisions(claim['source_revisions'] as String);
     for (final entry in events.entries) {
