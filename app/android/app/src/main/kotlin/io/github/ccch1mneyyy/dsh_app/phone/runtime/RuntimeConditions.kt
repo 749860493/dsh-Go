@@ -19,8 +19,11 @@ internal object RuntimeConditions {
                 condition.selector !in knownOcrSelectors && !ocrSelector(condition.selector, selectorFrames + current))
         }
         is PlanCondition.App -> met(current.snapshot.packageName == condition.packageName)
-        PlanCondition.Changed -> met(before != null && before.complete && current.complete &&
-            (before.snapshot.packageName != current.snapshot.packageName || before.observationKeys != current.observationKeys))
+        PlanCondition.Changed -> met(before != null &&
+            (before.complete && current.complete &&
+                (before.snapshot.packageName != current.snapshot.packageName || before.observationKeys != current.observationKeys) ||
+                (!before.complete || !current.complete) && !before.snapshot.hidden && !current.snapshot.hidden &&
+                    current.formatted.nativeRead?.let { now -> before.formatted.nativeRead?.let(now::changedFrom) } == true))
         is PlanCondition.TextEquals -> when (val found = resolve(condition.selector, current)) {
             SelectorResolution.NotFound -> ConditionCheck.Pending
             is SelectorResolution.Ambiguous -> ConditionCheck.Ambiguous(found.candidates)

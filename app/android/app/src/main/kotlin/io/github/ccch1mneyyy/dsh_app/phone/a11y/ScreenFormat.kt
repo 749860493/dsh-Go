@@ -111,6 +111,8 @@ class FormattedScreen(
     val hidden: Int,
     /** Same-capture masked V lines; presence only, without target ids, ancestry or OCR coverage. */
     internal val readOnlyOcrTexts: List<String> = emptyList(),
+    /** Private native-region facts from this same tree, never from OCR or public row numbers. */
+    internal val nativeRead: NativeReadObservation? = null,
 ) {
     fun element(id: Int): ScreenElement? = elements.getOrNull(id - 1)?.takeIf { it.id == id } ?: elements.firstOrNull { it.id == id }
 }
@@ -147,7 +149,17 @@ object ScreenFormat {
     const val POOR_TREE_NOTE = "提示：本页文字很少（游戏、自绘界面常见）。能看图的模型可以 screen 加 image；否则请用户协助。"
 
     fun format(input: ScreenInput): FormattedScreen {
-        val textNodes = input.windows.sumOf { w -> w.root?.let(::countText) ?: 0 }
+        val nativeRead = NativeReadObservation.Builder()
+        val nativeIds = java.util.IdentityHashMap<UiNode, Int>()
+        fun count(node: UiNode, window: UiWindow, parent: Int): Int {
+            val index = nativeRead.add(NativeReadObservation.Key(window.id, window.packageName,
+                node.bounds, node.className, node.viewId), parent, node.subtreeReadComplete)
+            nativeIds[node] = index
+            return (if (!node.text.isNullOrBlank() || !node.desc.isNullOrBlank()) 1 else 0) +
+                node.children.sumOf { count(it, window, index) }
+        }
+        // Reuse the formatter's existing text-count walk over the copied nodes.
+        val textNodes = input.windows.sumOf { w -> w.root?.let { count(it, w, -1) } ?: 0 }
         val lines = mutableListOf<Line>()
         val windows = input.windows.filter { it.root != null }
         for ((index, window) in windows.withIndex()) {
@@ -229,7 +241,14 @@ object ScreenFormat {
             val parentItem = item.parent
             item.toElement(id, listItem?.let { ids[it] }, parentItem?.let { ids[it] }, keyOf[item]!!)
         }
-        return FormattedScreen(header.toString(), elements, textNodes, poor, keyOf.values.toSet(), hidden)
+        for (line in lines) for (item in line.items()) {
+            val node = checkNotNull(nativeIds[item.node])
+            val id = ids[item]
+            if (id == null) nativeRead.omitted(node)
+            else nativeRead.element(id, node, item.observedValue())
+        }
+        return FormattedScreen(header.toString(), elements, textNodes, poor, keyOf.values.toSet(), hidden,
+            nativeRead = nativeRead.build().takeUnless { input.unreadable })
     }
 
     /** All elements of [windows] (no budget, no ids), for matching a fingerprint or reading a list. */
@@ -312,6 +331,22 @@ object ScreenFormat {
         }
 
         fun observationKey() = "${fingerprint()}|${content.orEmpty().length}:${content.orEmpty()}|${states.joinToString("|") { "${it.length}:$it" }}"
+
+        fun observedValue(): NativeReadObservation.Value {
+            // Compare actual own fields separately from labels/states assembled from descendants.
+            // All text uses the existing masking; secret input contents are never retained here.
+            val privateText = node.password || secret || SensitiveWords.secretHit(node.hint, node.desc,
+                node.viewId.takeIf { node.editable }) != null
+            val own = NativeReadObservation.digestFields(listOf(
+                if (privateText) null else clean(node.text), clean(node.desc), clean(node.hint),
+                node.clickable, node.longClickable, node.editable, node.scrollable, node.checkable,
+                node.checked.takeIf { node.checkable }, node.selected, node.focused, node.enabled,
+                node.password, privateText, node.heading, node.showingHint, node.scroll,
+                node.roleHint, clean(node.stateDesc), node.rangeCurrent, node.rangeMax))
+            return NativeReadObservation.Value("main-own-v1", own,
+                if (node.subtreeReadComplete) NativeReadObservation.digestFields(
+                    listOf(kind, role, label, content, checkedState, states.size) + states) else null)
+        }
 
         fun key() = "$role|${clip(label, LABEL_CAP)}"
 
