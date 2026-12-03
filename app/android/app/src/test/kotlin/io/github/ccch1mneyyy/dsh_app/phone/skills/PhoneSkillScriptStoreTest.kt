@@ -65,6 +65,7 @@ class PhoneSkillScriptStoreTest {
         val accepted = install(s, original.toMap())
         val read = PhoneSkillReadStamp(document.name, accepted.readFingerprint)
         s.record(document.name, "miss", needsRelearn = true)
+        s.record(document.name, "miss")
         val current = s.record(document.name, "miss").skill
         assertEquals("suspended", current.status.state)
         val next = program(2, "New destination")
