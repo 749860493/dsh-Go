@@ -840,9 +840,9 @@ class CompanionMemoryStore {
   List<MemoryRow> messages({String? sessionId, bool forModel = false, int? limit}) =>
       _readMemoryMessages(sessionId: sessionId, forModel: forModel, limit: limit);
 
-  /// The unbound screen segment immediately before this first Host input.
-  /// Find its conversation boundary before filtering time: old/future screen
-  /// lines are skipped, but an ordinary message still ends the segment.
+  /// The latest eight unbound screen lines before this first Host input, in
+  /// saved sequence order. An ordinary message still ends the segment.
+  /// [saidAtUtc] remains accepted for existing callers, without limiting age.
   List<MemoryRow> unboundScreenMessagesBefore({
     required String sessionId,
     required String? characterId,
@@ -870,10 +870,9 @@ class CompanionMemoryStore {
       WHERE m.session_id=? AND m.character_id=? AND m.scope='real'
         AND m.first_seq>? AND m.first_seq<?
         AND m.role='assistant' AND substr(m.id,1,8)='screen::'
-        AND m.said_at_utc>=? AND m.said_at_utc<=?
-      ORDER BY m.said_at_utc DESC,m.first_seq DESC LIMIT 8
+      ORDER BY m.first_seq DESC LIMIT 8
     ''',
-      [sessionId, characterId, after, beforeSeq, saidAtUtc - const Duration(minutes: 30).inMilliseconds, saidAtUtc],
+      [sessionId, characterId, after, beforeSeq],
     );
     return [for (final row in rows.reversed) Map<String, Object?>.from(row)];
   }
