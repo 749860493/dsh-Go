@@ -26,4 +26,16 @@ class SearchInputFactsTest {
         assertTrue(gate.checkWrite(WriteKind.TYPE, target.copy(isSearchField = false), target.packageName,
             null, typed = "search for coffee", submit = true) is SafetyGate.Verdict.Confirm)
     }
+
+    @Test fun searchWordsAndResourceTokensDoNotMatchResearchComments() {
+        for (id in listOf("search_field", "searchField", "etSearch", "SEARCH_INPUT")) {
+            assertTrue(id, SafetyRules.isSearchInput(null, null, "example.app:id/$id"))
+        }
+        assertTrue(SafetyRules.isSearchInput("Search", null, null))
+        for (id in listOf("research_comment", "researchComment", "researcher")) {
+            assertFalse(id, SafetyRules.isSearchInput("Comment", "Research notes", "example.app:id/$id",
+                "android.widget.EditText", imeSearch = false))
+        }
+        assertFalse(SafetyRules.isSearchInput(null, null, "com.search.app:id/comment"))
+    }
 }

@@ -132,12 +132,15 @@ object SafetyRules {
     fun isSecretTarget(t: TargetInfo?): Boolean =
         t != null && (t.isPassword || t.isSecretField || (t.isEditable && isSecret(t.label, t.viewId)))
 
+    private val searchWord = Regex("(?<![\\p{L}\\p{N}])search(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE)
+    private val searchIdBoundary = Regex("(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
+
     /** Input metadata only: entered query/message text never classifies the field. */
     fun isSearchInput(hint: String?, description: String?, viewId: String?, className: String? = null,
                       imeSearch: Boolean = false): Boolean =
         imeSearch || className?.substringAfterLast('.') == "SearchView" ||
-            listOf(hint, description, viewId?.substringAfterLast(":id/", viewId)).any {
-                it != null && (it.contains("搜索") || it.contains("search", ignoreCase = true)) // l10n:keep external UI matcher
+            listOf(hint, description, viewId?.substringAfterLast('/')?.replace(searchIdBoundary, " ")).any {
+                it != null && (it.contains("搜索") || searchWord.containsMatchIn(it)) // l10n:keep external UI matcher
             }
 
     internal fun isSearchTarget(t: TargetInfo?): Boolean = t?.isEditable == true &&

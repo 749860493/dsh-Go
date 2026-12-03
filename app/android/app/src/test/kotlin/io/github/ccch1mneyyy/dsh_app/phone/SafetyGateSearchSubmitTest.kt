@@ -25,7 +25,7 @@ class SafetyGateSearchSubmitTest {
     @Test fun messagesCommentsAndEnteredSearchWordsStillAsk() {
         val gate = gate()
         for (input in listOf(field("消息"), field("评论"), field(label = "search for coffee"),
-            field(id = "com.search.chat:id/message"), field())) {
+            field(id = "com.search.chat:id/message"), field("Comment", "example.app:id/research_comment"), field())) {
             val verdict = gate.checkWrite(WriteKind.TYPE, input, input.packageName, input.appLabel,
                 typed = "搜索一下", submit = true)
             assertTrue(verdict is SafetyGate.Verdict.Confirm)
