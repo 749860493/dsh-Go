@@ -612,8 +612,6 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
         );
       }
       _advanceCursor();
-    } else if (claim['kind'] == 'extract' && _agentMaintenanceEffectPossible(turn)) {
-      _skipIncompleteAgentSources(claim, turn['character_id'] as String?);
     }
     final examined = successful || _agentMaintenanceEffectPossible(turn);
     if (turn['origin_kind'] == 'organize' && examined) {
@@ -731,33 +729,9 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
     ]);
   }
 
-  void _skipIncompleteAgentSources(Row claim, String? characterId) {
-    final events = _agentRevisions(claim['event_sequences'] as String);
-    final revisions = _agentRevisions(claim['source_revisions'] as String);
-    for (final entry in events.entries) {
-      final current = _db.select(
-        '''
-        SELECT 1 FROM memory_messages WHERE id=? AND source_rev=? AND event_seq=?
-          AND character_id IS ? AND scope='real'
-          AND (role='user' OR (role='assistant' AND substr(id,1,7)='screen:'))
-      ''',
-        [entry.key, revisions[entry.key], entry.value, characterId],
-      );
-      if (current.isEmpty) continue;
-      _db.execute(
-        "UPDATE memory_events SET state='skipped',reason='maintenance_incomplete',batch_id=NULL "
-        "WHERE seq=? AND message_id=? AND source_rev=? AND state='pending'",
-        [entry.value, entry.key, revisions[entry.key]],
-      );
-    }
-    _advanceCursor();
-  }
-
   void _retireAgentMaintenanceOnOpen() {
     for (final turn in _db.select("SELECT * FROM memory_agent_turns WHERE origin_kind!='chat' AND closed=0")) {
-      if (turn['origin_kind'] == 'extract' && _agentMaintenanceEffectPossible(turn)) {
-        _skipIncompleteAgentSources(_agentClaim(turn['claim_id'] as String), turn['character_id'] as String?);
-      } else if (turn['origin_kind'] == 'organize' && _agentMaintenanceEffectPossible(turn)) {
+      if (turn['origin_kind'] == 'organize' && _agentMaintenanceEffectPossible(turn)) {
         _markAgentOrganizeExamined(turn);
       }
     }

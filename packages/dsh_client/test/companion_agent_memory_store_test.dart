@@ -4274,11 +4274,11 @@ void main() {
   });
 
   test(
-    'incomplete dispatched maintenance retires only its exact source events and preserves unknown usage on cold open',
+    'incomplete maintenance keeps user and screen events pending across dispatch failure and cold open',
     () {
       final firstRole = character('local:interrupted-first');
       final secondRole = character('local:interrupted-second');
-      final first = sayAs('first-pending', '第一位的原话。', firstRole);
+      final first = sayAs('screen:host:first-pending', '第一位的看屏台词。', firstRole, role: 'assistant');
       final second = sayAs('second-pending', '第二位的旧原话。', secondRole);
       final claim = store.nextAgentMaintenance(
         kind: 'extract',
@@ -4301,11 +4301,12 @@ void main() {
       store.markRequestSent(request);
       store.finishRequest(request, terminal: 'error');
       store.finishAgentMaintenance(turnId: active['id']! as String, complete: false);
-      final retired = database.select('SELECT state,reason FROM memory_events WHERE seq=?', [
+      final pending = database.select('SELECT state,reason FROM memory_events WHERE seq=?', [
         first['event_seq'],
       ]).single;
-      expect(retired['state'], 'skipped');
-      expect(retired['reason'], 'maintenance_incomplete');
+      expect(pending['state'], 'pending');
+      expect(pending['reason'], isNull);
+      expect(store.archive['cursor_seq'], 0);
       expect(
         database.select('SELECT state FROM memory_events WHERE seq=?', [second['event_seq']]).single['state'],
         'pending',
@@ -4320,10 +4321,10 @@ void main() {
       final next = store.beginAgentMaintenance(
         kind: 'extract',
         claimId: retry['id']! as String,
-        characterId: secondRole,
+        characterId: firstRole,
       );
-      expect((next['sources'] as List).map((row) => (row as MemoryRow)['id']), [second['id']]);
-      expect((next['sources'] as List).single, containsPair('source_rev', 2));
+      expect((next['sources'] as List).map((row) => (row as MemoryRow)['id']), [first['id']]);
+      expect((next['sources'] as List).single, containsPair('source_rev', 1));
       final uncertain = store.reserveAgentMaintenanceRequest(
         turnId: next['id']! as String,
         provider: 'deepseek',
@@ -4333,23 +4334,37 @@ void main() {
       )!;
       store.markRequestUncertain(uncertain);
       reopen();
-      expect(
-        database.select('SELECT state,reason FROM memory_events WHERE seq=?', [edited['event_seq']]).single,
-        containsPair('reason', 'maintenance_incomplete'),
-      );
+      for (final source in [first, edited]) {
+        expect(
+          database.select('SELECT state,reason FROM memory_events WHERE seq=?', [source['event_seq']]).single,
+          allOf(containsPair('state', 'pending'), containsPair('reason', null)),
+        );
+      }
       expect(
         database.select('SELECT state FROM memory_events WHERE seq=?', [second['event_seq']]).single['state'],
         'superseded',
       );
-      expect(
-        store.nextAgentMaintenance(
+      final resumed = store.nextAgentMaintenance(
+        kind: 'extract',
+        offsetMinutes: 0,
+        estimateTokens: (text) => text.length,
+        forceTail: true,
+      )!;
+      expect(resumed['id'], isNot(retry['id']));
+      expect(resumed['source_revisions'], {first['id']: 1, second['id']: 2});
+      for (final role in [firstRole, secondRole]) {
+        final resumedTurn = store.beginAgentMaintenance(
           kind: 'extract',
-          offsetMinutes: 0,
-          estimateTokens: (text) => text.length,
-          forceTail: true,
-        ),
-        isNull,
+          claimId: resumed['id']! as String,
+          characterId: role,
+        );
+        store.finishAgentMaintenance(turnId: resumedTurn['id']! as String, complete: true);
+      }
+      expect(
+        store.messages().map((row) => row['extraction_state']),
+        everyElement('done'),
       );
+      expect(store.archive['cursor_seq'], edited['event_seq']);
       expect(store.requests().singleWhere((row) => row['id'] == uncertain)['terminal'], 'dispatch_unknown');
       expect(store.requests().singleWhere((row) => row['id'] == request)['terminal'], 'error');
       expect(store.messages().singleWhere((row) => row['id'] == first['id'])['text'], first['text']);

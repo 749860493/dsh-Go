@@ -174,12 +174,12 @@ void main() {
     expect(await owner.extract(roomA, forceTail: true, offsetMinutes: 480), CompanionMemoryWork.idle);
     final fresh = owner.extract(roomB, forceTail: true, offsetMinutes: 480);
     await b.started.future;
-    expect((b.inputs.single['sources'] as List).map((row) => (row as Map)['id']), ['source-two']);
+    expect((b.inputs.single['sources'] as List).map((row) => (row as Map)['id']), ['source', 'source-two']);
     await b.finish();
     expect(await fresh, CompanionMemoryWork.committed);
     expect(store.requests(), hasLength(2));
     expect(store.messages().map((row) => row['id']), ['source', 'source-two']);
-    expect(store.messages().first['extraction_state'], 'skipped');
+    expect(store.messages().first['extraction_state'], 'done');
     expect(store.messages().last['extraction_state'], 'done');
     expect(store.cards(), isEmpty);
     owner.dispose();
