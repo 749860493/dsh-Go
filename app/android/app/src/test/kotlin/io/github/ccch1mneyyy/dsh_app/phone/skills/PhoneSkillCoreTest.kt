@@ -516,10 +516,12 @@ class PhoneSkillCoreTest {
                     assertEquals(trainingCost, measurements(trainingDevice))
                     val savedParameter = PhoneSkillScript.parse(checkNotNull(saved.script)).parameters.single()
                     val sourceFacts = trainingResult.steps.flatMap { it.clippedSources }
+                    val labelFacts = trainingResult.steps.flatMap { it.inputLabelSources }
                     println("inputLabelSource clipped=$clippedInputName native=${Json.write(displayedInputName)} " +
                         "stored=${Json.write(savedParameter.label)} training=$trainingCost nativeCalls=$nativeCalls " +
-                        "facts=${sourceFacts.size} work=${sourceFacts.sumOf { it.work.toLong() }} " +
-                        "retained=${sourceFacts.sumOf { it.retainedBytes.toLong() }}")
+                        "globalFacts=${sourceFacts.size} labelFacts=${labelFacts.size} " +
+                        "work=${labelFacts.sumOf { it.work.toLong() }} retained=${labelFacts.sumOf { it.retainedBytes.toLong() }}")
+                    assertTrue(sourceFacts.isEmpty())
                     assertEquals(if (clippedInputName) parameterName else displayedInputName, savedParameter.label)
 
                     val replayDevice = device(newInput)
@@ -717,8 +719,11 @@ class PhoneSkillCoreTest {
                     val firstName = (script.steps.first()["text"] as Map<*, *>)["parameter"] as String
                     val secondName = (script.steps.last()["text"] as Map<*, *>)["parameter"] as String
                     println("inputNameCrossCall sources=${results.map { it.steps.single().clippedSources.size }} " +
+                        "labelSources=${results.map { it.steps.single().inputLabelSources.size }} " +
                         "savedTarget=${Json.write(script.steps.last()["on"])} " +
                         "training=[${trainingDevice.actions},${trainingDevice.screenReads},${trainingDevice.captureNodes},${clock.waitMs},${clock.now}]")
+                    assertEquals(second, script.steps.last()["on"])
+                    assertTrue(script.parameters.all { it.label == it.name })
                     val replayDevice = device("new primary", "new destination")
                     f.mainDriver = replayDevice
                     val replayKey = PhoneSkillRuns.Key("chat", "replay-two-fields")
