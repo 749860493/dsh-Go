@@ -196,6 +196,7 @@ object Proto {
     const val A_BOUNDS = "bounds" // flattened left, top, right, bottom for each emitted element
     const val ELEMENT_OVERFLOW = "elementOverflow" // read primary elements minus emitted prefix
     const val TREE_COMPLETE = "treeComplete" // bounded accessibility/privacy scan only
+    const val NATIVE_READ = "nativeRead" // optional local traversal coverage, not image/coordinate evidence
 
     const val FLAG_PASSWORD = 1
     const val FLAG_SECRET = 1 shl 1

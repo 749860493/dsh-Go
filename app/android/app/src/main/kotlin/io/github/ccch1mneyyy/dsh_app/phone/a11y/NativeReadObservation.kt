@@ -32,8 +32,10 @@ class NativeReadObservation internal constructor(
 
         fun element(id: Int, node: Int, value: Value? = null) {
             elements[id] = node
-            if (value != null) nodes[node] = nodes[node].copy(value = value)
+            if (value != null) this.value(node, value)
         }
+
+        fun value(node: Int, value: Value) { nodes[node] = nodes[node].copy(value = value) }
 
         fun omitted(node: Int) { nodes[node] = nodes[node].copy(outputComplete = false) }
 
@@ -42,6 +44,8 @@ class NativeReadObservation internal constructor(
             // A failed child or an omitted row affects its ancestors, never its completed siblings.
             for (index in result.indices.reversed()) {
                 val child = result[index]
+                if (!child.complete && child.value?.subtree != null)
+                    result[index] = child.copy(value = child.value.copy(subtree = null))
                 if (child.parent >= 0) {
                     val parent = result[child.parent]
                     result[child.parent] = parent.copy(
@@ -65,8 +69,65 @@ class NativeReadObservation internal constructor(
         }
     }
 
-    internal fun uniqueNodes(): Map<Key, Node> = nodes.asSequence().filter { it.key.usable }
-        .groupBy { it.key }.mapNotNull { (key, matches) -> matches.singleOrNull()?.let { key to it } }.toMap()
+    private val unique by lazy {
+        nodes.asSequence().filter { it.key.usable }.groupBy { it.key }
+            .mapNotNull { (key, matches) -> matches.singleOrNull()?.let { key to it } }.toMap()
+    }
+
+    internal fun uniqueNodes(): Map<Key, Node> = unique
+
+    /** The union of known targets' ancestor regions, once per condition, without old text/values. */
+    internal data class Region(val key: Key, val parent: Int, val unique: Boolean)
+    internal data class Targets(val regions: List<Region>, val indices: List<Int>)
+
+    internal fun targets(elements: List<Int>): Targets? {
+        val selected = elements.map { this.elements[it] ?: return null }
+        if (selected.isEmpty() || selected.any { !nodes[it].key.usable }) return null
+        val keep = BooleanArray(nodes.size)
+        for (target in selected) {
+            var index = target
+            while (index >= 0 && !keep[index]) { keep[index] = true; index = nodes[index].parent }
+        }
+        val mapped = IntArray(nodes.size) { -1 }
+        val regions = ArrayList<Region>()
+        for (index in nodes.indices) if (keep[index]) {
+            val node = nodes[index]
+            mapped[index] = regions.size
+            regions += Region(node.key, if (node.parent < 0) -1 else mapped[node.parent], node.key in unique)
+        }
+        return Targets(regions, selected.map { mapped[it] })
+    }
+
+    internal fun covers(targets: Targets): Boolean = targets.indices.isNotEmpty() && targets.indices.all { target ->
+        val bounds = targets.regions[target].key.bounds
+        var index = target
+        var read = false
+        while (index >= 0 && !read) {
+            val region = targets.regions[index]
+            val box = region.key.bounds
+            read = region.unique && box.left <= bounds.left && box.top <= bounds.top &&
+                box.right >= bounds.right && box.bottom >= bounds.bottom &&
+                unique[region.key]?.let { it.complete && it.outputComplete } == true
+            index = region.parent
+        }
+        read
+    }
+
+    internal fun sameRegion(element: Int, targets: Targets): Boolean {
+        val node = elements[element]?.let(nodes::get) ?: return false
+        val original = targets.indices.singleOrNull()?.let(targets.regions::get) ?: return false
+        return original.unique && node.key == original.key && unique[node.key] != null
+    }
+
+    internal fun closed(element: Int): Boolean = elements[element]?.let(nodes::get)?.let {
+        unique[it.key] != null && it.complete && it.outputComplete
+    } == true
+
+    internal fun withValues(values: Map<Int, Value>): NativeReadObservation {
+        val updated = nodes.toMutableList()
+        for ((id, value) in values) elements[id]?.let { index -> updated[index] = updated[index].copy(value = value) }
+        return NativeReadObservation(updated, elements)
+    }
 
     companion object {
         /** Fixed-size retained evidence. Different digests prove different fields; equal digests
