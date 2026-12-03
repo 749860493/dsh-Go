@@ -24,6 +24,14 @@ internal object PhoneSkillPostconditions {
         fun appeared(condition: PlanCondition.Exists): Boolean = before != null &&
             RuntimeConditions.check(PlanCondition.Gone(condition.selector), before, null,
                 listOf(before, after)) == ConditionCheck.Met
+        fun appearance(literal: PlanSelector.Literal): PlanCondition.Exists {
+            val stable = literal.viewId?.let { PlanCondition.Exists(PlanSelector.Literal(viewId = it)) }
+            // Keep clipped fields for source checks; the id itself must be newly present.
+            return if (stable != null && !PhoneSkillSelectorProjection.mayBeClipped(literal) &&
+                after.complete && after.formatted.hidden == 0 &&
+                PhoneSelector.resolve(stable.selector, after.formatted) is SelectorResolution.Found && appeared(stable))
+                stable else PlanCondition.Exists(literal)
+        }
         if (action is PlanAction.Type && !action.submit && target != null) {
             val found = PhoneSelector.resolve(target, after.formatted) as? SelectorResolution.Found
             if (found?.element?.kind == ElementKind.INPUT && found.element.value == action.text)
@@ -35,7 +43,7 @@ internal object PhoneSkillPostconditions {
                 val literal = PhoneSelector.bind(PlanSelector.Id(after.snapshot.id, found.element.id),
                     after.snapshot.id, after.formatted)
                 if (literal != null) {
-                    val condition = PlanCondition.Exists(literal)
+                    val condition = appearance(literal)
                     if (action is PlanAction.Read || action is PlanAction.Open || appeared(condition)) add(condition)
                 }
             }
@@ -46,7 +54,7 @@ internal object PhoneSkillPostconditions {
                 element.password || element.secret) continue
             val literal = PhoneSelector.bind(PlanSelector.Id(after.snapshot.id, element.id),
                 after.snapshot.id, after.formatted) ?: continue
-            val condition = PlanCondition.Exists(literal)
+            val condition = appearance(literal)
             if (appeared(condition)) add(condition)
         }
         // Keep a text-free, independently verified alternative if all visible results echo inputs.

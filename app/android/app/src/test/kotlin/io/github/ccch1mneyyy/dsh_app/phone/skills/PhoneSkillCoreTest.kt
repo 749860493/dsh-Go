@@ -342,7 +342,13 @@ class PhoneSkillCoreTest {
         } finally { folder.delete() }
     }
 
-    @Test fun aNaturallyGeneratedDraftReplaysANewInputAndScoresOnlyOnce() {
+    @Test fun aNaturallyGeneratedDraftReplaysANewInputAndScoresOnlyOnce() =
+        naturallyGeneratedDraftReplaysANewInput(explicitFinalExpect = true)
+
+    @Test fun aNaturallyGeneratedDraftWithoutFinalExpectReplaysANewInput() =
+        naturallyGeneratedDraftReplaysANewInput(explicitFinalExpect = false)
+
+    private fun naturallyGeneratedDraftReplaysANewInput(explicitFinalExpect: Boolean) {
         val folder = TemporaryFolder()
         folder.create()
         try {
@@ -394,8 +400,8 @@ class PhoneSkillCoreTest {
                     "expect" to mapOf("text_equals" to mapOf("on" to query, "text" to oldInput))),
                 mapOf("do" to "tap", "on" to mapOf("view_id" to searchId),
                     "expect" to mapOf("exists" to resultSelector)),
-                mapOf("do" to "tap", "on" to resultSelector,
-                    "expect" to mapOf("exists" to detailSelector)))
+                mapOf("do" to "tap", "on" to resultSelector) +
+                    if (explicitFinalExpect) mapOf("expect" to mapOf("exists" to detailSelector)) else emptyMap())
             val expectedActions = listOf(PhoneTaskTrace.Action.TYPE, PhoneTaskTrace.Action.TAP, PhoneTaskTrace.Action.TAP)
             val detailExpected = PlanCondition.Exists(PlanSelector.Literal(viewId = detailId))
             Fixture(SerialWorker("skill-generated-replay", { clock.now }, { it.await(); true }), { clock.now }).use { f ->
@@ -434,7 +440,8 @@ class PhoneSkillCoreTest {
                     assertTrue(trainingResult.steps.all { it.completed && !it.skipped })
                     assertEquals(PlanCondition.TextEquals(PlanSelector.Literal(viewId = queryId), oldInput),
                         trainingResult.steps.first().satisfiedExpect)
-                    assertEquals(detailExpected, trainingResult.steps.last().satisfiedExpect)
+                    assertEquals(if (explicitFinalExpect) detailExpected else null,
+                        trainingResult.steps.last().satisfiedExpect)
                     trainingDevice.assertFinished()
                     assertEquals(3, trainingDevice.actions)
                     assertEquals(1, nativeCalls)
@@ -460,6 +467,8 @@ class PhoneSkillCoreTest {
                     assertNull(training.plans.single().rejection)
                     assertNotNull(training.plans.single().script)
                     val trainingCost = measurements(trainingDevice)
+                    println("NATURAL_QUERY explicit_final_expect=$explicitFinalExpect phase=training " +
+                        "actions_reads_nodes_wait_clock=$trainingCost last_wait_ms=${trainingResult.steps.last().waitMs}")
                     val offer = onWorker { service.engine(mapOf("op" to "finish", "draft" to true,
                         "observationComplete" to true), source, epoch, training) }
                     val ticket = offer["ticket"] as String
@@ -510,6 +519,10 @@ class PhoneSkillCoreTest {
                     val settledBefore = worker.completions.get()
                     val replayed = f.core.call(PhoneToolCatalog.RUN,
                         mapOf("skill" to saved.document.name, "params" to mapOf(parameterName to newInput)), replayOwner)
+                    println("NATURAL_QUERY explicit_final_expect=$explicitFinalExpect phase=replay " +
+                        "actions_reads_nodes_wait_clock=${measurements(replayDevice)} " +
+                        "last_wait_ms=${replayed.nativePlanResult?.steps?.last()?.waitMs} " +
+                        "outcome=${replayed.nativePlanResult?.outcome}")
                     assertFalse(replayed.text, replayed.isError)
                     assertTrue(replayed.text, "3 results" in replayed.text)
                     assertFalse(replayed.text, "12 results" in replayed.text)
@@ -520,6 +533,7 @@ class PhoneSkillCoreTest {
                     assertEquals(PlanCondition.TextEquals(PlanSelector.Literal(viewId = queryId), newInput),
                         replayResult.steps.first().satisfiedExpect)
                     assertEquals(detailExpected, replayResult.steps.last().satisfiedExpect)
+                    assertEquals(mapOf("exists" to detailSelector), generated.steps.last()["expect"])
                     replayDevice.assertFinished() // DeviceTransition also checks the actual Type.text, not only the post-frame.
                     assertEquals(3, replayDevice.actions)
                     assertEquals(2, nativeCalls) // Native plan calls, not provider/model round trips.
