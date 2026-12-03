@@ -32,7 +32,7 @@ async function until(check) {
 
 async function fixture(t, { script = [], skills = [item()], nativeFailure, restricted = false,
   quarantine = [], beforeRequest, suppress = false, guestRoot, mountLate = false, beforeAux,
-  auxiliary = 'delta', replaceAdapter = false, omitCaller = false, replaceSignal = false,
+  auxiliary = 'delta', replaceAdapter = false, omitCaller = false, replacePreStepSignal = false,
   nativeFinish, nativeOffer } = {}) {
   const ctx = new Context(), requests = [], calls = [], actions = [], events = [], warnings = [];
   t.after(() => ctx.fiber.dispose());
@@ -51,9 +51,9 @@ async function fixture(t, { script = [], skills = [item()], nativeFailure, restr
     if (exec.name.startsWith('mcp__phone__')) delete exec.phoneCaller;
     return next();
   });
-  if (replaceSignal) ctx.on('llm/stream', (options, next) => {
-    // Simulate a metadata identity change; cancellation still follows the original signal.
-    if (isAgentLoopRequest(options)) options.signal = AbortSignal.any([options.signal]);
+  if (replacePreStepSignal) ctx.on('agent/pre-step', (event, next) => {
+    // Only observer metadata changes; the loop keeps its own signal for requests and tools.
+    event.signal = AbortSignal.any([event.signal]);
     return next();
   });
   if (suppress) ctx.systemPrompt.suppressRuntimeContext();
@@ -261,15 +261,16 @@ test('a task that actually changes model route skips drafting instead of using a
     ['phone skills: DRAFT_SKIPPED: mixed']);
 });
 
-test('a different main request signal explains the missing route without suppressing phone actions', async t => {
+test('a different pre-step observer signal explains the missing route without suppressing phone actions', async t => {
   const goal = 'PRIVATE_PHONE_GOAL: perform the phone action.';
   const finalAnswer = 'PRIVATE_PHONE_ANSWER: the action is complete.';
-  const f = await fixture(t, { replaceSignal: true,
+  const f = await fixture(t, { replacePreStepSignal: true,
     script: [[tool('mcp__phone__tap')], [{ type: 'text', text: finalAnswer }]] });
   await f.send(goal);
-  await until(() => f.calls.some(call => call.op === 'finish'));
   assert.deepEqual(f.actions, [0]);
   assert.equal(f.events.findLast(event => event.type === 'turn/end').data.reason.kind, 'completed');
+  assert.equal(f.requests.filter(request => request.sessionId !== undefined).length, 2);
+  await until(() => f.calls.some(call => call.op === 'finish'));
   const finishes = f.calls.filter(call => call.op === 'finish');
   assert.equal(finishes.length, 1);
   assert.equal(finishes[0].draft, false);
