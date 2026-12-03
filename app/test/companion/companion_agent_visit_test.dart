@@ -3410,6 +3410,127 @@ void main() {
     });
   }
 
+  test('a new committed resident chat reopens memory topics after a farewell', () async {
+    SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': true});
+    var wall = DateTime.utc(2026, 11, 22, 14).millisecondsSinceEpoch, mono = 0;
+    var configured = false;
+    final requests = <Map>[];
+    final transport = CompanionLightMemoryTransport(
+      apiKey: () => configured ? 'controlled-test-key' : '',
+      client: () => MockClient((request) async {
+        requests.add(jsonDecode(request.body) as Map);
+        return _message(words: '{"action":"line","text":"那集灯塔的镜头还挺特别的。"}');
+      }),
+    );
+    final visit = await _Visit.open(
+      [_message(words: '晚安。'), _message(words: '早上好。')],
+      clock: () => CompanionInitiativeClock(wallMs: wall, monoMs: mono, offsetMinutes: 480),
+      memoryTransport: () => transport,
+    );
+    final remembered = _sharedMemoryTopic(visit, wall);
+    final background = _NotificationUi(
+      visit.agent, () => visit.container.read(companionInitiativeEnabledProvider) == true,
+    );
+    final resident = visit.agent.retainAlwaysOn(
+      root: Future.value(visit.root),
+      character: const CompanionCharacter(name: '伙伴'),
+      moves: const CompanionMoves(),
+      sourceKey: 'local:shared-memory-initiative',
+      ui: background,
+      mapHandoff: CompanionMapHandoff(visit.container.read(companionMapsProvider)),
+    );
+    background.resident = resident;
+    final role = resident.characterId;
+    void observe() => visit.attachment.observe(background.initiativeView);
+    void advance(Duration elapsed) {
+      wall += elapsed.inMilliseconds;
+      mono += elapsed.inMilliseconds;
+      visit.clockAt = wall;
+    }
+
+    try {
+      visit.clockAt = wall;
+      await resident.submit('晚安', fromFloat: true);
+      await pumpEventQueue();
+      expect(visit.requests, hasLength(1));
+      expect(background.commits, ['晚安']);
+      expect(visit.memory.working, isFalse);
+      configured = true;
+      observe();
+      advance(const Duration(seconds: 46));
+      observe();
+      await pumpEventQueue();
+      expect(requests, isEmpty);
+      expect(background.delivered, isEmpty);
+
+      // BOOTTIME and wall time both advance through an ordinary night. Waking
+      // alone, or a button action without new words, does not undo goodbye.
+      advance(const Duration(hours: 12));
+      observe();
+      await pumpEventQueue();
+      expect(requests, isEmpty);
+      visit.attachment.acted();
+      advance(const Duration(seconds: 46));
+      observe();
+      await pumpEventQueue();
+      expect(requests, isEmpty);
+
+      final beforeFailure = visit.memory.store.messages();
+      visit.database.execute(
+        "CREATE TRIGGER reject_resumed_source BEFORE INSERT ON memory_events BEGIN SELECT RAISE(ABORT,'fixture'); END",
+      );
+      try {
+        await resident.submit('这条还没提交成功。', fromFloat: true);
+      } finally {
+        visit.database.execute('DROP TRIGGER reject_resumed_source');
+      }
+      expect(background.failures, hasLength(1));
+      expect(background.commits, ['晚安']);
+      expect(visit.memory.store.messages(), beforeFailure);
+      expect(visit.requests, hasLength(1));
+      advance(const Duration(seconds: 46));
+      observe();
+      await pumpEventQueue();
+      expect(requests, isEmpty, reason: 'a failed source cannot reopen the retired opportunity');
+
+      // Keep unrelated tail extraction unconfigured, as in this fixture's
+      // existing chat tests. The real wording worker is enabled after chat.
+      configured = false;
+      await resident.submit('早上好，我们继续聊。', fromFloat: true);
+      await pumpEventQueue();
+      expect(visit.requests, hasLength(2));
+      expect(background.commits, ['晚安', '早上好，我们继续聊。']);
+      expect(visit.memory.working, isFalse);
+      expect(resident.characterId, role);
+      expect(visit.container.read(companionInitiativeProvider).fault, isNull);
+      configured = true;
+      observe();
+      expect(requests, isEmpty, reason: 'new chat still waits for the existing quiet period');
+      advance(const Duration(seconds: 46));
+      observe();
+      await pumpEventQueue();
+      expect(requests, hasLength(1), reason: 'the same resident must resume eligible memory topics after new chat');
+      expect(requests.single['system'], companionMemoryInitiativePrompt);
+      final input = jsonDecode(((requests.single['messages']! as List).single as Map)['content']! as String) as Map;
+      expect((input['memory']! as Map)['text'], remembered['text']);
+      expect(visit.memory.store.followups(), isEmpty);
+      await background.entered.future.timeout(const Duration(seconds: 5));
+      expect(background.delivered.single.text, '那集灯塔的镜头还挺特别的。');
+      expect(background.delivered.single.id, startsWith('memory:'));
+      expect(visit.database.select('SELECT state FROM memory_initiative_spends').single['state'], 'reserved');
+      background.acknowledgement.complete(true);
+      await _until(() => visit.database.select('SELECT state FROM memory_initiative_spends').single['state'] == 'shown');
+      observe();
+      await pumpEventQueue();
+      expect(requests, hasLength(1), reason: 'the actual shown topic remains durably consumed');
+      expect(background.delivered, hasLength(1));
+    } finally {
+      if (!background.acknowledgement.isCompleted) background.acknowledgement.complete(false);
+      resident.close();
+      await visit.close();
+    }
+  });
+
   test('public shared memory initiative does not present an old sentence after a correction during wording', () async {
     SharedPreferences.setMockInitialValues({'companion_mode': 'light', 'companion_initiative_enabled': true});
     var wall = _now, mono = 0;
