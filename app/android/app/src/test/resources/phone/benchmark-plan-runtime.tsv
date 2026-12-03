@@ -20,7 +20,7 @@ mid-task-confirmation	2	12	545	366	700	1745	2	84	2	0	0	2	2	0
 paged-list	4	16	525	829	0	1465	0	128	3	0	0	3	3	0
 read-order	1	1	0	152	0	205	0	7	0	0	0	0	0	0
 read-shelf	1	1	0	185	0	205	0	7	0	0	0	0	0	0
-search-results	2	12	350	367	0	850	2	84	2	0	0	2	2	0
+search-results	2	12	350	367	0	850	1	84	2	0	0	2	2	0
 slow-navigation	3	8	1970	499	0	2930	1	36	1	0	0	1	1	0
 toggle-setting	2	5	100	314	0	545	1	35	1	0	0	0	0	0
 visual-empty-handoff	2	2	0	353	500	910	0	8	0	1	1	0	0	0
