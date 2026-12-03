@@ -671,13 +671,19 @@ class BackgroundDisplay internal constructor(
         if (!coordinateSupported) return ActionResult(false, "当前后台通道不支持截图坐标，请更新并重新连接；未执行，也不会转到主屏。")
         if (!allowed()) return ActionResult(false, PhoneTasks.STOPPED_MESSAGE)
         if (!coordinateEpochCurrent()) return ActionResult(false, Reasons.of("staleSnapshot"), staleSnapshot = true)
-        val image = coordinateImage.take(action.screenId)
-            // l10n:keep agent coordinate protocol
-            ?: return ActionResult(false, "没有本任务最近一次已返回图片的后台坐标凭据。请显式 screen(image:true, background:true) 后核对；仍无凭据请用元素操作或交给用户，不要盲点。")
+        var outOfBounds = false
         val gesture = action.gesture.name.lowercase()
-        val points = BackgroundCoordinateRequest(image.nonce, gesture, action.x, action.y, action.x2, action.y2, action.durationMs.toInt())
-        // l10n:keep agent coordinate protocol
-        if (!points.fits(image.width, image.height)) return ActionResult(false, "坐标超出原截图范围；未执行，请重新读屏。")
+        val image = coordinateImage.take(action.screenId) { candidate ->
+            val points = BackgroundCoordinateRequest(candidate.nonce, gesture, action.x, action.y,
+                action.x2, action.y2, action.durationMs.toInt())
+            points.fits(candidate.width, candidate.height).also { outOfBounds = !it }
+        } ?: return if (outOfBounds) {
+            // l10n:keep agent coordinate protocol
+            ActionResult(false, "坐标超出原截图范围；本次未执行，请修正坐标后重试。")
+        } else {
+            // l10n:keep agent coordinate protocol
+            ActionResult(false, "没有本任务最近一次已返回图片的后台坐标凭据。请显式 screen(image:true, background:true) 后核对；仍无凭据请用元素操作或交给用户，不要盲点。")
+        }
         val request = Bundle().apply {
             deadlineElapsedMs?.let { putLong(Proto.ACTION_DEADLINE_ELAPSED_MS, it) }
             if (after.requested) putInt(Proto.AFTER_LOCAL_VISUAL, 1)
