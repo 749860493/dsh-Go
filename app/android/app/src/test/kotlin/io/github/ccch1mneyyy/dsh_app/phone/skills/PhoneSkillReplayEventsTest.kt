@@ -64,7 +64,8 @@ class PhoneSkillReplayEventsTest {
                 val environment = object : PhoneEnv by fixture.env {
                     override fun resolvePlanSkill(name: String, params: Map<String, Any?>, owner: PhoneTasks.Owner,
                                                   onPrepared: (PhonePlan) -> Unit): Either<String, PhonePlan> =
-                        PhoneSkillPlanResolver.resolve(name, params, owner, runs, worker, onPrepared)
+                        PhoneSkillPlanResolver.resolve(name, params, owner, runs, worker,
+                            currentApps = { emptyList() }, onStateChange = service::publishOutcome, onPrepared = onPrepared)
                     override fun recordPlanRun(owner: PhoneTasks.Owner, plan: PhonePlan, result: PhonePlanResult,
                                                traceStart: Int?, traceEnd: Int?) =
                         runs.recordPlan(owner, plan, result, traceStart, traceEnd)
