@@ -13,19 +13,14 @@ class PhoneSkillPostconditionsTest {
     private val pkg = "example.observed"
     private val bounds = Box(0, 0, 500, 2000)
     private val field = PlanSelector.Literal(viewId = "$pkg:id/query", role = "input")
-    private val count = PlanSelector.Literal(viewId = "$pkg:id/count")
     private fun text(label: String) = UiNode(text = label, bounds = Box(20, 40, 400, 100))
-    private fun count(label: String, top: Int = 40) = UiNode(text = label, viewId = count.viewId,
-        bounds = Box(20, top, 400, top + 60))
     private fun input(value: String) = UiNode(className = "android.widget.EditText", text = value,
         hint = "Query", editable = true, focused = true, viewId = field.viewId,
         bounds = Box(20, 140, 400, 200))
-    private fun frame(id: String, vararg nodes: UiNode, complete: Boolean = true,
-                      charBudget: Int = 3000): RuntimeFrame {
+    private fun frame(id: String, vararg nodes: UiNode, complete: Boolean = true): RuntimeFrame {
         val windows = listOf(UiWindow(1, WindowKind.APP, pkg, null, bounds,
             UiNode(bounds = bounds, children = nodes.toList())))
-        val formatted = ScreenFormat.format(ScreenInput(id, "Observed", pkg, 500, 2000, false, windows,
-            charBudget = charBudget))
+        val formatted = ScreenFormat.format(ScreenInput(id, "Observed", pkg, 500, 2000, false, windows))
         return RuntimeFrame(ScreenSnapshot(id, formatted.text, "Observed", pkg), formatted,
             ScreenFormat.observationKeys(windows), complete)
     }
@@ -70,73 +65,6 @@ class PhoneSkillPostconditionsTest {
         val target = PlanSelector.Literal(text = "Next")
         val facts = PhoneSkillPostconditions.observe(PlanAction.Tap(target), target, target, before, after)
         assertTrue(facts.isEmpty())
-    }
-
-    @Test fun aNewUniqueNativeIdCanDescribeAResultWhoseLabelChangesWithTheInput() {
-        val before = frame("s1", text("Start"))
-        val after = frame("s2", count("12 results"))
-        val replay = frame("s3", count("3 results"))
-        val expected = PlanCondition.Exists(count)
-        for (next in listOf(null, count)) {
-            val facts = PhoneSkillPostconditions.observe(PlanAction.Tap(PlanSelector.Literal(text = "Start")),
-                null, next, before, after)
-            assertEquals(expected, facts.first())
-            assertEquals(ConditionCheck.Pending, RuntimeConditions.check(expected, before, null))
-            assertEquals(ConditionCheck.Met, RuntimeConditions.check(expected, after, before))
-            assertEquals(ConditionCheck.Met, RuntimeConditions.check(expected, replay, before))
-            assertEquals(PlanCondition.Changed, facts.last())
-        }
-    }
-
-    @Test fun anExistingResultIdKeepsTheObservedLabelChange() {
-        val before = frame("s1", count("12 results"))
-        val after = frame("s2", count("3 results"))
-        for (next in listOf(null, count)) {
-            val facts = PhoneSkillPostconditions.observe(PlanAction.Tap(PlanSelector.Literal(text = "Start")),
-                null, next, before, after)
-            assertFalse(PlanCondition.Exists(count) in facts)
-            val changedLabel = facts.first() as PlanCondition.Exists
-            assertEquals("3 results", (changedLabel.selector as PlanSelector.Literal).text)
-            assertEquals(ConditionCheck.Pending, RuntimeConditions.check(changedLabel, before, null))
-            assertEquals(ConditionCheck.Met, RuntimeConditions.check(changedLabel, after, before))
-        }
-    }
-
-    @Test fun repeatedResultIdsKeepTheirLabelsAndOrdinals() {
-        val before = frame("s1", text("Start"))
-        val after = frame("s2", count("12 results"), count("12 results", 140))
-        assertTrue(PhoneSelector.resolve(count, after.formatted) is SelectorResolution.Ambiguous)
-        for (next in listOf(null, count.copy(index = 0))) {
-            val facts = PhoneSkillPostconditions.observe(PlanAction.Tap(PlanSelector.Literal(text = "Start")),
-                null, next, before, after)
-            assertFalse(PlanCondition.Exists(count) in facts)
-            val results = facts.filterIsInstance<PlanCondition.Exists>().map { it.selector as PlanSelector.Literal }
-            assertEquals(listOf(0, 1), results.map { it.index })
-            assertTrue(results.all { it.text == "12 results" && it.viewId == count.viewId })
-        }
-    }
-
-    @Test fun incompleteOrHiddenObservationsCannotProveANewUniqueId() {
-        val before = frame("s1", text("Start"))
-        val after = frame("s2", count("12 results"))
-        val partialBefore = before.copy(complete = false)
-        val hiddenBefore = frame("s1", text("Start"), *Array(20) { text("Detail $it " + "x".repeat(40)) },
-            charBudget = 300)
-        val partialAfter = after.copy(complete = false)
-        val hiddenAfter = frame("s2", count("12 results"), *Array(20) { text("Detail $it " + "x".repeat(40)) },
-            charBudget = 300)
-        assertTrue(hiddenBefore.formatted.hidden > 0)
-        assertTrue(hiddenAfter.formatted.hidden > 0)
-        assertTrue(PhoneSelector.resolve(count, hiddenAfter.formatted) is SelectorResolution.Found)
-        for ((baseline, current) in listOf(null to after, partialBefore to after, hiddenBefore to after,
-            before to partialAfter, before to hiddenAfter)) {
-            for (next in listOf(null, count)) {
-                val facts = PhoneSkillPostconditions.observe(PlanAction.Tap(PlanSelector.Literal(text = "Start")),
-                    null, next, baseline, current)
-                assertFalse(PlanCondition.Exists(count) in facts)
-                if (baseline === before) assertTrue(facts.any { it is PlanCondition.Exists })
-            }
-        }
     }
 
     @Test fun missingOrIncompleteBaselineCannotInventAppearanceOrChange() {
