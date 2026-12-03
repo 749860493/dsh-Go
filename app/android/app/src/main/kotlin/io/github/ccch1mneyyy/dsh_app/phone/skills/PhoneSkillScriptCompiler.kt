@@ -18,7 +18,6 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.text.Normalizer
 import java.util.Collections
-import java.util.Locale
 
 /** The request plan is transient input context, never a source of observed postconditions. */
 internal object PhoneSkillScriptCompiler {
@@ -73,8 +72,10 @@ internal object PhoneSkillScriptCompiler {
     /** Call-local preparation. Retain only appendPrepared's return value in the existing run scope;
      * pass its records, without these temporary matching fingerprints, to the drained task. */
     class PreparedRun internal constructor(val record: RunRecord, inputs: List<InputFingerprint>,
-                                          changeFallbacks: Map<Int, Map<String, Any?>> = emptyMap(),
-                                          baseExpectations: Map<Int, Map<String, Any?>> = emptyMap()) {
+        changeFallbacks: Map<Int, Map<String, Any?>> = emptyMap(),
+        baseExpectations: Map<Int, Map<String, Any?>> = emptyMap(),
+        clippedSources: List<PhoneSkillClippedSources.Fact> = emptyList()) {
+        internal val clippedSources = immutable(clippedSources)
         internal val inputs = immutable(inputs.map { it.copy(
             steps = Collections.unmodifiableSet(LinkedHashSet(it.steps)), privateValues = immutable(it.privateValues)) })
         // Only already-sanitized E + Changed templates survive a call; raw alternatives never do.
@@ -84,7 +85,8 @@ internal object PhoneSkillScriptCompiler {
     }
     private data class Projection(val script: PhoneSkillScript, val changeFallbacks: Map<Int, Map<String, Any?>>,
                                   val baseExpectations: Map<Int, Map<String, Any?>>)
-    internal data class ValueFingerprint(val length: Int, val digest: String, val folded: Boolean = false)
+    internal data class ValueFingerprint(val length: Int, val digest: String, val folded: Boolean = false,
+        val suffix: String? = null)
     internal data class InputFingerprint(val name: String, val call: Int, val steps: Set<Int>,
         val exact: ValueFingerprint, val privateValues: List<ValueFingerprint>)
 
@@ -183,14 +185,16 @@ internal object PhoneSkillScriptCompiler {
             }
             val document = scriptDocument(plan.screen, steps, inputs.map { it.name },
                 labels.mapNotNull { (name, values) -> values.singleOrNull()?.let { name to it } }.toMap())
-            val scan = PrivacyScan(inputs)
+            val clippedSources = result.steps.flatMap { it.clippedSources + it.postconditionClippedSources }
+            val scan = PrivacyScan(inputs, clippedSources, chargeWitness = true)
             val projected = sanitize(document, inputs, scan, observations = observations,
-                postconditions = results.mapValues { it.value.observedPostconditions })
+                postconditions = results.mapValues { it.value.observedPostconditions },
+                conflicts = results.mapValues { it.value.projectionConflicts })
             val receipts = safeResult.copy(steps = immutable(safeResult.steps.map { step ->
                 step.copy(textParameter = references[step.step to "text"])
             }))
             val prepared = PreparedRun(RunRecord(plan.screen, receipts, projected.script, null), immutable(inputs),
-                projected.changeFallbacks, projected.baseExpectations)
+                projected.changeFallbacks, projected.baseExpectations, clippedSources)
             withKnowledge(boundFallbacks(listOf(prepared)), scan, false) {
                 result.steps.asSequence().flatMap { it.localActions.asSequence() }.mapNotNull { local ->
                     if (local.outcome != PlanOutcome.DONE || local.closed != true || local.resolved == null || local.label.isBlank())
@@ -249,16 +253,17 @@ internal object PhoneSkillScriptCompiler {
             val prepared = previous + PreparedRun(RunRecord(next.record.screen, receipts,
                 PhoneSkillScript.parse(renamed), null, true), immutable(nextInputs),
                 next.changeFallbacks.mapValues { objectMap(renameReferences(it.value, names)) },
-                next.baseExpectations.mapValues { objectMap(renameReferences(it.value, names)) })
+                next.baseExpectations.mapValues { objectMap(renameReferences(it.value, names)) }, next.clippedSources)
             val inputs = prepared.flatMap { it.inputs }
-            val scan = PrivacyScan(inputs)
+            val scan = PrivacyScan(inputs, prepared.flatMap { it.clippedSources })
             val labels = prepared.flatMap { checkNotNull(it.record.script).parameters }.groupBy { it.name }
                 .mapValues { (name, values) -> values.firstOrNull { it.label != name }?.label ?: name }
             val cleaned = prepared.map { value ->
                 val projected = sanitize(checkNotNull(value.record.script).toMap(), inputs, scan, labels,
-                    changeFallbacks = value.changeFallbacks, baseExpectations = value.baseExpectations)
+                    changeFallbacks = value.changeFallbacks, baseExpectations = value.baseExpectations,
+                    conflicts = value.record.result.steps.associate { it.step to it.projectionConflicts })
                 PreparedRun(RunRecord(value.record.screen, value.record.result, projected.script, null, true), value.inputs,
-                    projected.changeFallbacks, projected.baseExpectations)
+                    projected.changeFallbacks, projected.baseExpectations, value.clippedSources)
             }
             withKnowledge(boundFallbacks(boundConditions(cleaned)), scan, combined.any { it.record.knowledgeLimited }) { index ->
                 combined[index].record.closedControls.asSequence()
@@ -312,7 +317,7 @@ internal object PhoneSkillScriptCompiler {
             "parameters" to script.parameters.filter { it.name in used }.map { mapOf("name" to it.name, "label" to it.label) }))
         return PreparedRun(RunRecord(old.screen, old.result, restored, old.rejection, old.admitted,
             old.closedControls, old.knowledgeLimited), value.inputs, value.changeFallbacks - number,
-            value.baseExpectations - number)
+            value.baseExpectations - number, value.clippedSources)
     }
 
     /** Calls are individually valid before append; their final concatenation shares one limit. */
@@ -348,7 +353,7 @@ internal object PhoneSkillScriptCompiler {
                 kept[number] = fallback
                 bytes += size
             }
-            PreparedRun(value.record, value.inputs, kept, value.baseExpectations)
+            PreparedRun(value.record, value.inputs, kept, value.baseExpectations, value.clippedSources)
         }
     }
 
@@ -358,7 +363,7 @@ internal object PhoneSkillScriptCompiler {
         candidates: (Int) -> Sequence<ClosedControl>): List<PreparedRun> {
         fun retain(value: PreparedRun, facts: List<ClosedControl>, failed: Boolean): PreparedRun = value.record.let { old ->
             PreparedRun(RunRecord(old.screen, old.result, old.script, old.rejection, old.admitted,
-                immutable(facts), failed), value.inputs, value.changeFallbacks, value.baseExpectations)
+                immutable(facts), failed), value.inputs, value.changeFallbacks, value.baseExpectations, value.clippedSources)
         }
         fun cleared() = immutable(base.map { retain(it, emptyList(), true) })
         if (limited) return cleared()
@@ -416,7 +421,7 @@ internal object PhoneSkillScriptCompiler {
         val prefix = plan.copy(steps = plan.steps.dropLast(1))
         // Repair preserves the accepted prefix exactly; new facts apply to the recovery suffix.
         val prepared = prepareRun(prefix, result.copy(outcome = PlanOutcome.DONE, stoppedAt = null,
-            steps = result.steps.dropLast(1).map { it.copy(observedPostconditions = emptyList()) }))
+            steps = result.steps.dropLast(1).map { it.copy(observedPostconditions = emptyList(), postconditionClippedSources = emptyList()) }))
         if (prepared.record.rejection != null || prepared.inputs.isNotEmpty() ||
             prepared.record.script?.bind(emptyMap()) != prefix) return null
         return appendPrepared(emptyList(), prepared).takeIf { it.all { row -> row.record.rejection == null } }
@@ -455,7 +460,8 @@ internal object PhoneSkillScriptCompiler {
             action = step.action.takeIf { it in ACTIONS } ?: "unknown", resolved = null,
             textParameter = if (plan.steps.getOrNull(step.step - 1)?.action is PlanAction.Type) "input_${step.step}" else null,
             output = null, packageAfter = PhoneTaskTrace.safePackage(step.packageAfter), satisfiedExpect = null, inputLabel = null,
-            satisfiedUntil = null, localActions = emptyList(), observedPostconditions = emptyList(),
+            satisfiedUntil = null, localActions = emptyList(), observedPostconditions = emptyList(), postconditionClippedSources = emptyList(),
+            projectionConflicts = immutable(step.projectionConflicts), clippedSources = emptyList(),
         ) }))
 
     private fun literal(selector: PlanSelector): Map<String, Any?> {
@@ -489,7 +495,8 @@ internal object PhoneSkillScriptCompiler {
                          }, observations: Map<Int, Observation>? = null,
                          postconditions: Map<Int, List<PlanCondition>> = emptyMap(),
                          changeFallbacks: Map<Int, Map<String, Any?>> = emptyMap(),
-                         baseExpectations: Map<Int, Map<String, Any?>> = emptyMap()): Projection {
+                         baseExpectations: Map<Int, Map<String, Any?>> = emptyMap(),
+                         conflicts: Map<Int, List<Int>> = emptyMap()): Projection {
         val byName = inputs.associateBy { it.name }
         fun select(matches: List<InputFingerprint>): String {
             // The current input slot does not establish the source of another literal.
@@ -512,8 +519,8 @@ internal object PhoneSkillScriptCompiler {
             return literal
         }
         fun selector(raw: Any?, allowReduction: Boolean = true, allowScopeReduction: Boolean = true,
-            actionTarget: Boolean = false): Map<String, Any?> {
-            fun project(raw: Any?): Pair<Map<String, Any?>, Boolean> {
+            actionTarget: Boolean = false, projection: List<Int> = emptyList()): Map<String, Any?> {
+            fun project(raw: Any?, depth: Int): Pair<Map<String, Any?>, Boolean> {
                 val fields = linkedMapOf<String, Any?>()
                 var reduced = false
                 for ((key, value) in objectMap(raw)) when (key) {
@@ -523,7 +530,7 @@ internal object PhoneSkillScriptCompiler {
                     }
                     "role" -> fields[key] = value
                     "in" -> {
-                        val (parent, parentReduced) = project(value)
+                        val (parent, parentReduced) = project(value, depth + 1)
                         if (parentReduced && !allowScopeReduction) reject(Reason.PRIVATE_LITERAL)
                         fields[key] = parent
                         reduced = reduced || parentReduced
@@ -534,9 +541,10 @@ internal object PhoneSkillScriptCompiler {
                 if (listOf("text", "desc", "view_id", "role").none(fields::containsKey)) reject(Reason.EMPTY_SELECTOR)
                 // An ordinal belongs to the full predicate and its enclosing scopes.
                 if (reduced) fields.remove("index")
+                if (reduced && PhoneSkillSelectorProjection.conflicts(projection, depth, fields)) reject(Reason.MISSING_RESOLUTION)
                 return fields to reduced
             }
-            val (fields, reduced) = project(raw)
+            val (fields, reduced) = project(raw, 0)
             if (reduced && !allowReduction) reject(Reason.PRIVATE_LITERAL)
             if (actionTarget && reduced && !hasLocatorAttribute(fields)) reject(Reason.EMPTY_SELECTOR)
             return fields
@@ -566,7 +574,8 @@ internal object PhoneSkillScriptCompiler {
         val projectedSteps = (document["steps"] as List<*>).mapIndexed { index, raw ->
             val step = objectMap(raw)
             val projected = step.filterKeys { it != "expect" }.mapValues { (key, value) -> when (key) {
-                "on" -> selector(value, actionTarget = step["do"] == "tap" || step["do"] == "type")
+                "on" -> selector(value, actionTarget = step["do"] == "tap" || step["do"] == "type",
+                    projection = conflicts[index + 1].orEmpty())
                 "until" -> if (step["do"] == "collect") text(value) else condition(value)
                 else -> value
             } }
@@ -640,23 +649,28 @@ internal object PhoneSkillScriptCompiler {
         val normalized = Normalizer.normalize(value, Normalizer.Form.NFKC)
         val plain = listOfNotNull(value, value.trim(), normalized, normalized.trim(),
             ScreenFormat.normalizeText(value), ScreenFormat.clean(value))
-            .filter(String::isNotEmpty).distinct()
-        return (plain.map { fingerprint(fold(it)).copy(folded = true) } + plain.flatMap { input ->
+            .filter(String::isNotEmpty)
+            .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP),
+                ScreenFormat.clip(fold(it), ScreenFormat.LABEL_CAP), ScreenFormat.clip(fold(it), ScreenFormat.FULL_CAP)) }
+            .distinct()
+        fun privateValue(value: String): ValueFingerprint {
+            val folded = fold(value)
+            val suffix = when {
+                folded.endsWith("…") -> "…"
+                folded.endsWith("%E2%80%A6") -> "%E2%80%A6"
+                else -> null
+            }
+            return fingerprint(folded).copy(folded = true, suffix = suffix)
+        }
+        return (plain.map(::privateValue) + plain.flatMap { input ->
             val encoded = URLEncoder.encode(input, Charsets.UTF_8.name())
             if (encoded == input) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
-                .map { fingerprint(fold(it)).copy(folded = true) }
+                .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP)) }
+                .map(::privateValue)
         }).distinct()
     }
     private fun fingerprint(value: String) = ValueFingerprint(value.length, hash(MessageDigest.getInstance("SHA-256"), value, 0, value.length))
-    // Keep simple-case pairs together before full string casing expands characters.
-    private fun fold(value: String) = buildString(value.length) {
-        var index = 0
-        while (index < value.length) {
-            val point = value.codePointAt(index)
-            appendCodePoint(Character.toLowerCase(Character.toUpperCase(point)))
-            index += Character.charCount(point)
-        }
-    }.uppercase(Locale.ROOT)
+    internal fun fold(value: String) = PhoneSkillClippedSources.fold(value)
     // Comparison only: exact input identities and retained literals keep their original strings.
     private fun comparisonForms(value: String) = listOf(value, Normalizer.normalize(value, Normalizer.Form.NFKC)).distinct()
     private fun hash(digest: MessageDigest, value: String, start: Int, length: Int): String {
@@ -671,11 +685,24 @@ internal object PhoneSkillScriptCompiler {
             append(hex[value ushr 4]); append(hex[value and 15])
         } }
     }
-    private class PrivacyScan(inputs: List<InputFingerprint>) {
-        private val values = inputs.flatMap { it.privateValues }.groupBy { it.length to it.folded }
+    private class PrivacyScan(inputs: List<InputFingerprint>, evidence: List<PhoneSkillClippedSources.Fact> = emptyList(),
+        chargeWitness: Boolean = false, includeInputs: Boolean = true) {
+        private var remaining = PhoneSkillClippedSources.MAX_WORK
+        init {
+            if (evidence.any { it.limited }) reject(Reason.LIMIT)
+            if (chargeWitness) {
+                val work = evidence.sumOf { it.work.toLong() }
+                if (work > remaining) reject(Reason.LIMIT)
+                remaining -= work.toInt()
+            }
+        }
+        private val inputValues = inputs.flatMap { it.privateValues }
+        private val inputHashes = inputValues.map { it.digest }.toSet()
+        private val values = (inputValues.takeIf { includeInputs }.orEmpty() +
+            evidence.filter { it.matches(inputHashes) }.flatMap { it.displays }.map {
+                ValueFingerprint(it.length, it.digest, true, it.suffix) }).groupBy { Triple(it.length, it.folded, it.suffix) }
             .mapValues { it.value.map { value -> value.digest }.toSet() }
         private val digest = MessageDigest.getInstance("SHA-256")
-        private var remaining = 2_000_000
         private fun digest(value: String, start: Int, length: Int): String {
             remaining -= maxOf(1, length)
             if (remaining < 0) reject(Reason.LIMIT)
@@ -686,10 +713,15 @@ internal object PhoneSkillScriptCompiler {
             for (candidate in comparisonForms(value)) {
                 var folded: String? = null
                 for ((shape, hashes) in values) {
-                    val (length, ignoreCase) = shape
+                    val (length, ignoreCase, suffix) = shape
                     val source = if (!ignoreCase) candidate else folded ?: fold(candidate).also { folded = it }
                     if (length > source.length) continue
-                    for (start in 0..source.length - length) if (digest(source, start, length) in hashes) return true
+                    for (start in 0..source.length - length) {
+                        // A clipped form can only match a window ending in its actual marker.
+                        if (suffix != null && !source.regionMatches(start + length - suffix.length, suffix, 0, suffix.length))
+                            continue
+                        if (digest(source, start, length) in hashes) return true
+                    }
                 }
             }
             return false
@@ -697,11 +729,13 @@ internal object PhoneSkillScriptCompiler {
     }
     private fun retainedBytes(runs: List<PreparedRun>): Long = runs.sumOf { run ->
         256L + Json.write(run.record.result.toJson()).toByteArray(Charsets.UTF_8).size +
-            run.record.result.steps.sumOf { 128L + (it.packageAfter?.length ?: 0) } +
+            run.record.result.steps.sumOf { 128L + (it.packageAfter?.length ?: 0) +
+                if (it.projectionConflicts.isEmpty()) 0 else 32L + 16L * it.projectionConflicts.size } +
             (run.record.script?.let { Json.write(it.toMap()).toByteArray(Charsets.UTF_8).size } ?: 0) +
             run.changeFallbacks.values.sumOf(::fallbackBytes) +
             run.baseExpectations.values.sumOf(::fallbackBytes) +
-            run.inputs.sumOf { 256L + it.privateValues.size * 160L } +
+            run.clippedSources.sumOf { it.retainedBytes.toLong() } +
+            run.inputs.sumOf { 256L + it.privateValues.sumOf { value -> 160L + (value.suffix?.length ?: 0) * 2L } } +
             run.record.closedControls.sumOf(::closedControlBytes)
     }
     private fun fallbackBytes(value: Map<String, Any?>): Long = 128L + Json.write(value).toByteArray(Charsets.UTF_8).size
@@ -766,16 +800,25 @@ internal object PhoneSkillScriptCompiler {
             val normalized = Normalizer.normalize(source.value, Normalizer.Form.NFKC)
             listOfNotNull(source.value, source.value.trim(), normalized, normalized.trim(),
                 ScreenFormat.normalizeText(source.value), ScreenFormat.clean(source.value))
-        }.filter(String::isNotEmpty).distinct()
+        }.filter(String::isNotEmpty)
+            .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP),
+                ScreenFormat.clip(fold(it), ScreenFormat.LABEL_CAP), ScreenFormat.clip(fold(it), ScreenFormat.FULL_CAP)) }
+            .distinct()
         val encodedText = privateText.flatMap { value ->
             val encoded = URLEncoder.encode(value, Charsets.UTF_8.name())
             if (encoded == value) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
+                .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP)) }
         }.distinct()
         val privateMatches = (privateText + encodedText).map(::fold).distinct()
+        val clippedSources = rows.flatMap { it.result.clippedSources + it.result.postconditionClippedSources }
+        if (clippedSources.sumOf { it.retainedBytes.toLong() } > PhoneTaskTrace.MAX_BYTES) reject(Reason.LIMIT)
+        val witnessScan = if (clippedSources.isEmpty()) null else PrivacyScan(sources.mapIndexed { index, source ->
+            InputFingerprint("witness_$index", 0, emptySet(), fingerprint(source.value), privateFingerprints(source.value))
+        }, clippedSources, chargeWitness = true, includeInputs = false)
         fun containsPrivate(value: String) = comparisonForms(value).any { candidate ->
             val folded = fold(candidate)
             privateMatches.any(folded::contains)
-        }
+        } || witnessScan?.containsPrivate(value) == true
         val names = linkedSetOf<String>()
         val named = mutableMapOf<Pair<Int, String>, Binding>()
         val bindings = sources.map { source ->
@@ -806,8 +849,8 @@ internal object PhoneSkillScriptCompiler {
             }
         }
         fun selector(value: PlanSelector, allowReduction: Boolean = true, allowScopeReduction: Boolean = true,
-            actionTarget: Boolean = false): Map<String, Any?> {
-            fun project(value: PlanSelector): Pair<Map<String, Any?>, Boolean> {
+            actionTarget: Boolean = false, projection: List<Int> = emptyList()): Map<String, Any?> {
+            fun project(value: PlanSelector, depth: Int): Pair<Map<String, Any?>, Boolean> {
                 val literal = value as? PlanSelector.Literal ?: reject(Reason.MISSING_RESOLUTION)
                 val fields = linkedMapOf<String, Any?>()
                 var reduced = false
@@ -822,16 +865,17 @@ internal object PhoneSkillScriptCompiler {
                 literal.role?.let { fields["role"] = it }
                 if (fields.isEmpty()) reject(Reason.EMPTY_SELECTOR)
                 literal.within?.let {
-                    val (parent, parentReduced) = project(it)
+                    val (parent, parentReduced) = project(it, depth + 1)
                     if (parentReduced && !allowScopeReduction) reject(Reason.PRIVATE_LITERAL)
                     fields["in"] = parent
                     reduced = reduced || parentReduced
                 }
                 // An ordinal belongs to the full predicate and its enclosing scopes.
                 if (!reduced) literal.index?.let { fields["index"] = it }
+                if (reduced && PhoneSkillSelectorProjection.conflicts(projection, depth, fields)) reject(Reason.MISSING_RESOLUTION)
                 return fields to reduced
             }
-            val (fields, reduced) = project(value)
+            val (fields, reduced) = project(value, 0)
             if (reduced && !allowReduction) reject(Reason.PRIVATE_LITERAL)
             if (actionTarget && reduced && !hasLocatorAttribute(fields)) reject(Reason.EMPTY_SELECTOR)
             return fields
@@ -865,12 +909,12 @@ internal object PhoneSkillScriptCompiler {
                     is OpenTarget.Url -> step["url"] = input(index, "url")
                 }
                 is PlanAction.Tap -> {
-                    step["on"] = selector(on(row, action.on)!!, actionTarget = true)
+                    step["on"] = selector(on(row, action.on)!!, actionTarget = true, projection = row.result.projectionConflicts)
                     if (action.long) step["long"] = true
                 }
                 is PlanAction.Type -> {
                     step["text"] = input(index, "text")
-                    on(row, action.on)?.let { step["on"] = selector(it, actionTarget = true) }
+                    on(row, action.on)?.let { step["on"] = selector(it, actionTarget = true, projection = row.result.projectionConflicts) }
                     if (action.submit) step["submit"] = true
                 }
                 is PlanAction.Scroll -> {

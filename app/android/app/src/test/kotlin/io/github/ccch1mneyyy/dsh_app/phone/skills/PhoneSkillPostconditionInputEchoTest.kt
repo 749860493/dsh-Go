@@ -1,0 +1,318 @@
+package io.github.ccch1mneyyy.dsh_app.phone.skills
+
+import io.github.ccch1mneyyy.dsh_app.phone.Json
+import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
+import io.github.ccch1mneyyy.dsh_app.phone.background.*
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
+import org.junit.Assert.*
+import org.junit.Test
+
+/** Pure formatter/observed-fact/compiler boundary; no Core, driver, approval or Store execution. */
+class PhoneSkillPostconditionInputEchoTest {
+    private val pkg = "example.observed"
+    private val value = "x".repeat(400)
+    private val expected = PlanCondition.App(pkg)
+    private val bounds = Box(0, 0, 500, 2000)
+
+    private fun frame(id: String, saved: Boolean): RuntimeFrame {
+        val nodes = mutableListOf(
+            UiNode(className = "android.widget.EditText", text = value, hint = "Query", editable = true,
+                viewId = "$pkg:id/query", bounds = Box(20, 40, 400, 100)),
+            UiNode(className = "android.widget.Button", text = "Search", clickable = true,
+                bounds = Box(20, 140, 400, 200)),
+        )
+        for (index in 0..3) nodes += UiNode(text = "Detail $index", bounds = Box(20, 240 + index * 100, 400, 300 + index * 100))
+        if (saved) nodes += UiNode(text = "Saved: $value", bounds = Box(20, 740, 400, 800))
+        return fromNodes(id, nodes)
+    }
+
+    private fun fromNodes(id: String, nodes: List<UiNode>): RuntimeFrame {
+        val windows = listOf(UiWindow(1, WindowKind.APP, pkg, null, bounds,
+            UiNode(bounds = bounds, children = nodes)))
+        val formatted = ScreenFormat.format(ScreenInput(id, "Observed", pkg, 500, 2000, false, windows))
+        return RuntimeFrame(ScreenSnapshot(id, formatted.text, "Observed", pkg), formatted,
+            ScreenFormat.observationKeys(windows), complete = true)
+    }
+
+    private data class Scenario(val plan: PhonePlan, val result: PhonePlanResult, val display: String)
+
+    private fun scenario(): Scenario {
+        val before = frame("s1", saved = false)
+        val after = frame("s2", saved = true)
+        val search = before.formatted.elements.single { it.label == "Search" }
+        val target = checkNotNull(PhoneSelector.bind(PlanSelector.Id(before.snapshot.id, search.id),
+            before.snapshot.id, before.formatted))
+        assertFalse(PhoneSkillSelectorProjection.mayBeClipped(target))
+        assertNull(search.unclippedLabel)
+        val dispatchFacts = PhoneSkillClippedSources.observe(target, search, before)
+        assertTrue(dispatchFacts.isEmpty())
+
+        val saved = after.formatted.elements.single { it.label.startsWith("Saved: ") }
+        val display = "Saved: " + "x".repeat(52) + "…"
+        assertEquals(ScreenFormat.LABEL_CAP, saved.label.length)
+        assertEquals(display, saved.label)
+        assertEquals(ScreenFormat.FULL_CAP, saved.fullText.length)
+        assertNull(saved.viewId)
+        val found = checkNotNull(PhoneSelector.bind(PlanSelector.Id(after.snapshot.id, saved.id),
+            after.snapshot.id, after.formatted))
+        assertEquals(display, found.text)
+        val concrete = PlanCondition.Exists(found)
+        assertEquals(ConditionCheck.Met, RuntimeConditions.check(PlanCondition.Gone(found), before, null,
+            listOf(before, after)))
+        assertEquals(ConditionCheck.Met, RuntimeConditions.check(concrete, after, before))
+        assertEquals(before.observationMetadataKeys, after.observationMetadataKeys)
+        assertEquals(ConditionCheck.Met, RuntimeConditions.check(PlanCondition.Changed, after, before))
+        val action = PlanAction.Tap(target)
+        val candidates = PhoneSkillPostconditions.observe(action, target, null, before, after)
+        assertEquals(listOf(concrete, PlanCondition.Changed), candidates)
+        val afterSources = PhoneSkillClippedSources.observePostconditions(candidates, after)
+        assertTrue(afterSources.isNotEmpty())
+        assertFalse(afterSources.any { it.limited })
+
+        val field = PlanSelector.Literal(viewId = "$pkg:id/query", role = "input")
+        val plan = PhonePlanParser.parse(mapOf("steps" to listOf(
+            mapOf("do" to "type", "text" to value, "on" to field.toJson(), "expect" to mapOf("app" to pkg)),
+            mapOf("do" to "tap", "on" to target.toJson(), "expect" to mapOf("app" to pkg)),
+        )))
+        // Typed native receipts are the same compiler boundary used by existing Unicode fixtures.
+        val result = PhonePlanResult(PlanOutcome.DONE, steps = listOf(
+            PlanStepResult(1, "type", field, textParameter = "text_1", packageAfter = pkg,
+                satisfiedExpect = expected, inputLabel = "Query"),
+            PlanStepResult(2, "tap", target, packageAfter = pkg, satisfiedExpect = expected,
+                observedPostconditions = candidates, clippedSources = dispatchFacts,
+                postconditionClippedSources = afterSources),
+        ))
+        assertTrue(result.steps.all { it.clippedSources.isEmpty() })
+        return Scenario(plan, result, display)
+    }
+
+    private fun trace(scenario: Scenario) = PhoneTaskTrace.Snapshot(PhoneTaskTrace.OwnerKey(1, 1),
+        scenario.plan.steps.map { step ->
+            val (action, role) = when (step.action) {
+                is PlanAction.Open -> PhoneTaskTrace.Action.OPEN_APP to PhoneTaskTrace.Role.UNKNOWN
+                is PlanAction.Type -> PhoneTaskTrace.Action.TYPE to PhoneTaskTrace.Role.INPUT
+                is PlanAction.Tap -> PhoneTaskTrace.Action.TAP to PhoneTaskTrace.Role.BUTTON
+                else -> error("Unexpected fixture action")
+            }
+            PhoneTaskTrace.Step(action, scenario.plan.screen, role,
+                null, PhoneTaskTrace.Receipt.RETURNED_OK, postObservationAvailable = true, packageName = pkg)
+        }, ended = true, eligible = true, gap = null)
+
+    private fun learnableScenario(): Scenario {
+        val observed = scenario()
+        val open = PhonePlanParser.parse(mapOf("steps" to listOf(
+            mapOf("do" to "open", "app" to pkg, "expect" to mapOf("app" to pkg)),
+        )))
+        return observed.copy(plan = observed.plan.copy(steps = open.steps + observed.plan.steps),
+            result = observed.result.copy(steps = listOf(PlanStepResult(1, "open",
+                packageAfter = pkg, satisfiedExpect = expected)) + observed.result.steps.map { it.copy(step = it.step + 1) }))
+    }
+
+    private fun assertSafeObservedCondition(script: PhoneSkillScript, display: String) {
+        assertEquals(1, script.parameters.size)
+        val rebound = script.bind(mapOf(script.parameters.single().name to "replacement"))
+        assertEquals("replacement", rebound.steps.map { it.action }.filterIsInstance<PlanAction.Type>().single().text)
+        val requiredAndChanged = PlanCondition.AllOf(listOf(expected, PlanCondition.Changed))
+        assertEquals(Json.write(script.toMap()), requiredAndChanged, rebound.steps.last().expect)
+        assertFalse(Json.write(script.toMap()).contains(display))
+    }
+
+    @Test fun theFormatterAndActualPoststateSupplyTheClippedCandidateAndChanged() {
+        val observed = scenario()
+        println("POSTCONDITION_ECHO input_chars=${value.length} label_chars=${observed.display.length} " +
+            "dispatch_facts=${observed.result.steps.last().clippedSources.size} " +
+            "candidates=${observed.result.steps.last().observedPostconditions}")
+    }
+
+    @Test fun preparedCompilationKeepsSafeAppAndChangedWithoutThePoststateInputEcho() {
+        val observed = scenario()
+        val prepared = PhoneSkillScriptCompiler.prepareRun(observed.plan, observed.result)
+        assertNull(prepared.record.rejection)
+        val admitted = PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepared)
+        val result = PhoneSkillScriptCompiler.compilePrepared(trace(observed), admitted.map { it.record })
+        assertTrue(result.toString(), result is PhoneSkillScriptCompiler.Result.Ready)
+        assertSafeObservedCondition((result as PhoneSkillScriptCompiler.Result.Ready).script, observed.display)
+    }
+
+    @Test fun directCompilationKeepsSafeAppAndChangedWithoutThePoststateInputEcho() {
+        val observed = scenario()
+        val result = PhoneSkillScriptCompiler.compile(trace(observed),
+            listOf(PhoneSkillScriptCompiler.Run(observed.plan, observed.result)))
+        assertTrue(result.toString(), result is PhoneSkillScriptCompiler.Result.Ready)
+        assertSafeObservedCondition((result as PhoneSkillScriptCompiler.Result.Ready).script, observed.display)
+    }
+
+    @Test fun preparedCompilationOfALearnableOpenTypeTapKeepsTheSafePostcondition() {
+        val observed = learnableScenario()
+        val evidence = trace(observed)
+        assertTrue(evidence.toString(), evidence.canLearn)
+        val prepared = PhoneSkillScriptCompiler.prepareRun(observed.plan, observed.result)
+        assertNull(prepared.record.rejection)
+        val admitted = PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepared)
+        val result = PhoneSkillScriptCompiler.compilePrepared(evidence, admitted.map { it.record })
+        assertTrue(result.toString(), result is PhoneSkillScriptCompiler.Result.Ready)
+        assertSafeObservedCondition((result as PhoneSkillScriptCompiler.Result.Ready).script, observed.display)
+    }
+
+    @Test fun directCompilationOfALearnableOpenTypeTapKeepsTheSafePostcondition() {
+        val observed = learnableScenario()
+        val evidence = trace(observed)
+        assertTrue(evidence.toString(), evidence.canLearn)
+        val result = PhoneSkillScriptCompiler.compile(evidence,
+            listOf(PhoneSkillScriptCompiler.Run(observed.plan, observed.result)))
+        assertTrue(result.toString(), result is PhoneSkillScriptCompiler.Result.Ready)
+        assertSafeObservedCondition((result as PhoneSkillScriptCompiler.Result.Ready).script, observed.display)
+    }
+
+    @Test fun anExplicitRequestedEchoCannotBeReplacedByChanged() {
+        val observed = learnableScenario()
+        val requested = observed.result.steps.last().observedPostconditions.first()
+        val strict = observed.copy(
+            plan = observed.plan.copy(steps = observed.plan.steps.dropLast(1) + observed.plan.steps.last().copy(expect = requested)),
+            result = observed.result.copy(steps = observed.result.steps.dropLast(1) + observed.result.steps.last().copy(satisfiedExpect = requested)),
+        )
+        assertEquals(PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL,
+            PhoneSkillScriptCompiler.prepareRun(strict.plan, strict.result).record.rejection)
+        assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL),
+            PhoneSkillScriptCompiler.compile(trace(strict), listOf(PhoneSkillScriptCompiler.Run(strict.plan, strict.result))))
+    }
+
+    @Test fun aReceiptWithoutAfterSourcesKeepsTheExistingUnknownBehavior() {
+        val observed = learnableScenario()
+        val unknown = observed.copy(result = observed.result.copy(steps = observed.result.steps.map {
+            it.copy(postconditionClippedSources = emptyList())
+        }))
+        val expectedWithUnknown = PlanCondition.AllOf(listOf(expected, unknown.result.steps.last().observedPostconditions.first()))
+        val prepared = PhoneSkillScriptCompiler.prepareRun(unknown.plan, unknown.result)
+        assertNull(prepared.record.rejection)
+        val preparedScript = checkNotNull(prepared.record.script)
+        assertEquals(expectedWithUnknown, preparedScript.bind(
+            preparedScript.parameters.associate { it.name to "replacement" }).steps.last().expect)
+        val direct = PhoneSkillScriptCompiler.compile(trace(unknown), listOf(PhoneSkillScriptCompiler.Run(unknown.plan, unknown.result)))
+        assertTrue(direct.toString(), direct is PhoneSkillScriptCompiler.Result.Ready)
+        val script = (direct as PhoneSkillScriptCompiler.Result.Ready).script
+        assertEquals(expectedWithUnknown, script.bind(script.parameters.associate { it.name to "replacement" }).steps.last().expect)
+    }
+
+    @Test fun afterSourceDigestsStayOutOfReceiptsAndPublicJson() {
+        val observed = learnableScenario()
+        val prepared = PhoneSkillScriptCompiler.prepareRun(observed.plan, observed.result)
+        assertNull(prepared.record.rejection)
+        assertTrue(prepared.clippedSources.isNotEmpty())
+        assertTrue(prepared.record.result.steps.all { it.observedPostconditions.isEmpty() && it.postconditionClippedSources.isEmpty() })
+        val json = Json.write(observed.result.toJson())
+        assertFalse(json.contains("postconditionClippedSources"))
+        for (fact in prepared.clippedSources) for (display in fact.displays) assertFalse(json.contains(display.digest))
+        assertSafeObservedCondition(checkNotNull(prepared.record.script), observed.display)
+    }
+
+    @Test fun incompleteOrBackgroundAttachmentsCannotSupplyAnAfterSource() {
+        val after = frame("s2", true)
+        val saved = after.formatted.elements.single { it.label.startsWith("Saved: ") }
+        val selected = checkNotNull(PhoneSelector.bind(PlanSelector.Id("s2", saved.id), "s2", after.formatted))
+        val candidates = listOf(PlanCondition.Exists(selected))
+        val facts = PhoneSkillClippedSources.observePostconditions(candidates, after)
+        assertTrue(facts.isNotEmpty())
+        for (unknown in listOf(after.copy(complete = false), after.copy(snapshot = after.snapshot.copy(secure = true)),
+            after.copy(hasSecretFields = true))) {
+            assertTrue(PhoneSkillClippedSources.observePostconditions(candidates, unknown).isEmpty())
+        }
+        val background = BackgroundRuntime.frame(ScreenSnapshot("b1", "", null, pkg), listOf(
+            BackgroundRuntime.Fact(Element(1, "文本", saved.label, Region.MIDDLE, packageName = pkg),
+                false, false, false, clippedSources = facts),
+        ), true, 0, true, false)
+        val bgTarget = checkNotNull(PhoneSelector.bind(PlanSelector.Id("b1", 1), "b1", background.formatted))
+        val bgCandidates = PhoneSkillPostconditions.observe(PlanAction.Read, null, bgTarget, null, background)
+        assertEquals(listOf(PlanCondition.Exists(bgTarget)), bgCandidates)
+        assertTrue(background.formatted.elements.single().clippedSources.isNotEmpty())
+        assertTrue(PhoneSkillClippedSources.observePostconditions(bgCandidates, background).isEmpty())
+    }
+
+    @Test fun aSharedClippedAncestorIsChargedOnlyOnceForActualCandidates() {
+        fun group(label: String, top: Int) = UiNode(className = "android.widget.ListView", desc = label,
+            scrollable = true, bounds = Box(0, top, 500, top + 400), children = listOf(
+                UiNode(text = "One", bounds = Box(20, top + 40, 400, top + 80)),
+                UiNode(text = "Two", bounds = Box(20, top + 100, 400, top + 140)),
+            ))
+        val before = fromNodes("s1", listOf(group("Other", 800)))
+        val after = fromNodes("s2", listOf(group("Saved: $value", 0), group("Other", 800)))
+        val candidates = PhoneSkillPostconditions.observe(PlanAction.Read, null, null, before, after)
+        val parent = candidates.filterIsInstance<PlanCondition.Exists>().single {
+            (it.selector as PlanSelector.Literal).role == "list"
+        }
+        assertEquals(2, candidates.filterIsInstance<PlanCondition.Exists>().count {
+            (it.selector as PlanSelector.Literal).within != null
+        })
+        val one = PhoneSkillClippedSources.observePostconditions(listOf(parent), after).single()
+        val shared = PhoneSkillClippedSources.observePostconditions(candidates, after).single()
+        assertEquals(one.work, shared.work)
+        assertEquals(one.retainedBytes, shared.retainedBytes)
+        assertArrayEquals(one.packed(), shared.packed())
+    }
+
+    @Test fun afterCollectionSignalsTheExistingWorkAndRetainedByteLimits() {
+        val before = frame("s1", false)
+        for (labels in listOf(listOf("Saved: " + "x".repeat(40_000)), List(16) { "Saved $it: $value" })) {
+            val after = fromNodes("s2", labels.mapIndexed { index, label ->
+                UiNode(text = label, bounds = Box(20, 20 + index * 70, 400, 60 + index * 70))
+            })
+            val candidates = PhoneSkillPostconditions.observe(PlanAction.Read, null, null, before, after)
+            assertEquals(labels.size, candidates.filterIsInstance<PlanCondition.Exists>().size)
+            val facts = PhoneSkillClippedSources.observePostconditions(candidates, after)
+            assertTrue(facts.single().limited)
+            assertTrue(facts.sumOf { it.retainedBytes.toLong() } <= PhoneTaskTrace.MAX_BYTES)
+            val observed = scenario()
+            val limited = observed.copy(result = observed.result.copy(steps = observed.result.steps.dropLast(1) +
+                observed.result.steps.last().copy(postconditionClippedSources = facts)))
+            assertEquals(PhoneSkillScriptCompiler.Reason.LIMIT,
+                PhoneSkillScriptCompiler.prepareRun(limited.plan, limited.result).record.rejection)
+        }
+    }
+
+    @Test fun differentActualCandidatesCanUseBothFieldsOfTheSameAfterElement() {
+        val source = "Saved: $value"
+        fun inputFrame(id: String, entered: Boolean) = fromNodes(id, listOf(
+            UiNode(className = "android.widget.EditText", text = if (entered) value else "", desc = source,
+                editable = true, viewId = "$pkg:id/${if (entered) "new" else "old"}", bounds = Box(20, 40, 400, 100)),
+        ))
+        val before = inputFrame("s1", false)
+        val after = inputFrame("s2", true)
+        val target = PlanSelector.Literal(desc = ScreenFormat.clip(source, ScreenFormat.FULL_CAP), role = "input")
+        val candidates = PhoneSkillPostconditions.observe(PlanAction.Type(value, target), target, target, before, after)
+        assertTrue(candidates[0] is PlanCondition.TextEquals)
+        assertTrue(candidates[1] is PlanCondition.Exists)
+        assertNull(((candidates[0] as PlanCondition.TextEquals).selector as PlanSelector.Literal).text)
+        assertNull(((candidates[1] as PlanCondition.Exists).selector as PlanSelector.Literal).desc)
+        val individual = candidates.take(2).flatMap { PhoneSkillClippedSources.observePostconditions(listOf(it), after) }
+        assertEquals(2, individual.size)
+        for (order in listOf(candidates, candidates.reversed())) {
+            val shared = PhoneSkillClippedSources.observePostconditions(order, after)
+            assertEquals(2, shared.size)
+            assertEquals(individual.sumOf { it.work }, shared.sumOf { it.work })
+            assertEquals(individual.sumOf { it.retainedBytes }, shared.sumOf { it.retainedBytes })
+        }
+    }
+
+    @Test fun anUnusedLongDescriptionCannotExhaustTheAfterCandidateBudget() {
+        val before = frame("s1", false)
+        val observed = learnableScenario()
+        for (description in listOf(null, "z".repeat(40_000))) {
+            val after = fromNodes("s2", listOf(UiNode(text = "Saved: $value", desc = description,
+                bounds = Box(20, 740, 400, 800))))
+            val candidates = PhoneSkillPostconditions.observe(PlanAction.Read, null, null, before, after)
+            val selector = (candidates.filterIsInstance<PlanCondition.Exists>().single().selector as PlanSelector.Literal)
+            assertEquals(observed.display, selector.text)
+            assertNull(selector.desc)
+            assertEquals("Saved: $value", after.formatted.elements.single().unclippedLabel)
+            assertEquals(description, after.formatted.elements.single().unclippedDescription)
+            val facts = PhoneSkillClippedSources.observePostconditions(candidates, after)
+            val actual = observed.copy(result = observed.result.copy(steps = observed.result.steps.dropLast(1) +
+                observed.result.steps.last().copy(observedPostconditions = candidates, postconditionClippedSources = facts)))
+            val prepared = PhoneSkillScriptCompiler.prepareRun(actual.plan, actual.result)
+            assertNull("unused_desc_chars=${description?.length ?: 0} witness_limited=${facts.any { it.limited }}",
+                prepared.record.rejection)
+            assertSafeObservedCondition(checkNotNull(prepared.record.script), observed.display)
+        }
+    }
+}
