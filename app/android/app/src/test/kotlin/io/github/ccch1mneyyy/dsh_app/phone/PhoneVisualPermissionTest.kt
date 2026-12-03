@@ -13,6 +13,8 @@ class PhoneVisualPermissionTest {
         var scope: VisualScope? = if (phoneScreen == PhoneScreen.MAIN) VisualScope.Main(Any(), Any(), 1, "example.app")
             else VisualScope.Background("display-a", PhoneAppIdentity("example.app", 10123), Any())
         var nativeNodes: List<UiNode>? = null
+        var pointWindows: List<UiWindow>? = null
+        var ocrLines = emptyList<LocalOcrResult.Line>()
         var knownTarget = true
         var accepted = false
         var nextId = 0
@@ -47,12 +49,20 @@ class PhoneVisualPermissionTest {
             override fun acceptVisualObservation(screenId: String) { if (screenId == id && coordinateCandidate) accepted = true }
             override fun coordinateTarget(action: PhoneAction.TapXY): VisualTarget? {
                 if (!accepted || !knownTarget || action.screenId != id) return null
-                val nodes = nativeNodes ?: return scope?.let { VisualTarget(it, target) }
+                val nodes = nativeNodes ?: if (pointWindows == null) return scope?.let { VisualTarget(it, target) } else emptyList()
                 val box = Box(0, 0, 400, 800)
                 val root = UiNode(className = "android.widget.FrameLayout", bounds = box, children = nodes, rawChildCount = nodes.size)
                 val window = UiWindow(1, WindowKind.APP, "example.app", null, box, root)
-                val formatted = ScreenFormat.format(ScreenInput(id, "Example", "example.app", 400, 800, false, listOf(window)))
-                return mainCoordinateSafetyTarget(id, formatted, action.x, action.y)?.let { VisualTarget(null, it) }
+                val windows = pointWindows ?: listOf(window)
+                val formatted = ScreenFormat.format(ScreenInput(id, "Example", "example.app", 400, 800, false, windows))
+                val ocr = if (ocrLines.isEmpty()) null else LocalOcrVisual.format(LocalOcrResult.Recognized(ocrLines),
+                    400, 800, VisualBounds(0, 0, 400, 800), ImageGeometry(0, 0, 1f, 1f, 400, 800))
+                    .numbered((formatted.elements.maxOfOrNull { it.id } ?: 0) + 1, window.id, window.packageName).appendTo(formatted)
+                mainCoordinateSafetyTarget(id, formatted, action.x, action.y, ocr)?.let { return VisualTarget(null, it) }
+                if (pointWindows == null) return null
+                val pkg = ScreenObservation("example.app", windows, box, false, false, false,
+                    ScreenFormat.observationKeys(windows)).packageAt(action.x, action.y)
+                return VisualTarget(null, target.copy(packageName = pkg, appLabel = pkg))
             }
             override fun target(screenId: String, elementId: Int): TargetInfo? = null
             override fun perform(action: PhoneAction): ActionResult {
@@ -257,6 +267,36 @@ class PhoneVisualPermissionTest {
             }
             assertEquals(1, f.actions)
             assertEquals(1, f.asks.size)
+        }
+    }
+
+    @Test fun coordinateWindowAttributionDoesNotBorrowTheForegroundGrant() {
+        for (pkg in listOf("second.app", null)) Fixture(PhoneScreen.MAIN).use { f ->
+            f.read(); assertFalse(f.tap().isError)
+            assertTrue(f.tasks.isApproved("example.app"))
+            f.decision = { Decision.ALLOW_ONCE }
+            f.scope = null
+            f.pointWindows = listOf(
+                UiWindow(1, WindowKind.APP, "example.app", null, Box(200, 0, 400, 800), null),
+                UiWindow(2, WindowKind.APP, pkg, null, Box(0, 0, 200, 800), null))
+            f.read(); assertFalse(f.tap().isError)
+            assertEquals(2, f.actions); assertEquals(2, f.asks.size)
+            assertEquals(pkg, f.asks.last().packageName)
+            assertNull(f.asks.last().visualScope)
+        }
+    }
+
+    @Test fun directCoordinatesStillAskForKnownOcrOutgoingAndPaymentActions() {
+        Fixture(PhoneScreen.MAIN).use { f ->
+            f.read(); assertFalse(f.tap().isError)
+            f.nativeNodes = listOf(UiNode(className = "android.view.SurfaceView", bounds = Box(0, 0, 400, 800), rawChildCount = 0))
+            f.decision = { Decision.ALLOW_ONCE }
+            for (word in listOf("发送", "支付")) {
+                f.ocrLines = listOf(LocalOcrResult.Line(word, 20, 30, 100, 80))
+                f.read(); assertFalse(f.tap().isError)
+            }
+            assertEquals(3, f.actions); assertEquals(3, f.asks.size)
+            assertTrue(f.asks.all { it.visualScope == null })
         }
     }
     @Test fun filteredImageStillRefusesAndWaiverSkipsConfirmationCallback() {

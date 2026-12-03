@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone.a11y
 
 import io.github.ccch1mneyyy.dsh_app.phone.SafetyRules
+import io.github.ccch1mneyyy.dsh_app.phone.VisualBounds
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -86,5 +87,32 @@ class MainVisualEvidenceTest {
         assertNull(mainCoordinateSafetyTarget("s1", formatted, 50, 60))
         assertNull(mainCoordinateSafetyTarget("s1", formatted, 300, 300))
         assertNull(mainCoordinateSafetyTarget("s1", formatted, 180, 160))
+    }
+
+    private fun ocr(native: FormattedScreen, text: String): FormattedScreen = LocalOcrVisual.format(
+        LocalOcrResult.Recognized(listOf(LocalOcrResult.Line(text, 20, 40, 180, 100))), 400, 800,
+        VisualBounds(0, 0, 400, 800), ImageGeometry(0, 0, 1f, 1f, 400, 800))
+        .numbered((native.elements.maxOfOrNull { it.id } ?: 0) + 1, 1, "example.app").appendTo(native)
+
+    @Test fun directCoordinatesKeepSameImageOcrActionRisksAtTheActualPoint() {
+        val native = formatted()
+        for (word in listOf("发送", "支付")) {
+            val recognized = ocr(native, word)
+            assertTrue(recognized.text.contains("⚠"))
+            val target = mainCoordinateSafetyTarget("s1", native, 50, 60, recognized)!!
+            assertEquals(word, SafetyRules.sensitiveWord(target.label, target.viewId))
+            assertNull(mainCoordinateSafetyTarget("s1", native, 200, 60, recognized))
+        }
+    }
+
+    @Test fun ordinaryOcrCannotReplaceNativeSensitiveOrSecretFacts() {
+        val sensitive = UiNode(className = "android.widget.Button", text = "支付",
+            bounds = Box(20, 40, 180, 100), clickable = true, actionClick = true, rawChildCount = 0)
+        val native = formatted(sensitive)
+        val target = mainCoordinateSafetyTarget("s1", native, 50, 60, ocr(native, "Continue"))!!
+        assertEquals("支付", SafetyRules.sensitiveWord(target.label, target.viewId))
+        val secret = formatted(UiNode(className = "android.widget.EditText", hint = "验证码",
+            editable = true, bounds = Box(20, 40, 180, 100)))
+        assertTrue(SafetyRules.isSecretTarget(mainCoordinateSafetyTarget("s1", secret, 50, 60, ocr(secret, "Continue"))))
     }
 }

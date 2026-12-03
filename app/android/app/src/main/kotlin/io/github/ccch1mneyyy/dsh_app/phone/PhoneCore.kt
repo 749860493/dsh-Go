@@ -2199,7 +2199,9 @@ class PhoneCore(
         if (kind == WriteKind.TYPE && !secret) {
             summary = ui.get("phone_log_type", "输入 %1\$s#%2\$d（%3\$d 字%4\$s）", sid, id!!, typed!!.length, if (submit) ui.get("phone_log_submit", "，提交") else "") // l10n:keep test default
         }
-        val pkg = target?.packageName ?: driver.foregroundPackage()
+        // A coordinate target can explicitly identify an unknown window app.
+        val pkg = if (action is PhoneAction.TapXY && target != null) target.packageName
+            else target?.packageName ?: driver.foregroundPackage()
         val appLabel = target?.appLabel
         val app = appLabel ?: pkg
         fun writeVerdict() = safety.checkWrite(kind, target, pkg, appLabel, typed, submit, point, action as? PhoneAction.TapXY, which, visual)

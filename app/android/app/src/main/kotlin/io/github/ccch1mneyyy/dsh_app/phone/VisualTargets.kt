@@ -15,7 +15,7 @@ sealed interface VisualScope {
     }
 }
 
-/** A null scope carries target rules only; it never proves an ordinary visual target. */
+/** A null scope carries target rules/app attribution only, never ordinary visual permission. */
 data class VisualTarget(val scope: VisualScope?, val target: TargetInfo)
 
 data class VisualBounds(val left: Int, val top: Int, val right: Int, val bottom: Int) {

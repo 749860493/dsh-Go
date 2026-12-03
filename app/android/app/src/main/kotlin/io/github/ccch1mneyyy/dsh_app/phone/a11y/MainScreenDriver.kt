@@ -184,15 +184,22 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val image = snap.image ?: return null
         if (!image.isFresh(SystemClock.uptimeMillis())) return null
         val point = image.geometry.toScreen(action.x, action.y) ?: return null
-        mainCoordinateSafetyTarget(snap.id, snap.screen, point.first, point.second)?.let {
+        mainCoordinateSafetyTarget(snap.id, snap.screen, point.first, point.second, snap.ocrScreen)?.let {
             return VisualTarget(null, it.copy(appLabel = label(it.packageName)))
         }
-        if (action.gesture != PhoneAction.CoordinateGesture.TAP) return null
-        val scope = visual.scope(snap.id) ?: return null
-        val node = snap.visualEvidence?.target(point.first, point.second) ?: return null
-        VisualTarget(scope, TargetInfo(snap.id, 0, "按钮", ScreenFormat.clip(ScreenMask.mask(node.text?.takeIf { it.isNotBlank() }
-            ?: node.description.orEmpty()), 160), scope.packageName, snap.appLabel,
-            isPassword = false, isSecretField = false, isEditable = false, viewId = node.viewId))
+        if (action.gesture == PhoneAction.CoordinateGesture.TAP) {
+            val scope = visual.scope(snap.id)
+            val node = snap.visualEvidence?.target(point.first, point.second)
+            if (scope != null && node != null) return VisualTarget(scope, TargetInfo(snap.id, 0, "按钮",
+                ScreenFormat.clip(ScreenMask.mask(node.text?.takeIf { it.isNotBlank() }
+                    ?: node.description.orEmpty()), 160), scope.packageName, snap.appLabel,
+                isPassword = false, isSecretField = false, isEditable = false, viewId = node.viewId))
+        }
+        // A point's app comes from its own captured window, including a usable empty canvas.
+        // Null is an explicit unknown app; Core must not replace it with the foreground app.
+        val pkg = snap.observation.packageAt(point.first, point.second)
+        VisualTarget(null, TargetInfo(snap.id, 0, "坐标", "", pkg, label(pkg),
+            isPassword = false, isSecretField = false, isEditable = false)) // l10n:keep native role
     }
 
     override fun runtimeFrame(screenId: String): RuntimeFrame? {

@@ -220,7 +220,9 @@ interface PhoneDriver {
     /** Pure memory, tied to this exact published observation; independent of image acceptance. */
     fun visualScope(screenId: String): VisualScope? = null
 
-    /** Same-observation native facts: known target rules first, or proof of an ordinary tap. */
+    /** Same-observation target rules/app attribution, or proof of an ordinary tap.
+     * A coordinate target with a null package explicitly has unknown app attribution.
+     */
     fun coordinateTarget(action: PhoneAction.TapXY): VisualTarget? = null
 
     fun perform(action: PhoneAction): ActionResult
