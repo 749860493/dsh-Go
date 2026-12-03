@@ -1348,7 +1348,9 @@ void main() {
             [for (var i = 22; i < 30; i++) screen(i)]);
         } else {
           expect(_context(body)['screenObservation'], context);
-          for (var i = 22; i < 30; i++) expect(jsonEncode(body['system']), contains(screen(i)));
+          for (var i = 22; i < 30; i++) {
+            expect(jsonEncode(body['system']), contains(screen(i)));
+          }
         }
         expect(store.messages().take(before.length).map((row) => row['id']), before.map((row) => row['id']));
 
