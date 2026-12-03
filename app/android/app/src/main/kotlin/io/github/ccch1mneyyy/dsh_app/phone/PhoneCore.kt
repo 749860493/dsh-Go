@@ -524,6 +524,10 @@ class PhoneCore(
             for (line in interjections) append("用户插话：「").append(line).append("」\n")
             for (body in collected) append(body).append("\n\n")
             if (result.outcome != PlanOutcome.DONE && result.message !in collected) append(result.message.orEmpty())
+            if (result.steps.any { it.completed && it.waitedFor == WaitedFor.TIMEOUT && it.step != result.stoppedAt }) {
+                if (isNotEmpty() && last() != '\n') append('\n')
+                append("有步骤返回时屏幕还在变化。")
+            }
             val local = localActionSummary(result.steps.flatMap { it.localActions })
             if (local.isNotEmpty()) { if (isNotEmpty() && last() != '\n') append('\n'); append(local) }
         }.trimEnd()

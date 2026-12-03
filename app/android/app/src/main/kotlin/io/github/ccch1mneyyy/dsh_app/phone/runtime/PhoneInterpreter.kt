@@ -256,8 +256,8 @@ internal class PhoneInterpreter(
                 record(resolveMs, dispatch, host.nowMs() - dispatchedAt)
                 if (dispatch.outcome != PlanOutcome.DONE) return finish(dispatch.outcome, number, dispatch.candidates)
                 check()?.let { return finish(it.outcome, number, reason = it.message) }
-                if (dispatch.waitedFor == WaitedFor.TIMEOUT) {
-                    return finish(if (condition == null) PlanOutcome.TIMEOUT else PlanOutcome.EXPECT_FAILED, number)
+                if (dispatch.waitedFor == WaitedFor.TIMEOUT && condition != null) {
+                    return finish(PlanOutcome.EXPECT_FAILED, number)
                 }
                 if (condition != null) {
                     when (val verified = frame.takeIf { frameCurrent }?.let {

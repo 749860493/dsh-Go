@@ -104,7 +104,7 @@ internal object BackgroundRuntime {
 
     /** timeout_ms bounds a condition; unconditional settling only uses the call's budget. */
     fun postReadLimit(scope: RuntimeDriverWait.Scope, defaultMs: Long): Long =
-        if (scope.request.condition != null) scope.limit(defaultMs)
+        if (scope.request.condition != null) scope.limit(RuntimeDriverWait.DEFAULT_CONDITION_MS)
         else minOf(defaultMs, scope.request.remainingMs()).coerceAtLeast(0)
 
     /** The driver supplies its existing invalidation/error behavior for rejected observations. */

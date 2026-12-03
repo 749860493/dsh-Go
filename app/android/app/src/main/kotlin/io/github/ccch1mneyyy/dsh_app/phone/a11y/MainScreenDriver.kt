@@ -1534,11 +1534,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         var condition: ConditionCheck? = null
         var privateFrame: RuntimeFrame? = null
         val scope = runtimeWaits.current()
-        val limit = scope?.limit(timeoutMs) ?: timeoutMs
+        val expected = scope?.request?.condition?.takeIf { runtimeCondition }
+        val limit = scope?.limit(if (expected != null) RuntimeDriverWait.DEFAULT_CONDITION_MS else timeoutMs) ?: timeoutMs
         val extra = if (scope == null) unfinishedMs else if (scope.request.timeoutMs != null) 0L
             else minOf(unfinishedMs, (scope.request.remainingMs() - limit).coerceAtLeast(0))
         val end = clock.nowMs() + limit + extra
-        val expected = scope?.request?.condition?.takeIf { runtimeCondition }
         val localAction = scope?.request?.onLocalAction?.takeIf { runtimeCondition }
         fun frame(observed: ScreenObservation): RuntimeFrame =
             privateFrame ?: runtimeCapture(cap!!, observed).also { privateFrame = it }
