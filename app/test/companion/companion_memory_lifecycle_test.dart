@@ -132,17 +132,67 @@ void main() {
       await store.closed.future;
     });
     final room = Object();
+    var key = '';
     _source(store);
     owner.enter(
       room,
-      transport: () => CompanionLightMemoryTransport(apiKey: () => ''),
+      transport: () => CompanionLightMemoryTransport(apiKey: () => key),
       estimateTokens: estimateCompanionMemoryTokens,
     );
     var changes = 0;
     owner.addListener(() => changes++);
     expect(await owner.extract(room, forceTail: true, offsetMinutes: 480), CompanionMemoryWork.configuration);
     expect(changes, greaterThan(0), reason: 'the current room must be able to show that maintenance cannot run');
+    expect(owner.lastMaintenanceWork, CompanionMemoryWork.configuration);
+    expect(await owner.maintenanceReadiness(), (available: false, reason: 'phone_key_required'));
+    key = 'fixture';
+    expect(await owner.maintenanceReadiness(), (available: true, reason: null));
     expect(store.messages().single['extraction_state'], 'pending');
+    expect(store.requests(), isEmpty);
+  });
+
+  test('a late maintenance readiness probe cannot describe the replacement room', () async {
+    final store = _ClosingStore();
+    final owner = _owner(store);
+    addTearDown(() async {
+      owner.dispose();
+      await store.closed.future;
+    });
+    expect(await owner.maintenanceReadiness(), (available: false, reason: 'inactive'));
+    final oldRoute = Completer<CompanionMemoryTransport?>();
+    final oldRoom = Object(), currentRoom = Object();
+    owner.enter(oldRoom, transport: () => oldRoute.future, estimateTokens: estimateCompanionMemoryTokens);
+    final pending = owner.maintenanceReadiness();
+    owner.enter(
+      currentRoom,
+      transport: () => CompanionLightMemoryTransport(apiKey: () => 'fixture'),
+      estimateTokens: estimateCompanionMemoryTokens,
+      ready: false,
+    );
+    oldRoute.complete(CompanionLightMemoryTransport(apiKey: () => 'fixture'));
+    expect(await pending, (available: false, reason: 'room_changed'));
+    expect(await owner.maintenanceReadiness(), (available: false, reason: 'opening'));
+    owner.finishOpening(currentRoom);
+    expect(await owner.maintenanceReadiness(), (available: true, reason: null));
+    owner.leave(currentRoom);
+    expect(await owner.maintenanceReadiness(), (available: false, reason: 'inactive'));
+    expect(owner.lastMaintenanceWork, isNull);
+    expect(store.requests(), isEmpty);
+  });
+
+  test('maintenance readiness preserves an actionable host failure without dispatch', () async {
+    final store = _ClosingStore();
+    final owner = _owner(store);
+    addTearDown(() async {
+      owner.dispose();
+      await store.closed.future;
+    });
+    owner.enter(
+      Object(),
+      transport: () => throw const CompanionHostError(CompanionHostFailure.disconnected),
+      estimateTokens: estimateCompanionMemoryTokens,
+    );
+    expect(await owner.maintenanceReadiness(), (available: false, reason: 'host/disconnected'));
     expect(store.requests(), isEmpty);
   });
 
