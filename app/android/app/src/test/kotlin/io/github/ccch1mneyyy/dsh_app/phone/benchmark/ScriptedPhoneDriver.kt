@@ -229,7 +229,8 @@ internal class ScriptedPhoneDriver(
 
     private fun info(screenId: String, elementId: Int, element: ScreenElement) =
         TargetInfo(screenId, elementId, element.role, element.label, element.packageName,
-            DeviceFrame.LABEL, element.password, element.secret, element.editable, element.viewId)
+            DeviceFrame.LABEL, element.password, element.secret, element.editable, element.viewId,
+                inputLabel = element.label.takeIf { screen == PhoneScreen.MAIN && element.editable && it.isNotBlank() })
 
     private fun select(frame: DeviceFrame, element: ScreenElement): DispatchTargetMatch.Result<ScreenElement> {
         runtimeWaits.current()?.request?.dispatchSelector?.let { literal ->
@@ -324,7 +325,8 @@ internal class ScriptedPhoneDriver(
         if (dispatchFrame != null) {
             val observed = runtimeCapture(dispatchFrame)
             runtimeWaits.current()?.request?.onExistingDispatchCapture?.invoke(observed)
-            runtimeWaits.current()?.request?.onDispatchObservation?.invoke(observed)
+            if (screen != PhoneScreen.MAIN || action !is PhoneAction.Type || !action.submit && element?.focused == true)
+                runtimeWaits.current()?.request?.onDispatchObservation?.invoke(observed)
         }
         val since = begin(tool, element, action)
         val captured = if (waitPolicy == BenchmarkWaitPolicy.RUNTIME) {
