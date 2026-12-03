@@ -61,6 +61,8 @@ data class PlanStepResult(
     internal val observedPostconditions: List<PlanCondition> = emptyList(),
     /** Call-local masked sources from those after candidates; never retained in prepared records. */
     internal val postconditionClippedSources: List<io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources.Source> = emptyList(),
+    /** False only when the resolved target cannot keep its identity as a public selector. */
+    internal val targetRecordable: Boolean = true,
     /** Dispatch facts used only for parameter labels, never action or condition literals. */
     internal val inputLabelSources: List<io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources.Fact> = emptyList(),
 ) {

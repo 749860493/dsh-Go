@@ -346,6 +346,10 @@ class PhoneSkillCoreTest {
         naturallyGeneratedDraft(false)
     }
 
+    @Test fun aNaturallyGeneratedDraftDoesNotAcceptAnErrorLabelAtTheLearnedResultId() {
+        naturallyGeneratedDraft(false, failedResult = true)
+    }
+
     @Test fun anInputNameWithAClippedEchoDoesNotRemainInTheSavedParameter() {
         naturallyGeneratedDraft(true)
     }
@@ -354,7 +358,8 @@ class PhoneSkillCoreTest {
         naturallyGeneratedDraft(false, "Search the catalog for products available in the selected collection")
     }
 
-    private fun naturallyGeneratedDraft(clippedInputName: Boolean, publicInputName: String = "Query") {
+    private fun naturallyGeneratedDraft(clippedInputName: Boolean, publicInputName: String = "Query",
+        failedResult: Boolean = false) {
         val folder = TemporaryFolder()
         folder.create()
         try {
@@ -368,7 +373,9 @@ class PhoneSkillCoreTest {
             val queryId = "${DeviceFrame.PACKAGE}:id/query"
             val searchId = "${DeviceFrame.PACKAGE}:id/search"
             val resultId = "${DeviceFrame.PACKAGE}:id/result"
-            val detailId = "${DeviceFrame.PACKAGE}:id/detail"
+            val detailId = "${DeviceFrame.PACKAGE}:id/" + if (failedResult) "status" else "detail"
+            val trainingLabel = if (failedResult) "Saved" else "12 results"
+            val replayLabel = if (failedResult) "Save failed" else "3 results"
             val oldInput = if (clippedInputName) "abcdefghijklmnopqrstuvwxyz".repeat(3) else "first-private-query-37"
             val newInput = "second-private-query-37"
             val inputName = if (clippedInputName) "Query: $oldInput" else publicInputName
@@ -386,7 +393,7 @@ class PhoneSkillCoreTest {
                     1 -> listOf(UiNode(ref = 3, className = "android.widget.Button", text = "Open result",
                         viewId = resultId, bounds = Box(0, 200, 300, 250), clickable = true))
                     else -> listOf(UiNode(ref = 4, className = "android.widget.TextView",
-                        text = if (input == oldInput) "12 results" else "3 results",
+                        text = if (input == oldInput) trainingLabel else replayLabel,
                         viewId = detailId, bounds = Box(0, 300, 300, 350)))
                 }
                 val labels = listOf("Catalog", "Recent searches", "Suggestions", "Help").mapIndexed { index, label ->
@@ -408,8 +415,8 @@ class PhoneSkillCoreTest {
                     "expect" to mapOf("text_equals" to mapOf("on" to query, "text" to oldInput))),
                 mapOf("do" to "tap", "on" to mapOf("view_id" to searchId),
                     "expect" to mapOf("exists" to resultSelector)),
-                mapOf("do" to "tap", "on" to resultSelector,
-                    "expect" to mapOf("exists" to detailSelector)))
+                mapOf("do" to "tap", "on" to resultSelector) +
+                    if (failedResult) emptyMap() else mapOf("expect" to mapOf("exists" to detailSelector)))
             val expectedActions = listOf(PhoneTaskTrace.Action.TYPE, PhoneTaskTrace.Action.TAP, PhoneTaskTrace.Action.TAP)
             val detailExpected = PlanCondition.Exists(PlanSelector.Literal(viewId = detailId))
             Fixture(SerialWorker("skill-generated-replay", { clock.now }, { it.await(); true }), { clock.now }).use { f ->
@@ -441,7 +448,7 @@ class PhoneSkillCoreTest {
                     }
                     val trained = f.core.call(PhoneToolCatalog.RUN, mapOf("steps" to steps), trainingOwner)
                     assertFalse(trained.text, trained.isError)
-                    assertTrue(trained.text, "12 results" in trained.text)
+                    assertTrue(trained.text, trainingLabel in trained.text)
                     val trainingResult = checkNotNull(trained.nativePlanResult)
                     assertEquals(PlanOutcome.DONE, trainingResult.outcome)
                     assertEquals(3, trainingResult.steps.size)
@@ -450,7 +457,8 @@ class PhoneSkillCoreTest {
                         trainingResult.steps.first().satisfiedExpect)
                     assertEquals(PlanSelector.Literal(viewId = queryId), trainingResult.steps.first().resolved)
                     assertEquals(displayedInputName, trainingResult.steps.first().inputLabel)
-                    assertEquals(detailExpected, trainingResult.steps.last().satisfiedExpect)
+                    assertEquals(if (failedResult) null else detailExpected,
+                        trainingResult.steps.last().satisfiedExpect)
                     trainingDevice.assertFinished()
                     assertEquals(3, trainingDevice.actions)
                     assertEquals(1, nativeCalls)
@@ -476,6 +484,8 @@ class PhoneSkillCoreTest {
                     assertNull(training.plans.single().rejection)
                     assertNotNull(training.plans.single().script)
                     val trainingCost = measurements(trainingDevice)
+                    println("NATURAL_QUERY failed_result=$failedResult phase=training " +
+                        "actions_reads_nodes_wait_clock=$trainingCost last_wait_ms=${trainingResult.steps.last().waitMs}")
                     val offer = onWorker { service.engine(mapOf("op" to "finish", "draft" to true,
                         "observationComplete" to true), source, epoch, training) }
                     val ticket = offer["ticket"] as String
@@ -535,27 +545,33 @@ class PhoneSkillCoreTest {
                     val settledBefore = worker.completions.get()
                     val replayed = f.core.call(PhoneToolCatalog.RUN,
                         mapOf("skill" to saved.document.name, "params" to mapOf(parameterName to newInput)), replayOwner)
-                    assertFalse(replayed.text, replayed.isError)
-                    assertTrue(replayed.text, "3 results" in replayed.text)
-                    assertFalse(replayed.text, "12 results" in replayed.text)
+                    worker.drained()
+                    val replayStatus = store().get(saved.document.name).status
+                    println("NATURAL_QUERY failed_result=$failedResult phase=replay " +
+                        "actions_reads_nodes_wait_clock=${measurements(replayDevice)} " +
+                        "last_wait_ms=${replayed.nativePlanResult?.steps?.last()?.waitMs} " +
+                        "outcome=${replayed.nativePlanResult?.outcome} uses=${replayStatus.uses} recent=${replayStatus.recent}")
+                    assertTrue(replayed.text, replayLabel in replayed.text)
+                    assertFalse(replayed.text, trainingLabel in replayed.text)
                     val replayResult = checkNotNull(replayed.nativePlanResult)
-                    assertEquals(PlanOutcome.DONE, replayResult.outcome)
+                    assertEquals(replayed.text, if (failedResult) PlanOutcome.EXPECT_FAILED else PlanOutcome.DONE, replayResult.outcome)
+                    if (failedResult) assertTrue(replayed.text, replayed.isError) else assertFalse(replayed.text, replayed.isError)
                     assertEquals(3, replayResult.steps.size)
                     assertTrue(replayResult.steps.all { it.completed && !it.skipped })
                     assertEquals(PlanCondition.TextEquals(PlanSelector.Literal(viewId = queryId), newInput),
                         replayResult.steps.first().satisfiedExpect)
-                    assertEquals(detailExpected, replayResult.steps.last().satisfiedExpect)
+                    assertEquals(if (failedResult) null else detailExpected, replayResult.steps.last().satisfiedExpect)
                     replayDevice.assertFinished() // DeviceTransition also checks the actual Type.text, not only the post-frame.
                     assertEquals(3, replayDevice.actions)
                     assertEquals(2, nativeCalls) // Native plan calls, not provider/model round trips.
                     assertEquals(listOf(0 to 3, 0 to 3), ranges)
-                    worker.drained()
                     assertEquals(preparedBefore + 1, worker.prepares.get())
                     assertEquals(settledBefore + 1, worker.completions.get())
                     assertTrue(worker.failures.toString(), worker.failures.isEmpty())
                     val persisted = store().get(saved.document.name)
                     assertEquals(1L, persisted.status.uses)
-                    assertEquals(listOf("ok"), persisted.status.recent)
+                    val expectedScore = if (failedResult) "miss" else "ok"
+                    assertEquals(listOf(expectedScore), persisted.status.recent)
                     assertEquals(template, Json.write(persisted.script))
 
                     assertTrue(runs.complete(replayOwner, epoch, "completed"))
@@ -568,7 +584,8 @@ class PhoneSkillCoreTest {
                     assertEquals(expectedActions, replay.trace.steps.map { it.action })
                     assertTrue(replay.trace.steps.all { it.receipt == PhoneTaskTrace.Receipt.RETURNED_OK })
                     assertTrue(replay.planCoverageComplete)
-                    assertNull(replay.plans.single().rejection)
+                    assertEquals(if (failedResult) PhoneSkillScriptCompiler.Reason.UNSUCCESSFUL_RUN else null,
+                        replay.plans.single().rejection)
                     assertTrue(replay.replayOnly)
                     assertFalse(replay.hasNaturalUse)
                     val replayCost = measurements(replayDevice)
@@ -579,7 +596,7 @@ class PhoneSkillCoreTest {
                     val afterFinish = store()
                     val finalSaved = afterFinish.get(saved.document.name)
                     assertEquals(1L, finalSaved.status.uses)
-                    assertEquals(listOf("ok"), finalSaved.status.recent)
+                    assertEquals(listOf(expectedScore), finalSaved.status.recent)
                     assertEquals(template, Json.write(finalSaved.script))
                     assertEquals(saved.document, finalSaved.document)
                     assertEquals(saved.history, finalSaved.history)
