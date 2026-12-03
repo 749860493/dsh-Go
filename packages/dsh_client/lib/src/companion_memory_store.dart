@@ -3731,10 +3731,15 @@ class CompanionMemoryStore {
           {id},
           retainTargetId: id,
           retainTopics: controlled.toSet(),
+          beforeWrite: (removed) => _skipRemovedFactSources({id}, removed),
           domainSnapshot: _memoryDomainCards(previous['character_id'] as String?)
               .where((card) => card['character_id'] == previous['character_id'])
               .toList(),
         );
+      } else if (previous != null && changedText) {
+        // Even a formatting edit replaces proof with a manual basis below.
+        // Retire its pending original before those old relations disappear.
+        _skipRemovedFactSources({id}, {id});
       }
       if (previous == null && controlled.isEmpty) _db.execute('INSERT INTO memory_topics(id) VALUES(?)', [topic]);
       final revision = previous == null ? 1 : (previous['row_rev'] as int) + 1;
