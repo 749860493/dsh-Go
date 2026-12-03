@@ -19,7 +19,12 @@ void main() {
   late Database database;
   late CompanionMemoryStore store;
   var now = 1800000000000, nextId = 0;
-  String id() => '00000000-0000-4000-8000-${(++nextId).toString().padLeft(12, '0')}';
+  var descendingIds = false;
+  String id() {
+    final serial = ++nextId;
+    final ordered = descendingIds ? 1000000 - serial : serial;
+    return '00000000-0000-4000-8000-${ordered.toString().padLeft(12, '0')}';
+  }
   void open() {
     database = sqlite3.open('${directory.path}/memory.sqlite');
     store = CompanionMemoryStore(database, nowMilliseconds: () => now, createId: id);
@@ -87,6 +92,7 @@ void main() {
     directory = await Directory.systemTemp.createTemp('companion-agent-memory-');
     now = 1800000000000;
     nextId = 0;
+    descendingIds = false;
     open();
   });
   tearDown(() async {
@@ -971,6 +977,112 @@ void main() {
     expect(store.archive, archiveAfterRestore);
     expect(store.requests(), isEmpty, reason: 'public SDK tool transactions do not manufacture HTTP receipts');
   });
+
+  for (final reversed in [false, true]) {
+    for (final authorizedByLaterCard in [false, true]) {
+      test('raw cleanup waits for source closure, reversed=$reversed, authorized=$authorizedByLaterCard', () {
+        // Both histories use real tool writes. Only the legal UUID order differs;
+        // no proof, cleanup flag or card ID is inserted or rewritten through SQL.
+        descendingIds = reversed;
+        const rootText = '我住杭州。';
+        const firstText = '我住杭州。常去河边散步。';
+        final rawY = say('closure-y', '居住城市是杭州，常去河边散步。');
+        final yTurn = begin(rawY);
+        final first = call(yTurn, 'first-y', 'remember', {'text': firstText}).targetId!;
+        store.closeAgentTurn(yTurn);
+        final rawZ = say('closure-z', '家在杭州，常去河边散步。');
+        final zTurn = begin(rawZ);
+        final alternative = call(zTurn, 'first-z', 'remember', {'text': firstText}).targetId!;
+        store.closeAgentTurn(zTurn);
+        final merging = begin(say('closure-merge', '这两条记录的是同一件事。'), [actualCard(first), actualCard(alternative)]);
+        expect(call(merging, 'merge-first', 'merge', {'card': first, 'from': [alternative]}).applied, isTrue);
+        store.closeAgentTurn(merging);
+        final beforeEdit = (actualCard(first)['evidence']! as List).cast<MemoryRow>();
+        expect(beforeEdit.map((proof) => proof['support_group']).toSet(), hasLength(2));
+        expect(beforeEdit.map((proof) => proof['message_id']), unorderedEquals([rawY['id'], rawZ['id']]));
+
+        final editedY = store.editMessage(
+          id: rawY['id']! as String,
+          expectedSourceRev: 1,
+          text: '居住城市是杭州，常去河边散步，也常去图书馆。',
+        );
+        expect(actualCard(first)['status'], 'current');
+        expect((actualCard(first)['evidence']! as List).single, containsPair('message_id', rawZ['id']));
+        expect(
+          database.select('SELECT proof_withdrawn FROM memory_card_cleanup_sources WHERE card_id=? AND message_id=?',
+              [first, rawY['id']]).single['proof_withdrawn'],
+          1,
+          reason: 'editMessage withdrew Y from the earlier OR proof; Z still proves the card',
+        );
+
+        String? second;
+        if (authorizedByLaterCard) {
+          final later = begin(editedY);
+          second = call(later, 'second-y', 'remember', {'text': '我住杭州。常去图书馆。'}).targetId!;
+          store.closeAgentTurn(later);
+          expect((actualCard(second)['evidence']! as List).single, allOf(
+            containsPair('message_id', rawY['id']), containsPair('source_rev', 2),
+          ));
+          expect(first.compareTo(second), reversed ? greaterThan(0) : lessThan(0));
+        }
+        final rawX = say('closure-x', rootText);
+        final xTurn = begin(rawX);
+        final root = call(xTurn, 'root-x', 'remember', {'text': rootText}).targetId!;
+        store.closeAgentTurn(xTurn);
+        final request = say('closure-forget', '忘掉杭州住址和相关原话。');
+        final deleting = begin(request, store.cards());
+        final beforeCards = store.cards(includeInactive: true);
+        final beforeMessages = store.messages();
+        final beforeArchive = store.archive;
+        CompanionAgentMemoryResult? removed;
+        Object? failure;
+        try {
+          removed = call(deleting, 'forget-closure', 'forget', {
+            'card': root,
+            'deleteChat': true,
+            'changes': [
+              {'card': root, 'forget': true},
+              {'card': first, 'forget': true},
+              if (second != null) {'card': second, 'forget': true},
+            ],
+          });
+        } on Object catch (error) {
+          failure = error;
+        }
+        if (!authorizedByLaterCard) {
+          expect(failure, isA<DshRemoteException>().having((error) => error.code, 'code', 'companion/cleanup-source-unknown'));
+          expect(removed, isNull);
+          expect(store.cards(includeInactive: true), beforeCards);
+          expect(store.messages(), beforeMessages);
+          expect(store.archive, beforeArchive);
+          expect(store.pendingRawErase(characterId: null), isNull);
+          store.closeAgentTurn(deleting);
+          return;
+        }
+        // Both orderings reach this ordinary endpoint; an early cleanup refusal
+        // is the business failure, not a timeout or a future unique to the fix.
+        expect(failure, isNull, reason: 'the later card independently authorizes Y before the plan is complete');
+        final result = removed!;
+        expect(result.applied, isTrue);
+        expect(result.changedCardIds, unorderedEquals([root, first, second]));
+        expect(result.rawEraseState, 'pending');
+        final pendingId = result.pendingRawEraseId!;
+        expect(store.cards(includeInactive: true), isEmpty);
+        expect(store.messages().map((row) => row['id']), beforeMessages.map((row) => row['id']));
+        for (final raw in [rawX, editedY, rawZ]) {
+          expect(_captured(store, raw), raw, reason: 'raw history awaits the person\'s actual confirmation');
+        }
+        expect(store.pendingRawErase(characterId: null)!.rawMessageCount, 3);
+        store.closeAgentTurn(deleting);
+        expect(store.markRawEraseOffered(pendingId, characterId: null).state, 'awaiting');
+        expect(store.confirmRawErase(pendingId, characterId: null).state, 'confirmed');
+        expect(store.messages().map((row) => row['id']), ['closure-merge', 'closure-forget']);
+        final confirmedArchive = store.archive;
+        expect(store.confirmRawErase(pendingId, characterId: null).state, 'confirmed');
+        expect(store.archive, confirmedArchive, reason: 'confirmation replay is idempotent');
+      });
+    }
+  }
 
   test('forget budgets the complete R33 body closure while independent shared-proof facts survive', () {
     final original = say('original', '我住杭州，也养猫。');
