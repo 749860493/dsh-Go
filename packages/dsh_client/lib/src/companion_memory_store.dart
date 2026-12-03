@@ -1670,6 +1670,7 @@ class CompanionMemoryStore {
     final deleting = {...roots};
     final planned = <String>{};
     final rawSources = <String>{};
+    final unverifiedSources = <String>{};
     var expanded = true;
     while (expanded) {
       final before = deleting.length + rawSources.length;
@@ -1710,7 +1711,9 @@ class CompanionMemoryStore {
               if (rootCards.any((root) => _containsCardText(source['text'] as String, root))) {
                 rawSources.add(origin['message_id'] as String);
               } else if (origin['proof_withdrawn'] == 1 || !currentSources.contains(origin['message_id'])) {
-                throw _cleanupUnknown;
+                // A later card may independently authorize this original. This
+                // set grants nothing; check it after the removal closure settles.
+                unverifiedSources.add(origin['message_id'] as String);
               }
             }
           }
@@ -1754,6 +1757,7 @@ class CompanionMemoryStore {
       // non-manual card has a full group outside all planned removals.
       expanded = before != deleting.length + rawSources.length;
     }
+    if (!rawSources.containsAll(unverifiedSources)) throw _cleanupUnknown;
     return _MemoryRemovalPlan(deleting, rawSources);
   }
 
