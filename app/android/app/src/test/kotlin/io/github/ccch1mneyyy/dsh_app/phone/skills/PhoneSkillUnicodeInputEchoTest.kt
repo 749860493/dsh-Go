@@ -261,6 +261,7 @@ class PhoneSkillUnicodeInputEchoTest {
                 assertFalse(Json.write(script.toMap()).contains(checkNotNull(element.description)))
             }
             assertNotRetained(calls, value, element.label)
+            assertTrue(prepared(calls).all { run -> run.record.result.steps.all { it.clippedSources.isEmpty() } })
         }
         for (echo in listOf(element.label, checkNotNull(element.description))) {
             for (legacy in listOf(false, true)) {
@@ -293,6 +294,42 @@ class PhoneSkillUnicodeInputEchoTest {
             assertEquals(target, (plan.steps.last().action as PlanAction.Tap).on)
         }
         transformedBeforeDisplayClipping(value, "P".repeat(58) + value, witnesses = true)
+    }
+
+    @Test fun missingOrMismatchedSourceWitnessesPreserveTheExistingUnknownLiteral() {
+        val value = "account-" + "x".repeat(350)
+        val (bound, element) = displayedEcho("Saved $value")
+        val target = bound.copy(desc = element.description)
+        assertNull(PhoneSkillClippedSources.capture(element.label, "different ".repeat(50),
+            ScreenFormat.LABEL_CAP, PhoneSkillClippedSources.Budget()))
+        assertNull(PhoneSkillClippedSources.decode(byteArrayOf(1, 2, 3)))
+        for (legacy in listOf(false, true)) {
+            val script = ready(listOf(typed(value), tap(target)), legacy)
+            val plan = script.bind(script.parameters.associate { it.name to "replacement" })
+            assertEquals(target, (plan.steps.last().action as PlanAction.Tap).on)
+        }
+    }
+
+    @Test fun completeSourceWitnessesUseTheExistingWorkAndRetentionLimits() {
+        fun observed(value: String): Call {
+            val (bound, element) = displayedEcho(value)
+            return tap(bound.copy(desc = element.description)).let { call ->
+                call.copy(result = call.result.copy(steps = call.result.steps.map {
+                    it.copy(clippedSources = clippedSources(element))
+                }))
+            }
+        }
+        val expensive = observed("z".repeat(40_000))
+        assertTrue(expensive.result.steps.single().clippedSources.any { it.limited })
+        val tooMany = (0..2).map { observed("Source-$it-" + "z".repeat(350)) }
+        assertTrue(tooMany.flatMap { it.result.steps.single().clippedSources }.sumOf { it.retainedBytes } > PhoneTaskTrace.MAX_BYTES)
+        for (legacy in listOf(false, true)) {
+            for (calls in listOf(listOf(typed("ordinary"), expensive), listOf(typed("ordinary")) + tooMany)) {
+                assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.LIMIT), compile(calls, legacy))
+            }
+            ready(listOf(typed("ordinary")) + tooMany.map { call -> call.copy(result = call.result.copy(
+                steps = call.result.steps.map { it.copy(clippedSources = emptyList()) })) }, legacy)
+        }
     }
 
     @Test fun clippedDisplayConditionsStillRequireExactInputIdentity() {
