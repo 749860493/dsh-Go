@@ -231,6 +231,41 @@ class PhoneSkillUnicodeInputEchoTest {
         }
     }
 
+    private fun transformedBeforeDisplayClipping(value: String, displayed: String) {
+        val (bound, element) = displayedEcho(displayed)
+        assertEquals(ScreenFormat.LABEL_CAP, element.label.length)
+        assertEquals(ScreenFormat.FULL_CAP, checkNotNull(element.description).length)
+        val target = bound.copy(desc = element.description)
+        for (calls in listOf(listOf(typed(value), tap(target)), listOf(tap(target), typed(value)))) {
+            for (legacy in listOf(false, true)) {
+                val script = ready(calls, legacy)
+                val plan = script.bind(script.parameters.associate { it.name to "replacement" })
+                assertEquals(PlanSelector.Literal(viewId = "example:id/result", role = "button"),
+                    (plan.steps.single { it.action is PlanAction.Tap }.action as PlanAction.Tap).on)
+                assertEquals("replacement", (plan.steps.single { it.action is PlanAction.Type }.action as PlanAction.Type).text)
+                assertFalse(Json.write(script.toMap()).contains(element.label))
+                assertFalse(Json.write(script.toMap()).contains(checkNotNull(element.description)))
+            }
+            assertNotRetained(calls, value, element.label)
+        }
+        for (echo in listOf(element.label, checkNotNull(element.description))) {
+            for (legacy in listOf(false, true)) {
+                assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL),
+                    compile(listOf(typed(value), tap(status, equals(otherInput, echo))), legacy))
+            }
+        }
+    }
+
+    @Test fun expandingCaseBeforeDisplayClippingRemainsPrivateInBothCompilers() {
+        val value = "straße-" + "x".repeat(350)
+        transformedBeforeDisplayClipping(value, value.uppercase(java.util.Locale.ROOT))
+    }
+
+    @Test fun aPrefixBeforeDisplayClippingRemainsPrivateInBothCompilers() {
+        val value = "account-" + "x".repeat(350)
+        transformedBeforeDisplayClipping(value, "Saved $value")
+    }
+
     @Test fun clippedDisplayConditionsStillRequireExactInputIdentity() {
         val value = "hollowcypress ".repeat(26).trim()
         val (target, element) = displayedEcho(value)
