@@ -241,6 +241,74 @@ class PhoneRuntimeCoreTest {
     private fun steps(result: Map<*, *>) = (result["steps"] as List<*>).map { it as Map<*, *> }
 
 
+    @Test fun sensitiveSingletonDistinguishesObservationFromAnAcknowledgedKey() {
+        for (dispatchFirst in listOf(false, true)) Fixture().use { f ->
+            val ordinary = listOf(button("Continue"))
+            val sensitive = listOf(input(secret = true))
+            f.main.nodes = if (dispatchFirst) ordinary else sensitive
+            f.afterAction = { f.main.nodes = sensitive }
+
+            val result = f.run(mapOf("do" to "key", "key" to "back", "expect" to mapOf("changed" to true)))
+            val output = checkNotNull(f.lastOutput)
+            val plan = checkNotNull(output.nativePlanResult)
+            assertTrue(output.isError)
+            assertEquals(PlanOutcome.SENSITIVE, plan.outcome)
+            assertEquals(1, plan.stoppedAt)
+            assertEquals("key", plan.steps.single().action)
+            assertTrue(plan.steps.single().completed)
+            assertFalse(plan.steps.single().skipped)
+            assertFalse(plan.sourceReadDenied)
+            if (dispatchFirst) {
+                assertEquals(PhoneAction.GlobalKey.BACK, (f.actions.single() as PhoneAction.Key).key)
+            } else {
+                assertTrue(f.actions.isEmpty())
+            }
+            assertEquals(dispatchFirst, output.sensitiveWriteAcknowledged)
+            for (wire in listOf(Json.write(result), Json.write(McpServer.toolResult(output)))) {
+                assertFalse(wire.contains("sensitiveWriteAcknowledged"))
+                assertFalse(wire.contains("sensitive_write_acknowledged"))
+            }
+        }
+    }
+
+    @Test fun sensitiveSingletonOpenRecordsLaunchAcceptanceEvenAfterRedirection() {
+        val target = "target.app"
+        val redirect = "different.foreground"
+        for (after in listOf(null, target, redirect)) Fixture().use { f ->
+            f.installedApps = listOf(AppEntry("Target", PhoneAppIdentity(target, 10124)))
+            val sensitive = listOf(input(secret = true))
+            if (after == null) {
+                f.beforeObserve = { f.main.nodes = sensitive }
+            } else {
+                f.afterLaunch = {
+                    f.main.packageName = after
+                    f.main.nodes = sensitive
+                }
+            }
+
+            val result = f.run(mapOf("do" to "open", "app" to target, "expect" to mapOf("changed" to true)))
+            val output = checkNotNull(f.lastOutput)
+            val plan = checkNotNull(output.nativePlanResult)
+            assertTrue(output.isError)
+            assertEquals(PlanOutcome.SENSITIVE, plan.outcome)
+            assertEquals(1, plan.stoppedAt)
+            val row = plan.steps.single()
+            assertEquals("open", row.action)
+            assertTrue(row.completed)
+            assertFalse(row.skipped)
+            assertFalse(plan.sourceReadDenied)
+            assertEquals(if (after == null) 0 else 1, f.launchCount)
+            assertTrue(f.actions.isEmpty())
+            if (after != null) assertEquals(after, f.main.packageName)
+            assertEquals(after != null, output.sensitiveWriteAcknowledged)
+            assertTrue(f.prompts.any { target in it.appPackages })
+            for (wire in listOf(Json.write(result), Json.write(McpServer.toolResult(output)))) {
+                assertFalse(wire.contains("sensitiveWriteAcknowledged"))
+                assertFalse(wire.contains("sensitive_write_acknowledged"))
+            }
+        }
+    }
+
     @Test fun dispatchExpectationDistinguishesBothWorldsWithTheSameCoreWorkAndPublicResult() {
         for (screen in PhoneScreen.entries) {
             var publicText: String? = null
@@ -273,6 +341,51 @@ class PhoneRuntimeCoreTest {
                 assertFalse(wire.contains("expectMetAtDispatch"))
                 assertFalse(wire.contains("expect_met_at_dispatch"))
             }
+        }
+    }
+
+    @Test fun goneDispatchFactDistinguishesApprovalExpiryWithoutChangingThePublicReceipt() {
+        var publicText: String? = null
+        var publicResult: Map<String, Any?>? = null
+        for ((expired, report) in listOf(false to true, true to true, true to false)) Fixture().use { f ->
+            assertEquals("done", f.run(mapOf("do" to "open", "app" to "sample.app"))["outcome"])
+            f.main.nodes = listOf(button("发送"), button("Draft", 100))
+            f.main.localOcr = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(
+                LocalOcrResult.Line("Draft", 20, 40, 100, 60))),
+                400, 800, VisualBounds(0, 0, 400, 800), ImageGeometry(0, 0, .5f, .5f, 200, 400))
+            assertFalse(f.core.call(PhoneToolCatalog.SCREEN, mapOf("image" to false)).isError)
+            val ordinaryAnswer = f.answer
+            f.answer = { request ->
+                if (expired) {
+                    f.main.nodes = listOf(button("发送"))
+                    f.main.localOcr = null
+                }
+                ordinaryAnswer(request)
+            }
+            f.main.reportDispatchObservation = report
+            f.main.dispatchCapture = { f.main.runtimeBaseline() }
+            f.afterAction = { f.main.nodes = listOf(button("Completed")); f.main.localOcr = null }
+            val readsBefore = f.main.reads
+            val actionsBefore = f.actions.size
+            val confirmationsBefore = f.prompts.size
+            val output = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to "main", "steps" to listOf(
+                tap("发送", "expect" to mapOf("gone" to mapOf("text" to "Draft", "index" to 0))))))
+            val result = checkNotNull(output.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertEquals(if (report) expired else null, result.steps.single().expectMetAtDispatch)
+            val bridge = PhoneOperatorBridge.output(output, PhoneToolCatalog.RUN)
+            assertEquals(if (report) expired else null, bridge["expectMetAtDispatch"])
+            assertEquals(report, bridge.containsKey("expectMetAtDispatch"))
+            assertEquals(1, f.actions.size - actionsBefore)
+            assertEquals(1, f.prompts.size - confirmationsBefore)
+            assertEquals(3, f.main.reads - readsBefore)
+            publicText?.let { assertEquals(it, output.text) }
+            publicResult?.let { assertEquals(it, result.toJson()) }
+            publicText = output.text
+            publicResult = result.toJson()
+            val wire = Json.write(McpServer.toolResult(output))
+            assertFalse(wire.contains("expectMetAtDispatch"))
+            assertFalse(wire.contains("expect_met_at_dispatch"))
         }
     }
 
@@ -1249,6 +1362,95 @@ class PhoneRuntimeCoreTest {
             assertEquals(1, f.main.reads)
             assertTrue((result["message"] as String).contains("opened"))
             assertTrue((result["message"] as String).contains("不会重复启动"))
+        }
+    }
+
+    @Test fun anOrdinaryBoundSystemStartRetainsItsReceipt() = systemStartReceipt(null)
+    @Test fun pausingBeforeTheBoundPostReadRetainsTheSystemReceipt() = systemStartReceipt("before")
+    @Test fun pausingAfterTheBoundPostReadRetainsTheSystemReceipt() = systemStartReceipt("after")
+
+    private fun systemStartReceipt(pause: String?) {
+        Fixture().use { f ->
+            var originalOwner: PhoneTasks.Owner? = null
+            var started = 0
+            var settled = 0
+            var paused = 0
+            fun pauseOwner() {
+                paused++
+                assertTrue(f.tasks.setPausedIfCurrent(checkNotNull(originalOwner), true))
+            }
+            f.afterLaunch = {
+                started++
+                originalOwner = checkNotNull(f.tasks.activeOwner())
+                if (pause == "before") pauseOwner()
+            }
+            f.afterAwaitSettled = {
+                settled++
+                if (pause == "after") pauseOwner()
+            }
+            val output = f.core.call(PhoneToolCatalog.OPEN, mapOf("app" to "sample.app"))
+            val result = checkNotNull(output.nativePlanResult)
+            val diagnostic = output.text + "\n" + Json.write(result.toJson())
+            assertEquals(1, started)
+            assertEquals(1, f.launchCount)
+            assertTrue(f.actions.isEmpty())
+            assertEquals(if (pause == "before") 0 else 1, f.main.reads)
+            assertEquals(0, f.background.reads)
+            assertEquals(0, f.prompts.size)
+            assertEquals(if (pause == "before") 0 else 1, settled)
+            assertEquals(if (pause == null) 0 else 1, paused)
+            assertTrue(f.tasks.isCurrent(checkNotNull(originalOwner)))
+            assertFalse(f.tasks.isStopped())
+            assertEquals(pause != null, f.tasks.isPaused)
+            assertEquals(pause != null, output.isError)
+            assertEquals(if (pause == null) PlanOutcome.DONE else PlanOutcome.STOPPED, result.outcome)
+            assertTrue(diagnostic, output.text.contains("opened"))
+            assertTrue(diagnostic, result.message.orEmpty().contains("opened"))
+        }
+    }
+
+    @Test fun aTypedSystemStartKeepsItsNativeReceiptAndCompactSuccess() = typedSystemStartReceipt(false)
+    @Test fun aTypedSystemStartKeepsItsReceiptWhenThePostReadIsPaused() = typedSystemStartReceipt(true)
+
+    private fun typedSystemStartReceipt(pauseAfterRead: Boolean) {
+        Fixture().use { f ->
+            var originalOwner: PhoneTasks.Owner? = null
+            var started = 0
+            var settled = 0
+            f.afterLaunch = {
+                started++
+                originalOwner = checkNotNull(f.tasks.activeOwner())
+            }
+            f.afterAwaitSettled = {
+                settled++
+                if (pauseAfterRead) assertTrue(f.tasks.setPausedIfCurrent(checkNotNull(originalOwner), true))
+            }
+            val output = f.core.call(PhoneToolCatalog.RUN,
+                mapOf("steps" to listOf(mapOf("do" to "open", "app" to "sample.app"))))
+            val result = checkNotNull(output.nativePlanResult)
+            val diagnostic = output.text + "\n" + Json.write(result.toJson())
+            assertEquals(1, started)
+            assertEquals(1, f.launchCount)
+            assertEquals(1, f.main.reads)
+            assertEquals(0, f.background.reads)
+            assertEquals(1, f.prompts.size)
+            assertEquals(1, settled)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.tasks.isCurrent(checkNotNull(originalOwner)))
+            assertFalse(f.tasks.isStopped())
+            assertEquals(pauseAfterRead, f.tasks.isPaused)
+            assertEquals(pauseAfterRead, output.isError)
+            assertEquals(if (pauseAfterRead) PlanOutcome.STOPPED else PlanOutcome.DONE, result.outcome)
+            assertTrue(result.steps.single().completed)
+            assertTrue(diagnostic, result.message.orEmpty().contains("opened"))
+            if (pauseAfterRead) {
+                assertTrue(diagnostic, output.text.contains("opened"))
+                assertTrue(diagnostic, result.message.orEmpty().contains("用户已暂停本任务"))
+                assertTrue(diagnostic, output.text.contains("用户已暂停本任务"))
+            } else {
+                assertTrue(diagnostic, output.text.startsWith("完成 1 步"))
+                assertFalse(diagnostic, output.text.contains("opened"))
+            }
         }
     }
 

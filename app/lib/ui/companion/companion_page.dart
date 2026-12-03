@@ -348,6 +348,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   CompanionVoiceSource? _ttsSource;
   bool _ttsRanges = false;
   int _ttsSerial = 0;
+  /// The latest voice preparation; only it may set [_ttsReady].
+  int _ttsAttempt = 0;
   String _spokenPrefix = '';
   final Map<String, int> _ttsPending = {};
   // Phone steps of the current reply seen so far, and, while she is on the
@@ -528,6 +530,13 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
     ref.listenManual(companionEffectiveVoiceProvider, (_, settings) {
       if (settings != null) unawaited(_prepareVoice(settings));
     }, fireImmediately: true);
+    // Her DeepSeek voice needs a Host or a phone key; try again when either arrives.
+    ref.listenManual(activeConnectionProvider, (_, connection) {
+      if (connection.value != null) _retryDeepSeekVoice();
+    });
+    ref.listenManual(settingsProvider.select((s) => s.apiKey), (_, key) {
+      if (key.trim().isNotEmpty) _retryDeepSeekVoice();
+    });
     _focus.addListener(_refreshMood);
     _input.addListener(_inputChanged);
     _rooms = ref.read(_openRooms)..add(this);
@@ -1588,10 +1597,18 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
   /// On a call the call reads her words; the room itself stays quiet.
   bool get _voiceOn => _call == null && _ttsReady && (ref.read(companionEffectiveVoiceProvider)?.on ?? false);
 
+  /// Prepares her DeepSeek voice again if it is on but not ready. A voice
+  /// already ready keeps its per-line fallback.
+  void _retryDeepSeekVoice() {
+    if (_ttsReady) return;
+    final voice = ref.read(companionEffectiveVoiceProvider);
+    if (voice != null && voice.on && voice.source == CompanionVoiceSource.deepseek) unawaited(_prepareVoice(voice));
+  }
+
   /// Ready to speak with [settings] (or silent when they are off).
   Future<void> _prepareVoice(CompanionVoiceSettings settings) async {
-    final current = _currentRoom();
-    if (!current()) return;
+    if (!_attachment.isAttached) return;
+    final attempt = ++_ttsAttempt;
     if (!settings.on) {
       _ttsReady = false;
       _hush();
@@ -1607,7 +1624,9 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
       _stage.command('quiet');
     }
     final ready = await preparing;
-    if (current()) _ttsReady = ready;
+    // Only the latest preparation decides. Binding her or another role starts
+    // a new room but changes nothing about whether her voice can speak.
+    if (_attachment.isAttached && attempt == _ttsAttempt) _ttsReady = ready;
   }
 
   /// Reads [text] aloud when her voice is on; false when it isn't (then her
@@ -3525,7 +3544,8 @@ class _CompanionPageState extends ConsumerState<CompanionPage>
             label: l10n.companionMenuVoice,
             onTap: () => run(
               () => unawaited(
-                Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const CompanionVoicePage())),
+                Navigator.of(context)
+                    .push(MaterialPageRoute<void>(builder: (_) => CompanionVoicePage(beforePreview: _hush))),
               ),
             ),
           ),
