@@ -122,6 +122,9 @@ object Proto {
     const val COORDINATE_TARGETS_VERSION = "coordinateTargetsVersion"
     const val COORDINATE_TARGET_INDICES = "coordinateTargetIndices"
     const val COORDINATE_TARGET_BOUNDS = "coordinateTargetBounds"
+    const val COORDINATE_SENSITIVE_INDICES = "coordinateSensitiveIndices"
+    const val COORDINATE_SENSITIVE_BOUNDS = "coordinateSensitiveBounds"
+    const val COORDINATE_SENSITIVE_WORDS = "coordinateSensitiveWords"
     const val BACKGROUND_COORDINATES = "backgroundCoordinates"
     const val COORDINATE_OBSERVATION = "coordinateObservation"
     const val COORDINATE_WIDTH = "coordinateWidth"
@@ -171,6 +174,8 @@ object Proto {
     const val PORTRAIT = "portrait"
     const val KEYBOARD_UP = "keyboardUp"
     const val IMAGE_OMITTED = "imageOmitted"
+    /** Capture produced no usable image; the same observation still has native elements. */
+    const val IMAGE_UNAVAILABLE = "imageUnavailable"
     const val APP_LABEL = "appLabel"
     const val FG_PKG = "foregroundPkg"
     // The app the task opened (request), and where it is when it is not the one on top (reply:

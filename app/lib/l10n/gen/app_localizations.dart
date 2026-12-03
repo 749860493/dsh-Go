@@ -10484,6 +10484,42 @@ abstract class L10n {
   /// **'主机上的 DSH 引擎，带工具和手机操控'**
   String get companionModeFullHint;
 
+  /// No description provided for @companionModelTitle.
+  ///
+  /// In zh, this message translates to:
+  /// **'她的模型'**
+  String get companionModelTitle;
+
+  /// No description provided for @companionModelFullHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'她这个会话的模型，看屏吐槽和整理记忆也跟着用'**
+  String get companionModelFullHint;
+
+  /// No description provided for @companionModelFlash.
+  ///
+  /// In zh, this message translates to:
+  /// **'DeepSeek Flash'**
+  String get companionModelFlash;
+
+  /// No description provided for @companionModelFlashHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'快，也省'**
+  String get companionModelFlashHint;
+
+  /// No description provided for @companionModelPro.
+  ///
+  /// In zh, this message translates to:
+  /// **'DeepSeek V4 Pro'**
+  String get companionModelPro;
+
+  /// No description provided for @companionModelProHint.
+  ///
+  /// In zh, this message translates to:
+  /// **'更聪明，慢一些、贵一些'**
+  String get companionModelProHint;
+
   /// No description provided for @companionLightNoKey.
   ///
   /// In zh, this message translates to:
@@ -18975,8 +19011,14 @@ abstract class L10n {
   /// No description provided for @feelSoundsHint.
   ///
   /// In zh, this message translates to:
-  /// **'发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；手机静音时不响'**
+  /// **'发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；跟随媒体音量，在 App 里按音量键就能调，手机静音或振动时不响'**
   String get feelSoundsHint;
+
+  /// No description provided for @feelSoundsHintIos.
+  ///
+  /// In zh, this message translates to:
+  /// **'发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；跟随铃声音量，静音模式下不响'**
+  String get feelSoundsHintIos;
 
   /// No description provided for @feelLaunchSound.
   ///
@@ -18999,7 +19041,7 @@ abstract class L10n {
   /// No description provided for @searchKwFeelSounds.
   ///
   /// In zh, this message translates to:
-  /// **'声音,音效,提示音,完成提示,静音,sound'**
+  /// **'声音,音效,提示音,完成提示,静音,音量,媒体音量,铃声,sound'**
   String get searchKwFeelSounds;
 
   /// No description provided for @searchKwFeelLaunchSound.

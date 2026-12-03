@@ -222,7 +222,7 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
             }
         }
         return PhoneSkillPlanResolver.resolve(name, params, owner, skillRuns, worker,
-            currentApps = system::currentSkillApps, onPrepared = onPrepared)
+            currentApps = system::currentSkillApps, onStateChange = learnedSkills::publishOutcome, onPrepared = onPrepared)
     }
     private fun learnsSkills() = prefs.getBoolean(K_LEARN_SKILLS, prefs.getBoolean(K_SKILL_PROMPT, true))
     private val learnedSkills = PhoneSkillService(skillRuns, ::learnsSkills, { on ->
@@ -984,10 +984,10 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
         // path (Runtime -> Bridge.stop), so capture the runtime only on the connection worker.
         val epoch = skillRuns.epoch()
         return {
+            val op = call.params["op"]
             val value = try {
                 val runtime = RuntimeController.get(app)
                 val origin = runtime.capturePhoneSkillOrigin()
-                val op = call.params["op"]
                 if (origin == null || skillRuns.epoch() != epoch || !runtime.phoneSkillOriginCurrent(origin) ||
                     !isEnabled() && op != "catalog" && op != "get") throw PhoneSkillProblem("unavailable", "Phone control is unavailable.")
                 val drained = if (call.params["op"] == "finish") {
@@ -1005,7 +1005,11 @@ class PhoneControl private constructor(private val app: Context) : PhoneEnv, Con
                     val result = learnedSkills.engine(call.params, it, epoch, drained)
                     if (op == "catalog") result + ("control" to isEnabled()) else result
                 }.get()
-            } catch (e: Exception) { skillError(e) }
+            } catch (e: Exception) {
+                val error = skillError(e)
+                if (op == "finish" || op == "offer") error + ("draftSkipped" to
+                    if (skillRuns.epoch() != epoch) "epoch" else "error:${error["error"]}") else error
+            }
             McpServer.result(call.id, value)
         }
     }
