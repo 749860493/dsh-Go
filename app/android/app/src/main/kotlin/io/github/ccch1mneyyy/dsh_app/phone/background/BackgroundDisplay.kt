@@ -15,6 +15,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
 import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
 import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
+import io.github.ccch1mneyyy.dsh_app.phone.RuntimePermissionRequest
 import io.github.ccch1mneyyy.dsh_app.phone.VisualScope
 import io.github.ccch1mneyyy.dsh_app.phone.VisualBounds
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ImageGeometry
@@ -454,7 +455,17 @@ class BackgroundDisplay internal constructor(
             isEditable = e.isEditable,
             viewId = e.viewId,
             inputLabel = e.inputLabel,
+            runtimePermission = runtimePermission(elementId),
         )
+    }
+
+    private fun runtimePermission(elementId: Int): RuntimePermissionRequest? {
+        val response = lastRuntimeResponse ?: return null
+        val elements = response.getIntArray(Proto.PERMISSION_ELEMENTS) ?: return null
+        if (elementId !in elements) return null
+        return RuntimePermissionRequest(response.getString(Proto.PERMISSION_PACKAGE) ?: return null,
+            response.getString(Proto.PERMISSION_LABEL) ?: return null,
+            response.getString(Proto.PERMISSION_DESCRIPTION) ?: return null)
     }
 
     internal fun existingReplayTarget(app: PhoneAppIdentity): Boolean = mayUse() &&
@@ -594,6 +605,7 @@ class BackgroundDisplay internal constructor(
             putString(Proto.OWNER, ownerToken)
             putTarget(this, target)
             putOpened(this)
+            if (PhoneRegistry.unlocks().systemPages) putBoolean(Proto.ALLOW_SYSTEM_PAGES, true)
         }
         when (action) {
             is PhoneAction.Tap -> {
@@ -602,6 +614,11 @@ class BackgroundDisplay internal constructor(
                 request.putBoolean(Proto.LOCAL_VISUAL, true)
                 request.putInt(Proto.ELEMENT, action.elementId)
                 request.putBoolean(Proto.LONG, action.long)
+                action.runtimePermission?.takeUnless { action.long }?.let { permission ->
+                    request.putString(Proto.PERMISSION_PACKAGE, permission.packageName)
+                    request.putString(Proto.PERMISSION_LABEL, permission.appLabel)
+                    request.putString(Proto.PERMISSION_DESCRIPTION, permission.description)
+                }
                 fingerprint(action.elementId, request)
             }
             is PhoneAction.Type -> {
@@ -636,9 +653,12 @@ class BackgroundDisplay internal constructor(
             request.getString(Proto.OP), true, request.containsKey(Proto.ELEMENT), request.getBoolean(Proto.SUBMIT))
         if (captureDispatch) request.putBoolean(Proto.CAPTURE_DISPATCH_OBSERVATION, true)
         val response = try {
-            dispatch(allowed) { OwnerScopeProtocol.execute(channel(), ownerToken, request, it) }
+            dispatch({ allowed() && (!request.getBoolean(Proto.ALLOW_SYSTEM_PAGES) || PhoneRegistry.unlocks().systemPages) }) {
+                OwnerScopeProtocol.execute(channel(), ownerToken, request, it)
+            }
         } catch (error: Exception) { clearSnapshot(); throw error }
-            ?: return ActionResult(false, PhoneTasks.STOPPED_MESSAGE)
+            ?: return ActionResult(false, if (request.getBoolean(Proto.ALLOW_SYSTEM_PAGES) && !PhoneRegistry.unlocks().systemPages)
+                "系统页面解锁已关闭，本次请求未发送；请重新查看屏幕。" else PhoneTasks.STOPPED_MESSAGE) // l10n:keep agent result
         BackgroundDispatchObservation.accept(passive, target, response.get(Proto.OK).takeIf { captureDispatch },
             attachment = { response.getBundle(Proto.DISPATCH_OBSERVATION) },
             value = { before, key -> before.get(key) }, frame = ::privateRuntimeFrame)
@@ -678,6 +698,7 @@ class BackgroundDisplay internal constructor(
             deadlineElapsedMs?.let { putLong(Proto.ACTION_DEADLINE_ELAPSED_MS, it) }
             if (after.requested) putInt(Proto.AFTER_LOCAL_VISUAL, 1)
             putString(Proto.OP, Proto.OP_COORDINATE)
+            if (PhoneRegistry.unlocks().systemPages) putBoolean(Proto.ALLOW_SYSTEM_PAGES, true)
             if (collecting.get() != true && runtimeWaits.current()?.request?.onLocalAction != null)
                 putBoolean(Proto.DETAIL, true)
             putString(Proto.OWNER, ownerToken)
@@ -692,12 +713,16 @@ class BackgroundDisplay internal constructor(
             }
         }
         val response = try {
-            dispatch({ allowed() && coordinateEpochCurrent() }) { OwnerScopeProtocol.execute(channel(), ownerToken, request, it) }
+            dispatch({ allowed() && coordinateEpochCurrent() &&
+                (!request.getBoolean(Proto.ALLOW_SYSTEM_PAGES) || PhoneRegistry.unlocks().systemPages) }) {
+                OwnerScopeProtocol.execute(channel(), ownerToken, request, it)
+            }
         } catch (_: Exception) {
             clearSnapshot()
             // The original lane never replays a request after a missing/throwing reply.
             return ActionResult(false, COORDINATE_UNKNOWN)
-        } ?: return ActionResult(false, PhoneTasks.STOPPED_MESSAGE)
+        } ?: return ActionResult(false, if (request.getBoolean(Proto.ALLOW_SYSTEM_PAGES) && !PhoneRegistry.unlocks().systemPages)
+            "系统页面解锁已关闭，本次请求未发送；请重新查看屏幕。" else PhoneTasks.STOPPED_MESSAGE) // l10n:keep agent result
         val result = BackgroundCoordinateImage.Result.parse(image) { response.get(it) }
         if (result == null) { clearSnapshot(); return ActionResult(false, COORDINATE_UNKNOWN) }
         if (!result.ok) {
@@ -919,6 +944,8 @@ class BackgroundDisplay internal constructor(
             overflow = overflow, omittedByHost = decoded.size - elements.size,
             detailed = detailed,
             treeComplete = response.get(Proto.TREE_COMPLETE) as? Boolean) + switched
+        if (response.getBoolean(Proto.PROTECTED_PAGE) && !PhoneRegistry.unlocks().systemPages)
+            text += "\n提示：这是系统权限 / 安全相关页面，DSH 只看不操作；需要的话用 handoff 交给用户。" // l10n:keep agent result
         if (response.getBoolean(Proto.IMAGE_OMITTED)) {
             // l10n:keep agent screen protocol
             text += "\n（本页含敏感输入或控件树未完整读取，已省略截图；可继续使用已脱敏的文字信息）"
@@ -950,7 +977,8 @@ class BackgroundDisplay internal constructor(
         val shownImage = image.takeIf { publishImage }
         return@commitObservation ScreenSnapshot(id, text, appLabel, pkg, secure = false, poorTree = poor,
             image = shownImage, imageMime = if (shownImage == null) null else response.getString("imageMime"),
-            readPackages = setOf(pkg)).also { rememberRuntime(it, response, elements, shownLocal) }
+            readPackages = setOf(pkg), protectedPage = response.getBoolean(Proto.PROTECTED_PAGE))
+            .also { rememberRuntime(it, response, elements, shownLocal) }
     }
 
     private fun runtimeCondition() = collecting.get() != true && runtimeWaits.current()?.request?.condition != null
@@ -1028,7 +1056,7 @@ class BackgroundDisplay internal constructor(
             else buildElements(reply, false)
         val snapshot = ScreenSnapshot("b0", "", reply.getString(Proto.APP_LABEL), target?.packageName,
             secure = reply.getBoolean(Proto.SECURE), poorTree = reply.getBoolean(Proto.POOR),
-            readPackages = setOfNotNull(target?.packageName))
+            readPackages = setOfNotNull(target?.packageName), protectedPage = reply.getBoolean(Proto.PROTECTED_PAGE))
         return runtimeMetadata(snapshot, reply, elements)
     }
 

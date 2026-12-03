@@ -274,6 +274,7 @@ class SafetyGate(
         coordinate: PhoneAction.TapXY? = null,
         screen: PhoneScreen = PhoneScreen.MAIN,
         visual: VisualTarget? = null,
+        protectedPage: Boolean = false,
     ): Verdict {
         val app = labelOf(pkg, appLabel)
         if (kind == WriteKind.KEY) return Verdict.Allow // back / home / recents / shade: always a way out
@@ -282,7 +283,8 @@ class SafetyGate(
         if (pkg == ownPackage && !lifted.ownApp) return Verdict.Refuse(OWN_APP, "own-app")
         if (pkg != null && pkg in p.denyPackages) return Verdict.Refuse(denied(app), "deny-list")
         if (kind == WriteKind.SCROLL) return Verdict.Allow
-        if (SafetyRules.isSystemPackage(pkg) && !lifted.systemPages) {
+        val permission = target?.runtimePermission
+        if ((SafetyRules.isSystemPackage(pkg) || protectedPage) && !lifted.systemPages && permission == null) {
             // l10n:keep agent safety result
             return Verdict.Refuse("系统设置 / 权限 / 安装页（「$app」）只看不动。请 handoff 让用户自己完成。", "system-page")
         }
@@ -290,6 +292,15 @@ class SafetyGate(
         if (secret && !lifted.secretFields) {
             // l10n:keep agent safety result
             return Verdict.Refuse("密码 / 验证码 / 支付框不代填也不代点。请 handoff 让用户输入。", "secret-field")
+        }
+        if (permission != null) checkRead(p, permission.packageName, permission.appLabel)?.let { return it }
+        if (permission != null && !lifted.systemPages) {
+            if (kind != WriteKind.TAP || permission.packageName != tasks.operatingPackage()) {
+                return Verdict.Refuse("这不是当前操作应用的运行时权限请求，DSH 不代点。请交给用户处理。", "system-page") // l10n:keep
+            }
+            val sentence = uiText.get("phone_confirm_runtime_permission", "给「%1\$s」开启这项权限？\n%2\$s",
+                permission.appLabel, permission.description) // l10n:keep test default
+            return confirmationOnce(sentence, permission.packageName, permission.appLabel, "runtime-permission")
         }
         // Everything above is a hard rule (or one the person lifted); everything below only asks.
         val eligibleVisual = kind == WriteKind.TAP_XY && coordinate != null && eligibleCoordinate(coordinate, visual, p)

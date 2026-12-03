@@ -39,4 +39,71 @@ class SafetyGateSystemPagesTest {
         val unlocked = SafetyGate({ PhonePolicies(unlocks = PhoneUnlocks(systemPages = true)) }, tasks, { null })
         assertTrue(unlocked.checkWrite(WriteKind.TAP, target(pkg, "安装"), pkg, null) is SafetyGate.Verdict.Confirm)
     }
+
+
+    @Test fun titleFactsProtectBothMainAndBackgroundWithoutBlockingOrdinaryAppApproval() {
+        val tasks = PhoneTasks().apply { begin(); approve("com.android.settings") }
+        var policy = PhonePolicies(confirmMode = ConfirmMode.ALWAYS)
+        val gate = SafetyGate({ policy }, tasks, { null })
+        for (screen in PhoneScreen.entries) {
+            assertEquals("system-page", (gate.checkWrite(WriteKind.TAP, target("com.android.settings", "开启"),
+                "com.android.settings", "设置", screen = screen, protectedPage = true) as SafetyGate.Verdict.Refuse).rule)
+            assertSame(SafetyGate.Verdict.Allow, gate.checkWrite(WriteKind.TAP, target("com.android.settings", "Wi-Fi"),
+                "com.android.settings", "设置", screen = screen, protectedPage = false))
+        }
+        policy = policy.copy(unlocks = PhoneUnlocks(systemPages = true))
+        assertSame(SafetyGate.Verdict.Allow, gate.checkWrite(WriteKind.TAP, target("com.android.settings", "开启"),
+            "com.android.settings", "设置", protectedPage = true))
+    }
+
+    @Test fun runtimePermissionDoesNotBorrowHistoricalAppApprovals() {
+        val tasks = PhoneTasks().apply { begin(); approve("old.app"); approve("current.app") }
+        val owner = tasks.activeOwner()!!
+        tasks.setAppIfCurrent(owner, "Current", "current.app")
+        tasks.setAppIfCurrent(owner, "Permission controller", "com.android.permissioncontroller")
+        assertEquals("current.app", tasks.operatingPackage())
+        val gate = SafetyGate({ PhonePolicies(confirmMode = ConfirmMode.ALWAYS) }, tasks, { null })
+        fun request(pkg: String) = target("com.android.permissioncontroller", "允许").copy(
+            runtimePermission = RuntimePermissionRequest(pkg, pkg, "Allow $pkg to use location?"))
+        val own = gate.checkWrite(WriteKind.TAP, request("current.app"), "com.android.permissioncontroller", null)
+            as SafetyGate.Verdict.Confirm
+        assertEquals("runtime-permission", own.reason)
+        assertTrue(own.onlyOnce)
+        assertFalse(own.request.allowRound)
+        assertEquals("system-page", (gate.checkWrite(WriteKind.TAP, request("old.app"),
+            "com.android.permissioncontroller", null) as SafetyGate.Verdict.Refuse).rule)
+        assertEquals("system-page", (gate.checkWrite(WriteKind.LONG_TAP, request("current.app"),
+            "com.android.permissioncontroller", null) as SafetyGate.Verdict.Refuse).rule)
+    }
+
+    @Test fun recipientOwnAppAndDenyListRemainIndependentOfSystemUnlock() {
+        val tasks = PhoneTasks().apply { begin() }
+        val gate = SafetyGate({ PhonePolicies(confirmMode = ConfirmMode.ALWAYS,
+            unlocks = PhoneUnlocks(systemPages = true), denyPackages = listOf("blocked.app")) }, tasks, { null })
+        for ((pkg, rule) in listOf(SafetyRules.OWN_PACKAGE to "own-app", "blocked.app" to "deny-list")) {
+            val permission = target("com.android.permissioncontroller", "允许").copy(
+                runtimePermission = RuntimePermissionRequest(pkg, "Example", "Allow Example to use location?"))
+            assertEquals(rule, (gate.checkWrite(WriteKind.TAP, permission, "com.android.permissioncontroller", null)
+                as SafetyGate.Verdict.Refuse).rule)
+        }
+    }
+
+    @Test fun operatingPackageEndsWithItsTaskAndAnOldOwnerCannotReplaceIt() {
+        var now = 0L
+        val tasks = PhoneTasks(clock = { now })
+        tasks.begin()
+        val owner = tasks.activeOwner()!!
+        assertTrue(tasks.setAppIfCurrent(owner, "Same label", "one.app"))
+        assertTrue(tasks.setAppIfCurrent(owner, "Same label", "two.app"))
+        assertEquals("two.app", tasks.operatingPackage())
+        tasks.endTask()
+        assertNull(tasks.operatingPackage())
+        tasks.begin()
+        assertFalse(tasks.setAppIfCurrent(owner, "Old", "one.app"))
+        assertNull(tasks.operatingPackage())
+        assertTrue(tasks.setAppIfCurrent(tasks.activeOwner()!!, "New", "three.app"))
+        now += tasks.idleMs + 1
+        tasks.begin()
+        assertNull(tasks.operatingPackage())
+    }
 }

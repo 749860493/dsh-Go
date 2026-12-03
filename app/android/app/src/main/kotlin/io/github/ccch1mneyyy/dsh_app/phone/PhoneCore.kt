@@ -1570,7 +1570,7 @@ class PhoneCore(
                 decision = "refused:${refused.rule}") // l10n:keep test default
         }
         call.backgroundOpenConfirmed = res.backgroundOpenConfirmed
-        if (!current(owner) || !tasks.setAppIfCurrent(owner, app.label)) return stoppedOut("open")
+        if (!current(owner) || !tasks.setAppIfCurrent(owner, app.label, app.packageName.takeIf { res.ok })) return stoppedOut("open")
         if (!current(owner)) return stoppedOut("open")
         return Out(res.message, error = !res.ok, screen = res.screen?.let { returnedScreen(driver, it, owner) }, app = app.label,
             summary = ui.get("phone_log_open_background", "后台屏打开 %1\$s", app.packageName), decision = if (res.ok) decision else if (deadline?.wasCancelled() == true) "stopped"
@@ -1581,7 +1581,7 @@ class PhoneCore(
     /** The handler is a dispatch fact. Only the following read describes the actual foreground UI. */
     private fun afterSystem(owner: PhoneTasks.Owner, scope: SerialWorker.Scope, r: SysResult, summary: String): Out {
         if (!current(owner)) return stoppedAfterSystem(r, summary)
-        if (r.ok && !tasks.setAppIfCurrent(owner, r.appLabel)) return stoppedAfterSystem(r, summary)
+        if (r.ok && !tasks.setAppIfCurrent(owner, r.appLabel, (r.target as? SystemTarget.Known)?.app?.packageName)) return stoppedAfterSystem(r, summary)
         var reviewNote = ""
         if (r.requiresReview) {
             skillTrace.markIncomplete(owner)
@@ -1902,7 +1902,7 @@ class PhoneCore(
         if (!current(owner)) return stoppedOut(summary)
         val snap = driver.observe(detail = a.bool("detail") == true, image = a.strictBool("image") == true,
             automaticImage = !a.provided("image"))
-        if (!current(owner) || !tasks.setAppIfCurrent(owner, snap.appLabel)) return stoppedOut(summary)
+        if (!current(owner) || !tasks.setAppIfCurrent(owner, snap.appLabel, snap.packageName)) return stoppedOut(summary)
         val shown = returnedScreen(driver, snap, owner)
         val refused = shown !== snap
         return Out(
@@ -2045,7 +2045,8 @@ class PhoneCore(
                 return Out("原焦点不是可用的普通输入框，未输入。密码、验证码及支付框请用户填写。", // l10n:keep agent focus result
                     error = true, app = app, summary = summary, decision = "refused:secret-field")
             fun verdict() = safety.checkWrite(WriteKind.TYPE, target, pkg, target.appLabel,
-                typed = text, submit = false, screen = which)
+                typed = text, submit = false, screen = which,
+                protectedPage = driver.runtimeFrame(sid)?.snapshot?.protectedPage == true)
             (verdict() as? SafetyGate.Verdict.Refuse)?.let {
                 return Out(it.message, error = true, app = app, summary = summary, decision = "refused:${it.rule}")
             }
@@ -2070,7 +2071,7 @@ class PhoneCore(
                     summary = summary, decision = "refused:${it.rule}") }
                 return stoppedOut(summary)
             }
-            if (!tasks.setAppIfCurrent(owner, app)) return stoppedOut(summary)
+            if (!tasks.setAppIfCurrent(owner, app, pkg)) return stoppedOut(summary)
             // Selection insertion has no verified Phase1 action/parameter witness.
             skillTrace.markIncomplete(owner)
             val result = plan.perform(text, ::allowed)
@@ -2192,9 +2193,11 @@ class PhoneCore(
         val pkg = target?.packageName ?: driver.foregroundPackage()
         val appLabel = target?.appLabel
         val app = appLabel ?: pkg
-        fun writeVerdict() = safety.checkWrite(kind, target, pkg, appLabel, typed, submit, point, action as? PhoneAction.TapXY, which, visual)
+        fun writeVerdict() = safety.checkWrite(kind, target, pkg, appLabel, typed, submit, point, action as? PhoneAction.TapXY, which, visual,
+            protectedPage = driver.runtimeFrame(sid)?.snapshot?.protectedPage == true)
         val verdict = writeVerdict()
         var ordinaryConfirmed = verdict is SafetyGate.Verdict.Confirm
+        val permissionConfirmed = verdict is SafetyGate.Verdict.Confirm && verdict.reason == "runtime-permission"
         var decision = when (val r = safety.resolve(verdict, scope, owner)) {
             is SafetyGate.Result.No -> return Out(r.message, error = true, app = app, summary = summary, decision = r.decision)
             is SafetyGate.Result.Go -> r.decision
@@ -2227,7 +2230,8 @@ class PhoneCore(
             }
             val refusal = when (val latest = writeVerdict()) {
                 is SafetyGate.Verdict.Refuse -> SafetyGate.Result.No(latest.message, "refused:${latest.rule}")
-                is SafetyGate.Verdict.Confirm -> if (ordinaryConfirmed) null else SafetyGate.Result.No(
+                is SafetyGate.Verdict.Confirm -> if (ordinaryConfirmed &&
+                    (latest.reason != "runtime-permission" || permissionConfirmed)) null else SafetyGate.Result.No(
                     "手机操作策略已变化，本次原授权不足。请重新观察并征得用户确认，不要自动重试。", "refused:policy-changed") // l10n:keep agent safety result
                 SafetyGate.Verdict.Allow -> null
             }
@@ -2239,7 +2243,7 @@ class PhoneCore(
             return Out(refusal.message, error = true, app = app, summary = summary, decision = refusal.decision)
         }
         if (!tasks.isCurrent(owner) || Thread.currentThread().isInterrupted) return stoppedOut(summary)
-        if (!tasks.setAppIfCurrent(owner, appLabel ?: pkg)) return stoppedOut(summary)
+        if (!tasks.setAppIfCurrent(owner, appLabel ?: pkg, pkg)) return stoppedOut(summary)
         say(owner, ui.get("phone_acting", "DSH 正在操作 · %1\$s", statusLine(kind, target, if (secret) SafetyRules.MASK else typed))) // l10n:keep test default
         if (!current(owner)) return stoppedOut(summary)
         fun actionSourcesAllowed(sources: Set<String>): Boolean {
@@ -2251,10 +2255,12 @@ class PhoneCore(
             if (policyFailure.get() == null) acknowledgementSources.updateAndGet { it + packages }
             return policyFailure.get() == null
         }
+        val dispatchedAction = if (permissionConfirmed && action is PhoneAction.Tap)
+            action.copy(runtimePermission = target?.runtimePermission) else action
         val ticket = skillTrace.beginAction(owner, action, target, pkg)
         val res = traceResult(ticket) {
             val result = if (deadline?.allowed() == false) dispatchRefusal(deadline, summary)
-                else driver.perform(action, { deadline?.reached?.get() != true && deadline?.cancelled?.get() != true && policyAllowed() && deadline?.allowed() != false }, null, ::actionSourcesAllowed)
+                else driver.perform(dispatchedAction, { deadline?.reached?.get() != true && deadline?.cancelled?.get() != true && policyAllowed() && deadline?.allowed() != false }, null, ::actionSourcesAllowed)
             policyFailure.get()?.let {
                 // A later gate (e.g. submit after text entry) can refuse after a prior side effect.
                 result.copy(ok = false, staleSnapshot = false,

@@ -1,6 +1,7 @@
 package io.github.ccch1mneyyy.dsh_app.phone
 
 import java.util.concurrent.CopyOnWriteArrayList
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.ProtectedPages
 
 /**
  * The current phone task: roughly one DSH turn. It starts with the first phone tool call,
@@ -70,6 +71,7 @@ class PhoneTasks(
     private val visualGrants = mutableMapOf<PhoneScreen, VisualScope>()
     private val notified = HashSet<String>()
     private var app: String? = null
+    private var operatedPackage: String? = null
     private var paused = false
     private val interjections = ArrayList<String>()
     private var inFlight = 0
@@ -474,11 +476,16 @@ class PhoneTasks(
         fire()
     }
 
+    /** Current native app context; a permission-controller window never replaces its recipient. */
+    internal fun operatingPackage(): String? = synchronized(lock) { operatedPackage.takeIf { active } }
+
     /** A completed system start must not rename a replacement task. Notify outside [lock]. */
-    fun setAppIfCurrent(owner: Owner, label: String?): Boolean {
+    fun setAppIfCurrent(owner: Owner, label: String?, packageName: String? = null): Boolean {
         var changed = false
         synchronized(lock) {
             if (!owner.active || !currentLocked(owner)) return false
+            if (packageName != null && !ProtectedPages.isPermissionController(packageName))
+                operatedPackage = packageName
             if (label != null && app != label) { app = label; changed = true }
         }
         if (changed) fire()
@@ -534,6 +541,7 @@ class PhoneTasks(
         notified.clear()
         interjections.clear()
         app = null
+        operatedPackage = null
         paused = false
     }
 

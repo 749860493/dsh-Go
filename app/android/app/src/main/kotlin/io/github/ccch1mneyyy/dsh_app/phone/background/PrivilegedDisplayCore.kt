@@ -21,6 +21,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.ImageGeometry
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ImageObservation
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.VisualFrame
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenFormat
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.ProtectedPages
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -49,6 +50,7 @@ import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
 import io.github.ccch1mneyyy.dsh_app.phone.SensitiveWords
+import io.github.ccch1mneyyy.dsh_app.phone.RuntimePermissionRequest
 import io.github.ccch1mneyyy.dsh_app.phone.VisualBounds
 import io.github.ccch1mneyyy.dsh_app.phone.VisualNode
 import io.github.ccch1mneyyy.dsh_app.phone.VisualTargets
@@ -1085,6 +1087,13 @@ class PrivilegedDisplayCore internal constructor(
         // A read must report its failure; observation after an already-dispatched write
         // must not turn that write into a failed action that a caller might replay.
         val tree = if (requireTree) treeResult.getOrThrow() else treeResult.getOrNull()
+        response.putBoolean(Proto.PROTECTED_PAGE, tree?.protectedPage == true)
+        tree?.runtimePermission?.let { permission ->
+            response.putString(Proto.PERMISSION_PACKAGE, permission.packageName)
+            response.putString(Proto.PERMISSION_LABEL, permission.appLabel)
+            response.putString(Proto.PERMISSION_DESCRIPTION, permission.description)
+            response.putIntArray(Proto.PERMISSION_ELEMENTS, tree.permissionElements.toIntArray())
+        }
         if (captureResult.isSuccess && shot == null) {
             if (requireTree) throw Fault("frameNotReady")
             // The action already happened. Never make the caller replay it for an absent frame.
@@ -1498,7 +1507,7 @@ class PrivilegedDisplayCore internal constructor(
 
     private class TreeRead(val targetId: Int = 0, val inspectVisual: Boolean = false,
                            val targetEvidence: SelfCheckTargetEvidence? = null, coordinates: Boolean = false,
-                           val captureSources: Boolean = false) {
+                           val captureSources: Boolean = false, val packageName: String? = null) {
         val coordinateDigest: MessageDigest? = if (coordinates) MessageDigest.getInstance("SHA-256") else null
         val coordinateNodes: ArrayList<VisualNode>? = if (coordinates) ArrayList() else null
         val coordinateElementIds = HashMap<Int, Int>()
@@ -1512,6 +1521,11 @@ class PrivilegedDisplayCore internal constructor(
         }
         var visualWindow: BackgroundVisualObservation.Window? = null
         var hasSensitive = false
+        val titleTexts = ArrayList<String>()
+        var protectedPage = false
+        val permissionMessages = ArrayList<String>()
+        val permissionElements = ArrayList<Int>()
+        var runtimePermission: RuntimePermissionRequest? = null
         val elements = ArrayList<BgNode>()
         var visited = 0
         var complete = true
@@ -1579,7 +1593,7 @@ class PrivilegedDisplayCore internal constructor(
             for (window in windows) roots.add(window.root)
             val selected = BackgroundTree.selectApplicationWindow(roots.map { it?.packageName?.toString() }, pkg)
                 ?: throw Fault(if (roots.firstOrNull() != null) "displayTargetChanged" else "treeUnavailable")
-            val tree = TreeRead(targetId, inspectVisual, targetEvidence, coordinates, captureSources)
+            val tree = TreeRead(targetId, inspectVisual, targetEvidence, coordinates, captureSources, pkg)
             if (targetEvidence != null) tree.targetWindowId = windows[selected.index].id
             if (displayWindows.size == 1 && windows.size == 1) {
                 val window = windows[selected.index]
@@ -1591,6 +1605,13 @@ class PrivilegedDisplayCore internal constructor(
             if (!scanOtherWindows && roots.size > 1) tree.complete = false
             try {
                 walk(roots[selected.index]!!, tree, 0, 600, navigation = navigation)
+                tree.protectedPage = ProtectedPages.isProtected(pkg,
+                    listOfNotNull(windows[selected.index].title?.toString()) + tree.titleTexts)
+                if (ProtectedPages.isPermissionController(pkg)) {
+                    val labels = roots.mapNotNull { it?.packageName?.toString() }.distinct()
+                        .mapNotNull { app -> runCatching { appLabel(app) }.getOrNull()?.let { app to it } }.toMap()
+                    tree.runtimePermission = ProtectedPages.runtimePermission(pkg, tree.permissionMessages.singleOrNull(), labels)
+                }
                 assignRegions(tree.elements)
                 if (scanOtherWindows) for (index in selected.scanOrder.drop(1)) {
                     try {
@@ -1618,10 +1639,19 @@ class PrivilegedDisplayCore internal constructor(
     }
 
     private fun walk(node: AccessibilityNodeInfo?, tree: TreeRead, indent: Int, budget: Int, emitElements: Boolean = true, parentIndex: Int = -1,
-                     navigation: NavigationRead? = null, navigationParent: Int = -1) {
+                     navigation: NavigationRead? = null, navigationParent: Int = -1, inScroll: Boolean = false, inControl: Boolean = false) {
         if (node == null) { tree.complete = false; return }
         if (tree.visited >= budget) { tree.complete = false; return }
         tree.visited++
+        val control = inControl || node.isClickable || node.isLongClickable || node.isCheckable || node.isEditable
+        if (emitElements && node.isVisibleToUser && ProtectedPages.isPermissionController(tree.packageName) &&
+            node.viewIdResourceName == "${tree.packageName}:id/permission_message")
+            node.text?.toString()?.trim()?.takeIf { it.isNotEmpty() }?.let(tree.permissionMessages::add)
+        if (emitElements && tree.packageName in ProtectedPages.settingsPackages && node.isVisibleToUser && tree.titleTexts.size < 8) {
+            val centerY = Rect().also { node.getBoundsInScreen(it) }.centerY()
+            ProtectedPages.titleText((node.text ?: node.contentDescription)?.toString(), node.isEditable,
+                node.isHeading, centerY, height, inScroll, control)?.let(tree.titleTexts::add)
+        }
         if (navigation != null) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
             val refreshed = node.refresh()
@@ -1682,6 +1712,9 @@ class PrivilegedDisplayCore internal constructor(
             if (emit && node.isVisibleToUser) {
                 val rect = Rect().also { node.getBoundsInScreen(it) }
                 tree.elements.add(toElement(node, text, rect, indent, tree.captureSources))
+                if (node.isEnabled && !node.isEditable &&
+                    ProtectedPages.isRuntimePermissionButton(tree.packageName, node.viewIdResourceName))
+                    tree.permissionElements += tree.elements.size
                 if (coordinateIndex >= 0) tree.coordinateElementIds[coordinateIndex] = tree.elements.size
                 // Retain the exact node assigned this screen id, not whichever editor has focus.
                 if (tree.elements.size == tree.targetId) tree.target = AccessibilityNodeInfo.obtain(node)
@@ -1691,7 +1724,7 @@ class PrivilegedDisplayCore internal constructor(
         for (i in 0 until node.childCount) {
             if (tree.visited >= budget) { tree.complete = false; break }
             val child = node.getChild(i)
-            try { walk(child, tree, childIndent, budget, emitElements, coordinateIndex, navigation, navigationIndex) } finally { child?.recycle() }
+            try { walk(child, tree, childIndent, budget, emitElements, coordinateIndex, navigation, navigationIndex, inScroll || node.isScrollable, control) } finally { child?.recycle() }
         }
     }
 
@@ -1800,6 +1833,14 @@ class PrivilegedDisplayCore internal constructor(
         var captured: TreeRead? = null
         val e = if (target == null) {
             val tree = readTree(displayId(), pkg, captureSources = onRead != null).also { if (onRead != null) captured = it }
+            val permission = request.getString(Proto.PERMISSION_PACKAGE)?.let { recipient ->
+                RuntimePermissionRequest(recipient, request.getString(Proto.PERMISSION_LABEL) ?: throw Fault("invalidArguments"),
+                    request.getString(Proto.PERMISSION_DESCRIPTION) ?: throw Fault("invalidArguments"))
+            }
+            if (permission != null && (request.getString(Proto.OP) != Proto.OP_TAP || request.getBoolean(Proto.LONG) || index !in tree.permissionElements ||
+                    permission != tree.runtimePermission)) throw Fault("staleSnapshot")
+            if (request.getString(Proto.OP) != Proto.OP_SCROLL && tree.protectedPage &&
+                !request.getBoolean(Proto.ALLOW_SYSTEM_PAGES) && permission == null) throw Fault("systemPageProtected")
             val fresh = tree.elements.getOrNull(index - 1) ?: throw Fault("elementMissing")
             if (request.containsKey(Proto.LOCAL_DISMISS) &&
                 !BackgroundLocalDismiss.freshTargetSafe(tree.complete, fresh.flags, fresh.states,
@@ -1850,6 +1891,7 @@ class PrivilegedDisplayCore internal constructor(
         if (!action.fits(width, height) || !observed.image.isFresh(SystemClock.uptimeMillis())) throw Fault("staleSnapshot")
         requireShown(pkg, uid)
         val tree = readTree(displayId(), pkg, scanOtherWindows = true, inspectVisual = true, coordinates = true)
+        if (tree.protectedPage && !request.getBoolean(Proto.ALLOW_SYSTEM_PAGES)) throw Fault("systemPageProtected")
         // The scope is the app the observation was taken from; another app on top fails its match below.
         val scope = coordinateScope(shownApp()?.identity) ?: throw Fault("foregroundChanged", foregroundPackage())
         if (!tree.complete || tree.hasSecrets || tree.hasSensitive ||
@@ -2058,9 +2100,11 @@ class PrivilegedDisplayCore internal constructor(
         val vd = display ?: throw Fault("displayMissing")
         withTreeConnection(vd.display, pkg, "textConnectionUnavailable") { automation ->
             var captured: TreeRead? = null
-            val node = readTree(automation, vd.display.displayId, pkg, index, captureSources = onRead != null).also { if (onRead != null) captured = it }
-                .target ?: throw Fault("elementMissing")
+            val tree = readTree(automation, vd.display.displayId, pkg, index, captureSources = onRead != null)
+                .also { if (onRead != null) captured = it }
+            val node = tree.target ?: throw Fault("elementMissing")
             try {
+                if (tree.protectedPage && !request.getBoolean(Proto.ALLOW_SYSTEM_PAGES)) throw Fault("systemPageProtected")
                 if (!node.refresh()) throw Fault("textTargetChanged")
                 val current = toElement(node, bestText(node), Rect(), 0)
                 val expectRole = request.getString(Proto.EXPECT_ROLE)

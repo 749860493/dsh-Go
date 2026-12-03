@@ -50,6 +50,12 @@ object Proto {
 
     /** `text` only: the person allowed password / code inputs (absent, as from an older app: no). */
     const val ALLOW_SECRET = "allowSecret"
+    const val ALLOW_SYSTEM_PAGES = "allowSystemPages"
+    const val PROTECTED_PAGE = "protectedPage"
+    const val PERMISSION_PACKAGE = "permissionPackage"
+    const val PERMISSION_LABEL = "permissionLabel"
+    const val PERMISSION_DESCRIPTION = "permissionDescription"
+    const val PERMISSION_ELEMENTS = "permissionElements"
     const val LONG = "long"
     const val DIR = "dir"
     const val WANT_IMAGE = "image"
@@ -305,6 +311,7 @@ object Reasons {
         "textTargetChanged" -> "后台屏输入框或焦点已改变，未继续输入"
         // l10n:keep privileged protocol
         "textRequiresManual" -> "此输入框需要用户手动输入"
+        "systemPageProtected" -> "这是系统权限 / 安全相关页面，DSH 只看不操作；请交给用户处理" // l10n:keep agent result
         // l10n:keep privileged protocol
         "textReadbackMismatch" -> "文字已提交，但输入框内容与预期不一致"
         // l10n:keep privileged protocol

@@ -25,9 +25,10 @@ internal data class BackgroundCoordinateRequest(
                 value(Proto.BACKGROUND_COORDINATES) != 1) return null
             val gesture = value(Proto.GESTURE) as? String ?: return null
             if (gesture !in setOf("tap", "long", "swipe") || !keys.containsAll(common) ||
-                keys.any { it !in common && it != Proto.AFTER_LOCAL_VISUAL && it != Proto.DETAIL &&
+                keys.any { it !in common && it != Proto.AFTER_LOCAL_VISUAL && it != Proto.DETAIL && it != Proto.ALLOW_SYSTEM_PAGES &&
                     (gesture != "swipe" || it !in swipe) }) return null
             if (Proto.DETAIL in keys && value(Proto.DETAIL) !is Boolean) return null
+            if (Proto.ALLOW_SYSTEM_PAGES in keys && value(Proto.ALLOW_SYSTEM_PAGES) !is Boolean) return null
             if (!BackgroundAfterVisual.validRequest(Proto.OP_COORDINATE, Proto.AFTER_LOCAL_VISUAL in keys,
                     value(Proto.AFTER_LOCAL_VISUAL))) return null
             val nonce = (value(Proto.COORDINATE_OBSERVATION) as? String)?.takeIf { it.isNotEmpty() && it.length <= 128 } ?: return null

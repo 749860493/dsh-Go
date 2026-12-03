@@ -56,6 +56,8 @@ data class ScreenSnapshot(
     internal val focus: FocusObservation? = null,
     /** Known packages in the image capture scope; independent of text and not pixel attestation. */
     internal val imageReadPackages: Set<String> = emptySet(),
+    /** Native sensitive settings/title fact from this observation, independent of screenshot privacy. */
+    internal val protectedPage: Boolean = false,
 )
 
 /** What an element looks like to the safety rules, resolved from a snapshot id + element id. */
@@ -83,12 +85,19 @@ data class TargetInfo(
     val inputLabel: String? = null,
     /** Same-observation OCR hit point in screenshot pixels; uses the existing coordinate path. */
     internal val coordinate: Pair<Int, Int>? = null,
+    /** Native permission-controller request at this element, never supplied by a tool argument. */
+    internal val runtimePermission: RuntimePermissionRequest? = null,
 )
+
+/** Recipient and original permission message from the same native controller window. */
+data class RuntimePermissionRequest(val packageName: String, val appLabel: String, val description: String)
 
 sealed interface PhoneAction {
     val screenId: String
 
-    data class Tap(override val screenId: String, val elementId: Int, val long: Boolean = false) : PhoneAction
+    data class Tap(override val screenId: String, val elementId: Int, val long: Boolean = false,
+                   /** The runtime-permission card was accepted; the driver rechecks this exact native request. */
+                   internal val runtimePermission: RuntimePermissionRequest? = null) : PhoneAction
 
     data class Type(
         override val screenId: String,

@@ -47,7 +47,7 @@ class PhonePlanApprovalTest {
         f.tasks.approve("approved.app")
         f.policies = f.policies.copy(alwaysAllowEnabled = true, alwaysAllowPackages = listOf("always.app"))
         val apps = listOf("approved.app", "always.app", "com.tencent.mm", "com.icbc",
-            "com.android.settings", SafetyRules.OWN_PACKAGE).associateWith { it }
+            "com.android.packageinstaller", SafetyRules.OWN_PACKAGE).associateWith { it }
         assertSame(SafetyGate.Verdict.Allow, f.safety.checkPlanApps(apps))
         assertTrue(f.prompts.isEmpty())
         assertTrue(f.write("com.tencent.mm") is SafetyGate.Verdict.Confirm)

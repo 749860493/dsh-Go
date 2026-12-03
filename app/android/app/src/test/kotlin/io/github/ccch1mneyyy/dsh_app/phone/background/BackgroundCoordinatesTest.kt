@@ -20,6 +20,13 @@ class BackgroundCoordinatesTest {
         Proto.GESTURE to gesture, Proto.X to 0, Proto.Y to 47)
     private fun parse(fields: Map<String, Any?>) = BackgroundCoordinateRequest.parse(fields.keys, fields::get)
 
+    @Test fun existingSystemPageUnlockIsAnOptionalBooleanOnly() {
+        assertNotNull(parse(request() + (Proto.ALLOW_SYSTEM_PAGES to true)))
+        assertNotNull(parse(request() + (Proto.ALLOW_SYSTEM_PAGES to false)))
+        for (bad in listOf<Any?>(null, 1, "true"))
+            assertNull(parse(request() + (Proto.ALLOW_SYSTEM_PAGES to bad)))
+    }
+
     @Test fun fixedGrammarRejectsExtraFieldsWrongTypesAndGestureOnlyArguments() {
         assertNotNull(parse(request()))
         assertNotNull(parse(request("long")))

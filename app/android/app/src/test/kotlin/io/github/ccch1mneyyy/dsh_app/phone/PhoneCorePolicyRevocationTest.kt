@@ -124,7 +124,7 @@ class PhoneCorePolicyRevocationTest {
     @Test fun newHardRefusalsAfterConfirmationCannotUseTheOldUnlock() {
         val cases = listOf(
             Triple(SafetyRules.OWN_PACKAGE, false, PhoneUnlocks(ownApp = true)),
-            Triple("com.android.settings", false, PhoneUnlocks(systemPages = true)),
+            Triple("com.android.packageinstaller", false, PhoneUnlocks(systemPages = true)),
             Triple("example.app", true, PhoneUnlocks(secretFields = true)),
         )
         for ((pkg, secret, unlocks) in cases) {
