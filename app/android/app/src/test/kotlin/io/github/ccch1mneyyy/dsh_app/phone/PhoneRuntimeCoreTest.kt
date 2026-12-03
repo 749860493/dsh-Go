@@ -1448,13 +1448,14 @@ class PhoneRuntimeCoreTest {
             val result = checkNotNull(f.lastOutput!!.nativePlanResult)
             assertEquals(PlanOutcome.DONE, result.outcome)
             assertEquals(2, result.steps.size)
-            assertEquals(revoke, result.steps.first().inputLabelSources.isEmpty())
-            assertTrue(result.steps.first().clippedSources.isEmpty())
-            assertTrue("the tap only observed sample.app", result.steps.last().clippedSources.isNotEmpty())
             assertEquals(2, f.actions.size)
             assertEquals(5, f.main.reads)
             assertEquals(0, f.background.reads)
             assertEquals(1034L, f.time.get())
+            println("labelSourceCleanup revoke=$revoke actions=${f.actions.size} reads=${f.main.reads} elapsedMs=${f.time.get() - 1000}")
+            assertEquals(revoke, result.steps.first().inputLabelSources.isEmpty())
+            assertTrue(result.steps.first().clippedSources.isEmpty())
+            assertTrue("the tap only observed sample.app; label source revoked=$revoke", result.steps.last().clippedSources.isNotEmpty())
             assertFalse(Json.write(result.toJson()).contains("clippedSources"))
         }
     }
