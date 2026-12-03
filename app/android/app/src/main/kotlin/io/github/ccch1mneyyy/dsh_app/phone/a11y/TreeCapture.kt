@@ -122,10 +122,14 @@ internal object TreeCapture {
                     }
                     AccessibilityWindowInfo.TYPE_ACCESSIBILITY_OVERLAY -> {
                         val root = w.root
-                        try { if (root != null) st.visitedNodes++; refreshTyped(root, st); if (root?.packageName?.toString() != ownPackage) complete = false }
+                        try {
+                            if (root != null) st.visitedNodes++
+                            refreshTyped(root, st)
+                            if (root?.packageName?.toString() != ownPackage) { complete = false; occlusions += box }
+                        }
                         finally { root?.let(::release) }
                     }
-                    else -> complete = false // IME, divider, magnifier or unknown overlay.
+                    else -> { complete = false; occlusions += box } // IME, divider, magnifier or unknown overlay.
                 }
             }
             Triple(apps.singleOrNull(), complete && apps.size == 1, occlusions.toList())

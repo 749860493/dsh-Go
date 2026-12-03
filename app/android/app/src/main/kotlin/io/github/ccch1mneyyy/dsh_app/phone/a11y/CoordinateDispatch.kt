@@ -11,6 +11,7 @@ internal class CoordinateDispatch(
     private val current: () -> Boolean,
     private val admission: ((() -> Boolean) -> Boolean),
     private val deadline: ActionDeadline? = null,
+    private val revalidate: () -> Boolean = { true },
     private val dispatch: () -> Boolean,
 ) : Runnable {
     private enum class Phase { QUEUED, CLAIMED, CANCELLED, FINISHED }
@@ -20,6 +21,10 @@ internal class CoordinateDispatch(
     @Volatile private var sent = false
 
     override fun run() {
+        // A window event may require a fresh local tree. Never do that IO under Tasks/ticket locks.
+        if (synchronized(lock) { phase != Phase.QUEUED || caller.isInterrupted }) { cancelQueued(); return }
+        val ready = try { revalidate() } catch (_: Throwable) { false }
+        if (!ready) { cancelQueued(); return }
         // admission owns the original Tasks lock; claim only reads memory and owns this ticket.
         val claimed = try { admission {
             synchronized(lock) {

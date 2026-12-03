@@ -100,4 +100,27 @@ class ScreenCoordinateReuseTest {
             ScreenFormat.observationKeys(windows))
         assertFalse(rotated.reusableCoordinates(before, 200, 200))
     }
+
+    @Test fun localChecksRemoveOnlyTheUnrelatedRefusalsInAFixedTenCaseSet() {
+        val main = window(listOf(target()))
+        val before = observation(listOf(main))
+        val empty = screen(emptyList(), unavailable = true)
+        val farPopup = window(emptyList(), id = 2, bounds = Box(0, 600, 400, 700))
+        val nearPopup = window(emptyList(), id = 2, bounds = targetBox)
+        val cases = listOf(
+            before to observation(listOf(main)),
+            before to screen(listOf(target(), UiNode(text = "09:01", bounds = Box(0, 600, 400, 650)))),
+            before to observation(listOf(main), keyboard = true, occlusions = listOf(Box(0, 500, 400, 800))),
+            before to observation(listOf(farPopup, main)),
+            empty to screen(emptyList(), unavailable = true),
+            before to screen(listOf(target("发送"))),
+            before to observation(listOf(nearPopup, main)),
+            before to observation(listOf(window(listOf(target()), pkg = "another.app")), pkg = "another.app"),
+            before to screen(listOf(target(), UiNode(password = true, editable = true, bounds = Box(160, 240, 240, 280)))),
+            before to ScreenObservation("example.app", listOf(main), Box(0, 0, 800, 400), false, false, false,
+                ScreenFormat.observationKeys(listOf(main))),
+        )
+        assertEquals(1, cases.count { (old, current) -> current.reusableCoordinates(old) })
+        assertEquals(5, cases.count { (old, current) -> current.reusableCoordinates(old, 200, 200) })
+    }
 }

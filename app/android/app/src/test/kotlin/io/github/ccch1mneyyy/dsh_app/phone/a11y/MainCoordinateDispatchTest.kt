@@ -1,0 +1,161 @@
+package io.github.ccch1mneyyy.dsh_app.phone.a11y
+
+import io.github.ccch1mneyyy.dsh_app.phone.ActionDeadline
+import io.github.ccch1mneyyy.dsh_app.phone.PhoneTasks
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+class MainCoordinateDispatchTest {
+    private val frame = Box(0, 0, 400, 800)
+    private fun observation(label: String = "Continue", pkg: String = "example.app", empty: Boolean = false) : ScreenObservation {
+        val nodes = if (empty) emptyList() else listOf(UiNode(text = label, clickable = true, bounds = Box(160, 180, 240, 220)))
+        val windows = listOf(UiWindow(1, WindowKind.APP, pkg, null, frame, UiNode(bounds = frame, children = nodes)))
+        return ScreenObservation(pkg, windows, frame, false, empty, false, ScreenFormat.observationKeys(windows))
+    }
+
+    private class Run(val state: MainVisualState = MainVisualState(Any())) {
+        var scope = state.observed(1, "example.app")
+        var revision = state.transitions()
+        var reads = 0
+        var writes = 0
+        val tasks = PhoneTasks()
+        val owner = (tasks.begin() as PhoneTasks.Begin.Go).owner
+
+        fun ticket(deadline: ActionDeadline? = null, check: () -> Boolean): CoordinateDispatch =
+            CoordinateDispatch(Thread.currentThread(), { state.isCurrent(scope, revision) }, { claim ->
+                var accepted = false
+                tasks.runIfCurrent(owner) { accepted = claim() }
+                accepted
+            }, deadline, revalidate = {
+                val checked = state.revalidateCoordinates(revision) { reads++; check() }
+                if (checked == null) false else { revision = checked; true }
+            }) { writes++; true }
+    }
+
+    @Test fun unchangedEventFreeCoordinatesDoNotReadTheTreeAgain() {
+        val run = Run()
+        val ticket = run.ticket { error("no window event requires no additional capture") }
+        ticket.run()
+        assertTrue(ticket.awaitStart(0))
+        assertEquals(0, run.reads)
+        assertEquals(1, run.writes)
+    }
+
+    @Test fun aWindowEventAfterVerificationRechecksOnceThenDispatchesAnUnchangedTarget() {
+        val run = Run()
+        val before = observation()
+        val ticket = run.ticket { observation().reusableCoordinates(before, 200, 200) }
+        run.state.windowChanged()
+        ticket.run()
+        assertTrue(ticket.awaitStart(0))
+        assertEquals(1, run.reads)
+        assertEquals(1, run.writes)
+        ticket.run()
+        assertEquals(1, run.reads)
+        assertEquals(1, run.writes)
+    }
+
+    @Test fun aChangedLocalTargetOrForegroundAppStopsTheQueuedGesture() {
+        for (changed in listOf(observation("发送"), observation(pkg = "another.app"))) {
+            val run = Run()
+            val before = observation()
+            val ticket = run.ticket { changed.reusableCoordinates(before, 200, 200) }
+            run.state.windowChanged()
+            ticket.run()
+            assertFalse(ticket.awaitStart(0))
+            assertEquals(1, run.reads)
+            assertEquals(0, run.writes)
+        }
+    }
+
+    @Test fun anAcceptedImageAllowsAnEmptyTreeWithoutInventingOrReusingImageAuthority() {
+        val run = Run()
+        run.scope = run.state.observed(null, null)
+        run.state.publish("image")
+        run.state.candidate("image", run.revision)
+        assertFalse(run.state.consume("image"))
+        run.state.accept("image")
+        assertTrue(run.state.consume("image"))
+        val before = observation(empty = true)
+        val ticket = run.ticket { observation(empty = true).reusableCoordinates(before, 200, 200) }
+        run.state.windowChanged()
+        ticket.run()
+        assertTrue(ticket.awaitStart(0))
+        assertEquals(1, run.reads)
+        assertEquals(1, run.writes)
+        assertFalse(run.state.consume("image"))
+    }
+
+    @Test fun stopDuringTheLocalReadWinsAndTheReadDoesNotHoldTheTaskLock() {
+        val run = Run()
+        val pool = Executors.newSingleThreadExecutor()
+        try {
+            val ticket = run.ticket {
+                pool.submit { run.tasks.stop("during local recheck") }.get(5, TimeUnit.SECONDS)
+                true
+            }
+            run.state.windowChanged()
+            ticket.run()
+            assertFalse(ticket.awaitStart(0))
+            assertEquals(1, run.reads)
+            assertEquals(0, run.writes)
+        } finally { pool.shutdownNow() }
+    }
+
+    @Test fun abortOrAnotherWindowEventDuringTheReadCannotAuthorizeTheQueuedStart() {
+        for (abort in listOf(false, true)) {
+            val run = Run()
+            val ticket = run.ticket {
+                if (abort) run.state.invalidate() else run.state.windowChanged()
+                true
+            }
+            run.state.windowChanged()
+            ticket.run()
+            assertFalse(ticket.awaitStart(0))
+            assertEquals(0, run.writes)
+        }
+    }
+
+    @Test fun aDeadlineReachedDuringTheReadStillPreventsDispatch() {
+        val run = Run()
+        var now = 99L
+        val deadline = ActionDeadline(100L) { now }
+        val ticket = run.ticket(deadline) { now = 100L; true }
+        run.state.windowChanged()
+        ticket.run()
+        assertFalse(ticket.awaitStart(0))
+        assertTrue(deadline.blocked)
+        assertEquals(0, run.writes)
+    }
+
+    @Test fun aCancelledQueuedTicketDoesNotPerformItsLateRead() {
+        val run = Run()
+        val ticket = run.ticket { true }
+        run.state.windowChanged()
+        assertFalse(ticket.awaitStart(0))
+        ticket.run()
+        assertEquals(0, run.reads)
+        assertEquals(0, run.writes)
+    }
+
+    @Test fun cancellationDuringTheLocalReadCannotDispatchAfterThatReadCompletes() {
+        val run = Run()
+        val entered = CountDownLatch(1)
+        val finish = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            val ticket = run.ticket { entered.countDown(); check(finish.await(5, TimeUnit.SECONDS)); true }
+            run.state.windowChanged()
+            val work = executor.submit { ticket.run() }
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertFalse(ticket.awaitStart(0))
+            finish.countDown()
+            work.get(5, TimeUnit.SECONDS)
+            assertEquals(1, run.reads)
+            assertEquals(0, run.writes)
+        } finally { finish.countDown(); executor.shutdownNow() }
+    }
+}
