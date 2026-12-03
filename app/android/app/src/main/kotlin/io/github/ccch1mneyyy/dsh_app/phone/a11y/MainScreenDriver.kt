@@ -311,10 +311,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     val decoded = if (snap.screen.poorTree) shot.visualText() else null
                     if (current && SystemClock.uptimeMillis() < start + OBSERVE_MS &&
                         epoch == localOcr.enabledEpoch() && ocrAllowed(cap, snap, generation)) formatted = decoded
-                    val privateText = decoded?.sensitiveText == true
                     secure = shot.secure
                     if (secure) visual.observed(null, null)
-                    val candidate = !privateText && shot.observation != null &&
+                    val candidate = shot.observation != null &&
                         (shot.bytes != null || formatted?.hasPoints == true) &&
                         imageCandidate(snap, cap, capturedTransitions, start + OBSERVE_MS)
                     if (shot.bytes != null && candidate) {
@@ -331,7 +330,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                     } else if (formatted?.hasPoints == true && candidate) {
                         snap.image = shot.observation
                         snap.ocrOnlyEpoch = epoch
-                    } else if (publicImage && !privateText) text.append("\n提示：${shot.error ?: if (shot.bytes != null)
+                    } else if (publicImage) text.append("\n提示：${shot.error ?: if (shot.bytes != null)
                         "截图期间窗口已变化，这次没有附截图，请重新读屏" else "截图失败"}。") // l10n:keep agent screenshot result
                     if (snap.image != null && window != null) {
                         formatted = formatted?.numbered((snap.screen.elements.maxOfOrNull { it.id } ?: 0) + 1,
@@ -1310,6 +1309,12 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val geometry = image.geometry
         // l10n:keep agent screen result
         if (!image.isFresh(SystemClock.uptimeMillis())) return ActionResult(false, "截图已超过 ${image.ttlMs / 1_000} 秒，没有点击。请重新 screen 加 image 再点。", observeQuiet())
+        val swipe = a.gesture == PhoneAction.CoordinateGesture.SWIPE
+        val secretPath = image.secretBounds.any {
+            it.intersectsSegment(a.x, a.y, if (swipe) a.x2 ?: a.x else a.x, if (swipe) a.y2 ?: a.y else a.y)
+        }
+        if (secretPath && !lifted.secretFields)
+            return ActionResult(false, "截图手势经过已遮罩的密码 / 验证码区域，不代操作。请交给用户。") // l10n:keep agent safety result
         val point = geometry.toScreen(a.x, a.y)
             // l10n:keep agent screen result
             ?: return ActionResult(false, "坐标 (${a.x}, ${a.y}) 不在这张截图里（${geometry.width}×${geometry.height}）。")
@@ -1379,7 +1384,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         var gestureAttempted = false
         val start: (() -> Boolean) -> Boolean = { send ->
             actuator.coordinateStart({ published() && abortGen == gen && !overlay.editing && coordinateEpochCurrent(snap) &&
-                image.isFresh(SystemClock.uptimeMillis()) && visual.isCurrent(dispatchScope, transitions) }, admission, deadline, revalidate) {
+                image.isFresh(SystemClock.uptimeMillis()) && (!secretPath || lifted.secretFields) &&
+                visual.isCurrent(dispatchScope, transitions) }, admission, deadline, revalidate) {
                 gestureAttempted = true
                 send()
             }
@@ -1474,7 +1480,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         var result = shot.visualText()!!
                         if (SystemClock.uptimeMillis() < actionDeadline && epoch == localOcr.enabledEpoch() &&
                             ocrAllowed(cap, snap, gen)) {
-                            if (!result.sensitiveText && result.hasPoints && shot.observation != null &&
+                            if (result.hasPoints && shot.observation != null &&
                                 imageCandidate(snap, cap, capturedTransitions, actionDeadline)) {
                                 snap.image = shot.observation
                                 snap.ocrOnlyEpoch = epoch

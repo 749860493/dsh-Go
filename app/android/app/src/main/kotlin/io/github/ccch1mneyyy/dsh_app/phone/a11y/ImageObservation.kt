@@ -55,13 +55,14 @@ internal class VisualFrame private constructor(
 }
 
 internal class ImageObservation(val geometry: ImageGeometry, val capturedUptimeMs: Long, val frame: VisualFrame,
-                                val readableTree: Boolean = false) {
+    /** Known OCR secret fields in this image's pixels, retained even for text-only observations. */
+    val secretBounds: List<Box> = emptyList(), val readableTree: Boolean = false) {
     val ttlMs: Long get() = if (readableTree) TTL_MS else UNREADABLE_TTL_MS
     fun isFresh(nowUptimeMs: Long): Boolean = nowUptimeMs - capturedUptimeMs in 0..ttlMs
 
     /** The peer captures pixels before its existing tree read; binding that read never renews the image. */
     fun forTree(readable: Boolean): ImageObservation =
-        ImageObservation(geometry, capturedUptimeMs, frame, readableTree = readable)
+        ImageObservation(geometry, capturedUptimeMs, frame, secretBounds = secretBounds, readableTree = readable)
 
     /** Time and viewport only. The caller separately checks the existing tree/window context. */
     fun sameViewportAs(current: ImageObservation, nowUptimeMs: Long): Boolean =
