@@ -78,12 +78,28 @@ class CompanionMemoryOwner extends ChangeNotifier {
   Object? _room;
   bool _roomReady = false;
   bool _disposed = false;
+  CompanionMemoryWork? _lastMaintenanceWork;
   Timer? _rawEraseExpiryTimer;
   String? _rawEraseTimerId;
   int? _rawEraseTimerDeadline;
   int? _rawEraseTimerControlRevision;
 
   bool get working => _worker?.busy == true;
+
+  /// The latest attempt in this room, including configuration and transient
+  /// failures. A readiness probe below can recheck after settings change.
+  CompanionMemoryWork? get lastMaintenanceWork => _lastMaintenanceWork;
+
+  Future<CompanionMemoryReadiness> maintenanceReadiness() async {
+    final room = _room;
+    if (_disposed || room == null) return (available: false, reason: 'inactive');
+    if (!_roomReady) return (available: false, reason: 'opening');
+    final result = await _worker!.readiness();
+    if (_disposed || !identical(_room, room) || !_roomReady) {
+      return (available: false, reason: 'room_changed');
+    }
+    return result;
+  }
 
   bool get screenMemoryEnabled => store.screenMemoryEnabled;
 
@@ -189,7 +205,10 @@ class CompanionMemoryOwner extends ChangeNotifier {
     String? characterId,
     bool ready = true,
   }) {
-    if (!identical(_room, room)) _worker?.cancel();
+    if (!identical(_room, room)) {
+      _worker?.cancel();
+      _lastMaintenanceWork = null;
+    }
     _room = room;
     _roomReady = ready;
     _route = transport;
@@ -226,7 +245,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
   Future<CompanionMemoryWork> extract(Object room, {bool forceTail = false, int? offsetMinutes}) async {
     if (!identical(_room, room) || !_roomReady) return CompanionMemoryWork.idle;
     final result = await _worker!.extract(forceTail: forceTail, offsetMinutes: offsetMinutes);
-    if (result == CompanionMemoryWork.committed) changed();
+    _recordMaintenanceWork(room, result, memoryChanged: result == CompanionMemoryWork.committed);
     return result;
   }
 
@@ -253,12 +272,24 @@ class CompanionMemoryOwner extends ChangeNotifier {
   Future<CompanionMemoryWork> consolidate(Object room, {int? offsetMinutes}) async {
     if (!identical(_room, room) || !_roomReady) return CompanionMemoryWork.idle;
     final before = store.archive['memory_revision'];
+    CompanionMemoryWork? result;
     try {
-      return await _worker!.consolidate(offsetMinutes: offsetMinutes);
+      result = await _worker!.consolidate(offsetMinutes: offsetMinutes);
+      return result;
     } finally {
       // A confirmed tool write survives a later network or budget stop.
-      if (!_disposed && store.archive['memory_revision'] != before) changed();
+      _recordMaintenanceWork(room, result, memoryChanged: !_disposed && store.archive['memory_revision'] != before);
     }
+  }
+
+  void _recordMaintenanceWork(Object room, CompanionMemoryWork? result, {required bool memoryChanged}) {
+    if (_disposed) return;
+    var statusChanged = false;
+    if (result != null && identical(_room, room)) {
+      statusChanged = _lastMaintenanceWork != result;
+      _lastMaintenanceWork = result;
+    }
+    if (statusChanged || memoryChanged) changed();
   }
 
   void leave(Object room, {String? characterId, bool actualRoomLeave = false}) {
@@ -273,6 +304,7 @@ class CompanionMemoryOwner extends ChangeNotifier {
     _roomReady = false;
     _worker?.cancel();
     _room = null;
+    _lastMaintenanceWork = null;
     // A Visit leaves from inside its Page's dispose, while other pages over it
     // may be coming down in the same frame. Only a plan actually revoked here
     // is news to the listeners that remain; an ordinary leave stays quiet.

@@ -14,6 +14,8 @@ import 'companion_light.dart';
 
 enum CompanionMemoryWork { idle, waiting, configuration, stale, committed, invalid }
 
+typedef CompanionMemoryReadiness = ({bool available, String? reason});
+
 typedef CompanionMaintenanceTools = CompanionAgentMemoryTools Function(
   MemoryRow turn,
   bool Function() isCurrent,
@@ -209,6 +211,29 @@ class CompanionMemoryWorker {
   int? _maintenanceControl;
 
   bool get busy => _cancelled != null;
+
+  /// Checks the current model route without claiming sources or reserving a
+  /// request. Availability describes configuration, not the network or quota.
+  Future<CompanionMemoryReadiness> readiness() async {
+    if (maintenanceTools == null) return (available: false, reason: 'memory_tools_unavailable');
+    try {
+      final route = await transport();
+      if (route == null || !route.configured) {
+        return (
+          available: false,
+          reason: route is CompanionLightMemoryTransport ? 'phone_key_required' : 'model_unconfigured',
+        );
+      }
+      if (route is! CompanionAgentModelTransport || !route.agentConfigured) {
+        return (available: false, reason: 'agent_unsupported');
+      }
+      return route.current ? (available: true, reason: null) : (available: false, reason: 'route_changed');
+    } on CompanionHostError catch (error) {
+      return (available: false, reason: 'host/${error.hostFailure.name}');
+    } on DshClosedException {
+      return (available: false, reason: 'route_changed');
+    }
+  }
 
   /// Call on a control change or room exit. The queue is retained; a late
   /// provider answer cannot commit after this cancellation or a source edit.
