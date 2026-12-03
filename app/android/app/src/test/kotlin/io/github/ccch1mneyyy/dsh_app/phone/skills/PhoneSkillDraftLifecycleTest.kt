@@ -200,7 +200,8 @@ class PhoneSkillDraftLifecycleTest {
             val ending = checkNotNull(sessions.admitSkillEnd(key.session, key.run, "completed") { runs.epoch() == epoch })
             assertEquals(PhoneTaskTrace.key(owner), PhoneTaskTrace.key(checkNotNull(ending.skillScope?.endOwner)))
             sessions.settleEnd(ending)
-            val completed = checkNotNull(runs.awaitFinish(key, epoch))
+            val completed = checkNotNull(io.submit<PhoneSkillRuns.Drained?> { runs.awaitFinish(key, epoch) }
+                .get(5, TimeUnit.SECONDS))
             assertFalse(record.tasks.isActive)
             assertNotNull(record.finished)
             assertEquals(PhoneTaskTrace.key(owner), completed.trace.owner)
