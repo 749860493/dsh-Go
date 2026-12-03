@@ -38,7 +38,9 @@ class BackgroundVisualObservationTest {
     @Test fun expiryAndBackwardTimeCannotReuseThePreviousObservation() {
         val before = observation()
         assertEquals("unchanged", observation(frame = image(30_100)).changeFrom(before, 30_100))
-        assertEquals("unavailable", observation(frame = image(30_101)).changeFrom(before, 30_101))
+        assertEquals("unchanged", observation(frame = image(30_101)).changeFrom(before, 30_101))
+        assertEquals("unchanged", observation(frame = image(90_100)).changeFrom(before, 90_100))
+        assertEquals("unavailable", observation(frame = image(90_101)).changeFrom(before, 90_101))
         assertEquals("unavailable", observation(frame = image(99)).changeFrom(before, 100))
         assertEquals("unavailable", observation(frame = image(101)).changeFrom(before, 100))
     }
@@ -46,7 +48,7 @@ class BackgroundVisualObservationTest {
     @Test fun viewportChangeAndPostFrameExpiryDoNotBecomeChanged() {
         val before = observation()
         assertEquals("unavailable", observation(frame = image(at = 200, width = 96)).changeFrom(before, 200))
-        assertEquals("unavailable", observation(frame = image(200)).changeFrom(before, 30_201))
+        assertEquals("unavailable", observation(frame = image(200)).changeFrom(before, 90_201))
     }
 
     @Test fun missingOrPrivateFramesCannotCreateRetainedObservation() {
@@ -55,7 +57,9 @@ class BackgroundVisualObservationTest {
         assertNull(BackgroundVisualObservation.create(scope, image(), false, false, false, 100))
         assertNull(BackgroundVisualObservation.create(scope, image(), true, true, false, 100))
         assertNull(BackgroundVisualObservation.create(scope, image(), true, false, true, 100))
-        assertNull(BackgroundVisualObservation.create(scope, image(), true, false, false, 30_101))
+        assertNotNull(BackgroundVisualObservation.create(scope, image(), true, false, false, 30_101))
+        assertNotNull(BackgroundVisualObservation.create(scope, image(), true, false, false, 90_100))
+        assertNull(BackgroundVisualObservation.create(scope, image(), true, false, false, 90_101))
         assertNull(BackgroundVisualObservation.create(scope, image(), true, false, false, 99))
     }
 

@@ -92,7 +92,9 @@ class BackgroundCoordinatesTest {
                   context: String = "canvas-root-context", geometry: ImageGeometry = image().geometry, now: Long = 100) =
             observed.matches(current, win, context, geometry, now)
         assertTrue(match(now = 30_100))
-        assertFalse(match(now = 30_101)); assertFalse(match(now = 99))
+        assertTrue(match(now = 30_101))
+        assertTrue(match(now = 90_100))
+        assertFalse(match(now = 90_101)); assertFalse(match(now = 99))
         assertFalse(match(current = scope.copy(display = Any())))
         assertFalse(match(current = scope.copy(owner = "new-owner")))
         assertFalse(match(current = scope.copy(target = scope.target.copy(uid = 123))))
