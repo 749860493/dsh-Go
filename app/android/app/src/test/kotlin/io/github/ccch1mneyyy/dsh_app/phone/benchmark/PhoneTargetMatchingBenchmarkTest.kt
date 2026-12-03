@@ -80,6 +80,66 @@ class PhoneTargetMatchingBenchmarkTest {
         }
     }
 
+    @Test fun partialDispatchWithNoVisibleOrdinalMatchRemainsAmbiguous() = partialOrdinal(0)
+
+    @Test fun partialDispatchWithOneVisibleOrdinalMatchCannotAct() = partialOrdinal(1)
+
+    @Test fun partialDispatchWithTwoVisibleOrdinalMatchesCannotAct() = partialOrdinal(2)
+
+    private fun partialOrdinal(matches: Int) {
+        for (budget in listOf(false, true)) for (refreshMs in listOf(6L, 11L)) {
+            val original = literalFrame(2)
+            val fresh = literalFrame(matches, partial = true, budget = budget)
+            val transition = DeviceTransition("tap", "button_1", fresh, readyMs = 0,
+                eventsMs = listOf(0), dispatchMs = 0)
+            val scenario = BenchmarkScenario("partial-ordinal-$matches-$budget-$refreshMs", original,
+                listOf(transition), emptyList())
+            PhoneBenchmarkFixture(scenario, BenchmarkWaitPolicy.RUNTIME).use { fixture ->
+                assertFalse(fixture.core.call("screen", mapOf("image" to false)).isError)
+                fixture.clock.schedule(refreshMs, accessibility = false) { fixture.driver.afterUser(fresh) }
+                val output = fixture.core.call("run", mapOf("steps" to listOf(mapOf("do" to "tap",
+                    "on" to mapOf("text" to "Continue", "role" to "button", "index" to 0)))))
+                assertEquals(output.text, 0, fixture.driver.actions)
+                assertEquals(0, fixture.driver.targetRefreshReads)
+                val result = checkNotNull(output.nativePlanResult)
+                assertEquals(output.text, PlanOutcome.AMBIGUOUS, result.outcome)
+                assertEquals(matches, result.candidates.size)
+                assertTrue(output.text, checkNotNull(result.screen).contains("屏幕 s3"))
+                assertTrue(output.text, "不完整" in output.text)
+            }
+        }
+    }
+
+    @Test fun aUniqueLiteralWithoutAnOrdinalCanStillUseThePartialDispatchFrame() {
+        for (budget in listOf(false, true)) {
+            val original = literalFrame(1)
+            val fresh = literalFrame(1, partial = true, budget = budget)
+            val scenario = BenchmarkScenario("partial-unique-$budget", original, listOf(
+                DeviceTransition("tap", "button_1", fresh, readyMs = 0, eventsMs = listOf(0), dispatchMs = 0)), emptyList())
+            PhoneBenchmarkFixture(scenario, BenchmarkWaitPolicy.RUNTIME).use { fixture ->
+                assertFalse(fixture.core.call("screen", mapOf("image" to false)).isError)
+                fixture.clock.schedule(11, accessibility = false) { fixture.driver.afterUser(fresh) }
+                val output = fixture.core.call("run", mapOf("steps" to listOf(mapOf("do" to "tap",
+                    "on" to mapOf("text" to "Continue", "role" to "button")))))
+                assertFalse(output.text, output.isError)
+                assertEquals(1, fixture.driver.actions)
+                assertEquals(PlanOutcome.DONE, output.nativePlanResult?.outcome)
+            }
+        }
+    }
+
+    private fun literalFrame(matches: Int, partial: Boolean = false, budget: Boolean = false): DeviceFrame {
+        val buttons = (1..matches).map { id -> UiNode(ref = id, className = "android.widget.Button",
+            text = "Continue", clickable = true, viewId = "button_$id", bounds = Box(20, id * 40, 180, id * 40 + 30)) }
+        val filler = if (budget) (1..80).map { id -> UiNode(ref = id + 10, className = "android.widget.Button",
+            text = "Filler $id " + "x".repeat(60), clickable = true, viewId = "filler_$id",
+            bounds = Box(20, 150 + id * 5, 180, 180 + id * 5)) } else emptyList()
+        val windows = listOf(UiWindow(1, WindowKind.APP, DeviceFrame.PACKAGE, null, DeviceFrame.DISPLAY,
+            UiNode(bounds = DeviceFrame.DISPLAY, children = buttons + filler)))
+        return DeviceFrame(if (partial && !budget) windows +
+            UiWindow(2, WindowKind.APP, DeviceFrame.PACKAGE, null, DeviceFrame.DISPLAY, null) else windows)
+    }
+
     @Test fun aLiteralTargetIsResolvedAgainOnTheActualDispatchFrame() {
         val result = PhoneTargetMatchingBenchmark.run("literal-refreshed")
         assertTrue(result.refreshedAtDispatch)

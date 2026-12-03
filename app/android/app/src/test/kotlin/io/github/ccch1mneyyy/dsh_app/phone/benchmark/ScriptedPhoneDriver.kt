@@ -223,6 +223,7 @@ internal class ScriptedPhoneDriver(
         if (selected !is DispatchTargetMatch.Result.Found) {
             targetChangeRefusals++
             return Either.Left(ActionResult(false, DispatchTargetMatch.refusal(selected, element.label), snapshot(publish(captured)), targetMatchRefused = true,
+                targetMatchAmbiguous = selected is DispatchTargetMatch.Result.Ambiguous,
                 targetMatchCandidates = (selected as? DispatchTargetMatch.Result.Ambiguous)?.candidates.orEmpty()))
         }
         return Either.Right(info(screenId, elementId, selected.target))
@@ -235,9 +236,12 @@ internal class ScriptedPhoneDriver(
 
     private fun select(frame: DeviceFrame, element: ScreenElement): DispatchTargetMatch.Result<ScreenElement> {
         runtimeWaits.current()?.request?.dispatchSelector?.let { literal ->
-            return when (val found = PhoneSelector.resolve(literal, runtimeCapture(frame).formatted)) {
+            val current = runtimeCapture(frame)
+            val complete = current.complete && current.formatted.hidden == 0
+            return when (val found = PhoneSelector.resolve(literal, current.formatted, complete = complete)) {
                 is SelectorResolution.Found -> DispatchTargetMatch.Result.Found(found.element)
-                is SelectorResolution.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(found.candidates.size, found.candidates)
+                is SelectorResolution.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(found.candidates.size,
+                    found.candidates, incomplete = !complete)
                 SelectorResolution.NotFound -> DispatchTargetMatch.Result.Missing
             }
         }
@@ -310,6 +314,7 @@ internal class ScriptedPhoneDriver(
                     else -> {
                         targetChangeRefusals++
                         return ActionResult(false, DispatchTargetMatch.refusal(selected, expected.label), snapshot(publish(captured)), targetMatchRefused = true,
+                            targetMatchAmbiguous = selected is DispatchTargetMatch.Result.Ambiguous,
                             targetMatchCandidates = (selected as? DispatchTargetMatch.Result.Ambiguous)?.candidates.orEmpty())
                     }
                 }

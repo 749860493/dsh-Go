@@ -92,7 +92,8 @@ internal object BackgroundTargetMatch {
     fun literal(selector: PlanSelector.Literal, facts: List<BackgroundRuntime.Fact>, packageName: String,
                 complete: Boolean, omitted: Int): DispatchTargetMatch.Result<Element> {
         val frame = BackgroundRuntime.frame(ScreenSnapshot("b0", "", null, packageName), facts, complete, omitted, null, null)
-        return when (val selected = PhoneSelector.resolve(selector, frame.formatted)) {
+        val covered = frame.complete && frame.formatted.hidden == 0
+        return when (val selected = PhoneSelector.resolve(selector, frame.formatted, complete = covered)) {
             is SelectorResolution.Found -> {
                 val bound = PhoneSelector.resolve(PlanSelector.Id(frame.snapshot.id, selected.element.id),
                     frame.formatted, frame.snapshot.id) as SelectorResolution.Found
@@ -100,7 +101,8 @@ internal object BackgroundTargetMatch {
                     selectorRecordable = selected.recordable, selectorResolved = bound.resolved,
                     selectorResolvedRecordable = bound.recordable))
             }
-            is SelectorResolution.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(selected.candidates.size, selected.candidates)
+            is SelectorResolution.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(selected.candidates.size,
+                selected.candidates, incomplete = !covered)
             SelectorResolution.NotFound -> DispatchTargetMatch.Result.Missing
         }
     }

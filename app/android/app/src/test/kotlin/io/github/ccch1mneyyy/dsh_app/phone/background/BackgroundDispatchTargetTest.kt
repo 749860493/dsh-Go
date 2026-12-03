@@ -50,6 +50,25 @@ class BackgroundDispatchTargetTest {
             BackgroundTargetMatch.literal(decoded.copy(text = "不在场"), current, "example.app", true, 0))
     }
 
+    @Test fun partialLiteralOrdinalsRefuseEvenWithZeroOrOneVisibleMatch() {
+        val selector = PlanSelector.Literal(text = "打开", index = 0)
+        for (count in 0..2) for ((complete, omitted) in listOf(false to 0, true to 4)) {
+            val current = facts(*(1..count).map { item(it, "打开") }.toTypedArray())
+            val matched = BackgroundTargetMatch.literal(selector, current, "example.app", complete, omitted)
+            assertTrue(matched.toString(), matched is DispatchTargetMatch.Result.Ambiguous)
+            assertEquals(count, (matched as DispatchTargetMatch.Result.Ambiguous).candidates.size)
+            assertTrue(DispatchTargetMatch.refusal(matched, "打开").contains("不完整"))
+        }
+    }
+
+    @Test fun partialUniqueLiteralsWithoutOrdinalsRemainUsable() {
+        for ((complete, omitted) in listOf(false to 0, true to 4)) {
+            val matched = BackgroundTargetMatch.literal(PlanSelector.Literal(text = "打开"),
+                facts(item(1, "打开")), "example.app", complete, omitted)
+            assertEquals(1, (matched as DispatchTargetMatch.Result.Found<Element>).target.id)
+        }
+    }
+
     @Test fun aNumberBoundWithinScopeKeepsItsPrivateWireName() {
         val wire = "甲".repeat(60) + "乙"
         val parent = PlanSelector.Literal(text = BackgroundTree.cap(wire), role = "list",

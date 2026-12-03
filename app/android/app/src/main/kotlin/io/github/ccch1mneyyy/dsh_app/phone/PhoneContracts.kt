@@ -143,6 +143,8 @@ data class ActionResult(
     internal val targetMatchRefused: Boolean = false,
     /** Literal ambiguity from that same no-input capture; its screen owns the read sources. */
     internal val targetMatchCandidates: List<io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanCandidate> = emptyList(),
+    /** An incomplete ordinal remains ambiguous even when this capture exposes no candidates. */
+    internal val targetMatchAmbiguous: Boolean = false,
 )
 
 /** A definite refusal before collection starts; normal empty and partial results have none. */

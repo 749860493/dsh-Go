@@ -2423,7 +2423,7 @@ class PhoneCore(
         val candidates = result.targetMatchCandidates.takeIf { refusal == null && snapshot?.hidden != true }.orEmpty()
         return Out(message, error = true, summary = summary,
             decision = refusal?.let { "refused:${it.rule}" } ?: if (snapshot?.hidden == true) "refused:secure"
-                else if (candidates.isNotEmpty()) "ambiguous" else "stale",
+                else if (result.targetMatchAmbiguous || candidates.isNotEmpty()) "ambiguous" else "stale",
             screen = snapshot?.let { returnedScreen(driver, it, owner, policy) }, readSources = sources, candidates = candidates)
     }
 

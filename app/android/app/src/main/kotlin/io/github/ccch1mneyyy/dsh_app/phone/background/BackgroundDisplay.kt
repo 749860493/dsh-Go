@@ -906,6 +906,8 @@ class BackgroundDisplay internal constructor(
                 response.getString(Proto.ERROR) == "deadlineReached",
             targetMatchRefused = !ok && response.get(Proto.ACTION_ATTEMPTED) == false &&
                 response.getString(Proto.ERROR) == "targetMatchRefused",
+            targetMatchAmbiguous = !ok && response.get(Proto.ACTION_ATTEMPTED) == false &&
+                response.getString(Proto.ERROR) == "targetMatchRefused" && response.get(Proto.DISPATCH_TARGET_AMBIGUOUS) == true,
             targetMatchCandidates = if (!ok && snap != null && response.get(Proto.ACTION_ATTEMPTED) == false &&
                 response.getString(Proto.ERROR) == "targetMatchRefused")
                 BackgroundDispatchTarget.candidates(response.getString(Proto.DISPATCH_TARGET_CANDIDATES)) else emptyList())

@@ -60,6 +60,7 @@ object Proto {
     const val DISPATCH_TARGET_INDEX = "dispatchTargetIndex"
     const val DISPATCH_TARGET_FACTS = "dispatchTargetFacts"
     const val DISPATCH_TARGET_CANDIDATES = "dispatchTargetCandidates"
+    const val DISPATCH_TARGET_AMBIGUOUS = "dispatchTargetAmbiguous"
     const val TEXT = "text"
     const val SUBMIT = "submit"
 

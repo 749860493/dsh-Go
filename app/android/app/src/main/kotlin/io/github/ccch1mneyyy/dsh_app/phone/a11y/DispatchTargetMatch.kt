@@ -17,7 +17,8 @@ object DispatchTargetMatch {
     sealed interface Result<out T> {
         data class Found<T>(val target: T) : Result<T>
         data object Missing : Result<Nothing>
-        data class Ambiguous(val count: Int, val candidates: List<PlanCandidate> = emptyList(), val previousCount: Int? = null) : Result<Nothing>
+        data class Ambiguous(val count: Int, val candidates: List<PlanCandidate> = emptyList(),
+                             val previousCount: Int? = null, val incomplete: Boolean = false) : Result<Nothing>
         data class Replaced(val label: String) : Result<Nothing>
     }
 
@@ -54,9 +55,11 @@ object DispatchTargetMatch {
     /** Each failure says what the new capture established; callers attach that capture. */
     fun refusal(result: Result<*>, label: String): String = when (result) {
         Result.Missing -> "目标「${ScreenFormat.clip(label, 30)}」已不在当前屏幕，没有执行；看新屏幕再选。" // l10n:keep
-        is Result.Ambiguous -> if (result.previousCount != null)
-            "原屏有 ${result.previousCount} 个相同的「${ScreenFormat.clip(label, 30)}」，当前没有精确匹配，无法确定原目标，没有执行；看新屏幕再选。" // l10n:keep
-            else "当前有 ${result.count} 个相同的「${ScreenFormat.clip(label, 30)}」，位置已变化，无法确定原目标，没有执行；看新屏幕再选。" // l10n:keep
+        is Result.Ambiguous -> when {
+            result.incomplete -> "当前屏幕不完整，无法确定目标，没有执行；看新屏幕再选。" // l10n:keep
+            result.previousCount != null -> "原屏有 ${result.previousCount} 个相同的「${ScreenFormat.clip(label, 30)}」，当前没有精确匹配，无法确定原目标，没有执行；看新屏幕再选。" // l10n:keep
+            else -> "当前有 ${result.count} 个相同的「${ScreenFormat.clip(label, 30)}」，位置已变化，无法确定原目标，没有执行；看新屏幕再选。" // l10n:keep
+        }
         is Result.Replaced -> "原位置现在是「${ScreenFormat.clip(result.label, 30)}」，没有执行；看新屏幕再选。" // l10n:keep
         is Result.Found -> error("A matched target has no refusal")
     }

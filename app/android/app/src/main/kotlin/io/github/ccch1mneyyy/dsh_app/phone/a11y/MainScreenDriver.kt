@@ -776,6 +776,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 is DispatchTargetMatch.Result.Found -> Either.Right(info(screenId, matched.target.element).copy(elementId = elementId))
                 else -> Either.Left(ActionResult(false, DispatchTargetMatch.refusal(matched, el.label.ifEmpty { el.role }),
                     toSnapshot(publish(cap, false)), targetMatchRefused = true,
+                    targetMatchAmbiguous = matched is DispatchTargetMatch.Result.Ambiguous,
                     targetMatchCandidates = (matched as? DispatchTargetMatch.Result.Ambiguous)?.candidates.orEmpty()))
             }
         } finally { cap.recycle() }
@@ -1078,9 +1079,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         if (literal != null) {
             val frame = runtimeCapture(cap, observation(cap))
             val current = frame.formatted
-            return when (val found = PhoneSelector.resolve(literal, current)) {
+            val complete = frame.complete && current.hidden == 0
+            return when (val found = PhoneSelector.resolve(literal, current, complete = complete)) {
                 SelectorResolution.NotFound -> DispatchTargetMatch.Result.Missing
-                is SelectorResolution.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(found.candidates.size, found.candidates)
+                is SelectorResolution.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(found.candidates.size,
+                    found.candidates, incomplete = !complete)
                 is SelectorResolution.Found -> {
                     val selected = if (scrollToList && found.element.kind != ElementKind.LIST)
                         found.element.listId?.let(current::element) ?: found.element else found.element
@@ -1136,6 +1139,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 val now = try { publish(cap, false).let { toSnapshot(it) } } finally { cap.recycle() }
                 val failure = matched.takeUnless { it is DispatchTargetMatch.Result.Found } ?: DispatchTargetMatch.Result.Missing
                 return ActionResult(false, DispatchTargetMatch.refusal(failure, el.label.ifEmpty { el.role }), now, targetMatchRefused = true,
+                    targetMatchAmbiguous = failure is DispatchTargetMatch.Result.Ambiguous,
                     targetMatchCandidates = (failure as? DispatchTargetMatch.Result.Ambiguous)?.candidates.orEmpty())
             }
             val actual = info(screenId, chosen.element).copy(selectorRecordable = chosen.recordable,
