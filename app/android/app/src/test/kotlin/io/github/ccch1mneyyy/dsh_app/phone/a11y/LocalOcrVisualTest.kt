@@ -62,26 +62,30 @@ class LocalOcrVisualTest {
         assertTrue(result.contains("敏感线索"))
     }
 
-    @Test fun sensitiveLineSuppressesAllPointsIncludingOtherwiseOrdinaryText() {
+    @Test fun secretRegionKeepsThePointOutsideIt() {
         val result = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(
-            line("普通"), line("验证码 123456"))), 100, 100,
+            line("普通"), line("验证码 123456", 20, 30))), 100, 100,
             VisualBounds(0, 0, 100, 100), ImageGeometry(0, 0, 1f, 1f, 100, 100))
         assertTrue(result.sensitiveText)
-        assertFalse(result.hasPoints)
-        assertFalse(result.text.contains("point="))
+        assertTrue(result.hasPoints)
+        assertTrue(result.text.contains("point=(0,0)"))
+        assertFalse(result.text.contains("point=(20,20)"))
         assertFalse(result.text.contains("123456"))
+        assertEquals(listOf(Box(20, 20, 30, 30)), result.redactedBounds)
+        assertEquals(result.redactedBounds, result.secretBounds)
         val facts = result.appendTo(FormattedScreen("native", emptyList(), 0, true, emptySet(), 0))
         assertEquals(listOf("普通", "••••"), facts.readOnlyOcrTexts)
         assertTrue(facts.elements.isEmpty())
     }
 
-    @Test fun secretBeyondOutputBudgetStillSuppressesAllCoordinates() {
+    @Test fun secretBeyondOutputBudgetStillMasksItsRegionWithoutRemovingOutsidePoints() {
         val result = LocalOcrVisual.format(LocalOcrResult.Recognized(
-            List(200) { line("普通" + "\u0001".repeat(80)) } + line("验证码 123456")),
+            List(200) { line("普通" + "\u0001".repeat(80)) } + line("验证码 123456", 20, 30)),
             100, 100, VisualBounds(0, 0, 100, 100), ImageGeometry(0, 0, 1f, 1f, 100, 100))
         assertTrue(result.sensitiveText)
-        assertFalse(result.hasPoints)
-        assertFalse(result.text.contains("point="))
+        assertTrue(result.hasPoints)
+        assertTrue(result.text.contains("point="))
+        assertEquals(listOf(Box(20, 20, 30, 30)), result.redactedBounds)
         assertTrue(result.text.contains("已截断"))
     }
 
@@ -179,9 +183,48 @@ class LocalOcrVisualTest {
         assertTrue(result.text.contains("已截断"))
         assertFalse(result.text.contains("\n[999]"))
         assertEquals(result.elements.size, Regex("(?m)^\\[\\d+\\] 文字区域 ").findAll(result.text).count())
-        val secret = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(line("普通"), line("验证码 123456"))),
+        val secret = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(line("普通"), line("验证码 123456", 20, 30))),
             100, 100, VisualBounds(0, 0, 100, 100), ImageGeometry(0, 0, 1f, 1f, 100, 100)).numbered(5, 1, "sample.app")
-        assertTrue(secret.elements.isEmpty())
+        assertEquals(listOf("普通"), secret.elements.map { it.label })
+        assertEquals(0 to 0, secret.elements.single().coordinate)
+        assertEquals(listOf(Box(20, 20, 30, 30)), secret.secretBounds)
         assertFalse(secret.text.contains("123456"))
+    }
+
+    @Test fun anOrdinaryLineCannotOfferAPointInsideAnotherSecretRegion() {
+        val result = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(
+            line("普通"), line("password: hidden"), line("继续", 20, 30))), 100, 100,
+            VisualBounds(0, 0, 100, 100), ImageGeometry(0, 0, 1f, 1f, 100, 100)).numbered(1, 7, "sample.app")
+        assertEquals(listOf("继续"), result.elements.map { it.label })
+        assertEquals(20 to 20, result.elements.single().coordinate)
+        assertFalse(result.text.contains("hidden"))
+    }
+
+    @Test fun redactionsUseOutwardImagePixelsAndDoNotTranslateByTheWindowOrigin() {
+        val line = LocalOcrResult.Line("验证码 123456", 21, 11, 41, 21)
+        val result = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(line)), 200, 100,
+            VisualBounds(30, 70, 430, 270), ImageGeometry(30, 70, .125f, .125f, 50, 25))
+        assertEquals(listOf(Box(5, 2, 11, 6)), result.redactedBounds)
+        assertEquals(result.redactedBounds, result.secretBounds)
+        assertFalse(result.hasPoints)
+    }
+
+    @Test fun checkedPrivateNumbersAreMaskedWithoutBecomingSecretFields() {
+        val result = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(
+            line("4111111111111111"), line("继续", 20, 30))), 100, 100,
+            VisualBounds(0, 0, 100, 100), ImageGeometry(0, 0, 1f, 1f, 100, 100)).numbered(1, 7, "sample.app")
+        assertEquals(listOf(Box(0, 0, 10, 10)), result.redactedBounds)
+        assertTrue(result.secretBounds.isEmpty())
+        assertEquals(listOf("继续"), result.elements.map { it.label })
+    }
+
+    @Test fun ordinaryAndIrreversibleActionTextDoNotAcquireAPrivacyMask() {
+        val result = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(
+            line("继续"), line("立即支付", 20, 30))), 100, 100,
+            VisualBounds(0, 0, 100, 100), ImageGeometry(0, 0, 1f, 1f, 100, 100)).numbered(1, 7, "sample.app")
+        assertTrue(result.redactedBounds.isEmpty())
+        assertTrue(result.secretBounds.isEmpty())
+        assertEquals(2, result.elements.size)
+        assertNotNull(result.elements.last().sensitiveWord)
     }
 }

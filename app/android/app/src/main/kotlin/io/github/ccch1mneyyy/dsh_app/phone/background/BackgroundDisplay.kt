@@ -275,12 +275,12 @@ class BackgroundDisplay internal constructor(
         if (!epochCurrent && local != null) local = LocalOcrVisual.Output(
             LocalOcrBoundary.message(LocalOcrResult.Unavailable(
                 if (localOcr?.enabled == false) LocalOcrResult.Reason.DISABLED else LocalOcrResult.Reason.CANCELLED)),
-            local.sensitiveText, false)
+            local.sensitiveText, false, redactedBounds = local.redactedBounds, secretBounds = local.secretBounds)
         // Public images retain their original eligibility. The OCR-only token is committed
         // together with its exact observation, never after the resource publication gate.
-        val onlyOcr = ocrEpoch.takeIf { !image && epochCurrent && local?.hasPoints == true && local?.sensitiveText != true }
-        return snapshot(response, target, markNew = markNew, publishImage = image && local?.sensitiveText != true,
-            localText = local, coordinatesAllowed = local?.sensitiveText != true && (image || (epochCurrent && local?.hasPoints == true)),
+        val onlyOcr = ocrEpoch.takeIf { !image && epochCurrent && local?.hasPoints == true }
+        return snapshot(response, target, markNew = markNew, publishImage = image,
+            localText = local, coordinatesAllowed = image || (epochCurrent && local?.hasPoints == true),
             ocrOnlyEpoch = onlyOcr, runtimeAfter = runtimeAfter)
     }
 
@@ -311,19 +311,21 @@ class BackgroundDisplay internal constructor(
             return diagnostic(LocalOcrResult.Reason.PRIVACY_UNVERIFIED)
         val deadline = minOf(started + 4_800L, SystemClock.uptimeMillis() + 2_500L)
         val cancelled = { !localReadAllowed(target) || host.enabledEpoch() != expectedEpoch }
-        val result = try { BackgroundLocalOcr.read(jpeg, receipt, host, deadline, cancelled) }
+        val read = try { BackgroundLocalOcr.read(jpeg, receipt, host, deadline, cancelled) }
         catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             return diagnostic(LocalOcrResult.Reason.CANCELLED)
-        } catch (_: Exception) { LocalOcrResult.Failed(LocalOcrResult.Failure.ENGINE) }
+        } catch (_: Exception) { BackgroundLocalOcr.Read(LocalOcrResult.Failed(LocalOcrResult.Failure.ENGINE), jpeg) }
+        response.putByteArray("imageBytes", read.jpeg)
+        if (read.jpeg == null) response.remove("imageMime")
         // An already returned result can contain a same-frame privacy fact. Preserve that
         // fact even if OFF/deadline now suppresses its text and points; no further SDK work.
-        val output = LocalOcrVisual.format(result, receipt.width, receipt.height,
+        val output = LocalOcrVisual.format(read.text, receipt.width, receipt.height,
             VisualBounds(0, 0, receipt.width, receipt.height), ImageGeometry(0, 0, 1f, 1f, receipt.width, receipt.height))
         if (cancelled()) return diagnostic(if (!host.enabled) LocalOcrResult.Reason.DISABLED else LocalOcrResult.Reason.CANCELLED)
-            .copy(sensitiveText = output.sensitiveText)
+            .copy(sensitiveText = output.sensitiveText, redactedBounds = output.redactedBounds, secretBounds = output.secretBounds)
         if (SystemClock.uptimeMillis() >= deadline) return diagnostic(LocalOcrResult.Reason.DEADLINE)
-            .copy(sensitiveText = output.sensitiveText)
+            .copy(sensitiveText = output.sensitiveText, redactedBounds = output.redactedBounds, secretBounds = output.secretBounds)
         return output
     }
 
@@ -667,6 +669,9 @@ class BackgroundDisplay internal constructor(
         if (!coordinateSupported) return ActionResult(false, "当前后台通道不支持截图坐标，请更新并重新连接；未执行，也不会转到主屏。")
         if (!allowed()) return ActionResult(false, PhoneTasks.STOPPED_MESSAGE)
         if (!coordinateEpochCurrent()) return ActionResult(false, Reasons.of("staleSnapshot"), staleSnapshot = true)
+        val secretPoint = coordinateImage.secretAt(action.screenId, action.x, action.y)
+        if (secretPoint && !PhoneRegistry.unlocks().secretFields)
+            return ActionResult(false, "截图的这一块是已遮罩的密码 / 验证码区域，不代点。请交给用户。") // l10n:keep agent safety result
         val image = coordinateImage.take(action.screenId)
             // l10n:keep agent coordinate protocol
             ?: return ActionResult(false, "没有本任务最近一次已返回图片的后台坐标凭据。请显式 screen(image:true, background:true) 后核对；仍无凭据请用元素操作或交给用户，不要盲点。")
@@ -692,7 +697,9 @@ class BackgroundDisplay internal constructor(
             }
         }
         val response = try {
-            dispatch({ allowed() && coordinateEpochCurrent() }) { OwnerScopeProtocol.execute(channel(), ownerToken, request, it) }
+            dispatch({ allowed() && coordinateEpochCurrent() && (!secretPoint || PhoneRegistry.unlocks().secretFields) }) {
+                OwnerScopeProtocol.execute(channel(), ownerToken, request, it)
+            }
         } catch (_: Exception) {
             clearSnapshot()
             // The original lane never replays a request after a missing/throwing reply.
@@ -931,7 +938,9 @@ class BackgroundDisplay internal constructor(
         val eligible = if (coordinate == null) emptyMap() else BackgroundCoordinateImage.targets(
             response.get(Proto.COORDINATE_TARGETS_VERSION), response.get(Proto.COORDINATE_TARGET_INDICES),
             response.get(Proto.COORDINATE_TARGET_BOUNDS), elements.size, coordinate.width, coordinate.height)
-        coordinateImage.candidate(id, coordinate, eligible)
+        coordinateImage.candidate(id, coordinate, eligible, secretBounds = localText?.secretBounds.orEmpty().map {
+            VisualBounds(it.left, it.top, it.right, it.bottom)
+        })
         coordinateOcrEpoch = ocrOnlyEpoch
         if (coordinate != null) {
             // l10n:keep agent coordinate protocol

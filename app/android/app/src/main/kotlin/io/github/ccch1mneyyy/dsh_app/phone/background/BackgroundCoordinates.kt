@@ -114,6 +114,7 @@ internal class BackgroundCoordinateImage {
     private var scopeScreen: String? = null
     private var scope: VisualScope.Background? = null
     private var targets: Map<Int, VisualBounds> = emptyMap()
+    private var secretBounds: List<VisualBounds> = emptyList()
 
     @Synchronized fun publishScope(screenId: String, known: Boolean, owner: String, target: PhoneAppIdentity?) {
         scopeScreen = screenId
@@ -125,6 +126,8 @@ internal class BackgroundCoordinateImage {
     @Synchronized fun targetAt(screenId: String, x: Int, y: Int): Int? =
         if (accepted && screen == screenId && scopeScreen == screenId && scope != null)
             targets.entries.singleOrNull { it.value.contains(x, y) }?.key else null
+    @Synchronized fun secretAt(screenId: String, x: Int, y: Int): Boolean =
+        accepted && screen == screenId && secretBounds.any { it.contains(x, y) }
 
     companion object {
         fun targets(version: Any?, indices: Any?, bounds: Any?, count: Int, width: Int, height: Int): Map<Int, VisualBounds> {
@@ -145,8 +148,10 @@ internal class BackgroundCoordinateImage {
     private var screen: String? = null
     private var receipt: Receipt? = null
     private var accepted = false
-    @Synchronized fun candidate(screenId: String, value: Receipt?, eligible: Map<Int, VisualBounds> = emptyMap()) {
+    @Synchronized fun candidate(screenId: String, value: Receipt?, eligible: Map<Int, VisualBounds> = emptyMap(),
+                                secretBounds: List<VisualBounds> = emptyList()) {
         screen = screenId; receipt = value; accepted = false; targets = eligible.toMap()
+        this.secretBounds = secretBounds.toList()
     }
     @Synchronized fun accept(screenId: String) { if (screen == screenId && receipt != null) accepted = true }
     @Synchronized fun take(screenId: String): Receipt? {
@@ -154,5 +159,5 @@ internal class BackgroundCoordinateImage {
         clear()
         return result
     }
-    @Synchronized fun clear() { screen = null; receipt = null; accepted = false; targets = emptyMap() }
+    @Synchronized fun clear() { screen = null; receipt = null; accepted = false; targets = emptyMap(); secretBounds = emptyList() }
 }

@@ -8,6 +8,40 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class BackgroundCoordinatesTest {
+    @Test fun ocrSecretRegionsBelongOnlyToTheAcceptedCandidate() {
+        val image = BackgroundCoordinateImage()
+        val receipt = BackgroundCoordinateImage.Receipt("nonce", 100, 200)
+        val region = io.github.ccch1mneyyy.dsh_app.phone.VisualBounds(10, 20, 30, 40)
+        image.candidate("b1", receipt, secretBounds = listOf(region))
+        assertFalse(image.secretAt("b1", 15, 25))
+        image.accept("b1")
+        assertTrue(image.secretAt("b1", 15, 25))
+        assertFalse(image.secretAt("b1", 30, 25))
+        assertFalse(image.secretAt("b2", 15, 25))
+        assertNotNull(image.take("b1"))
+        assertFalse(image.secretAt("b1", 15, 25))
+        image.candidate("b2", receipt)
+        image.accept("b2")
+        assertFalse(image.secretAt("b2", 15, 25))
+    }
+
+    @Test fun replacingOrClearingTheCoordinateImageDropsItsOcrRegions() {
+        val image = BackgroundCoordinateImage()
+        val receipt = BackgroundCoordinateImage.Receipt("nonce", 100, 200)
+        val regions = mutableListOf(io.github.ccch1mneyyy.dsh_app.phone.VisualBounds(10, 20, 30, 40))
+        image.candidate("b1", receipt, secretBounds = regions)
+        regions.clear()
+        image.accept("b1")
+        assertTrue(image.secretAt("b1", 15, 25))
+        image.candidate("b2", receipt)
+        image.accept("b2")
+        assertFalse(image.secretAt("b1", 15, 25))
+        assertFalse(image.secretAt("b2", 15, 25))
+        image.candidate("b3", receipt, secretBounds = listOf(io.github.ccch1mneyyy.dsh_app.phone.VisualBounds(10, 20, 30, 40)))
+        image.accept("b3"); image.clear()
+        assertFalse(image.secretAt("b3", 15, 25))
+    }
+
     private val scope = BackgroundCoordinateObservation.Scope(Any(), "owner", PhoneAppIdentity("example.app", 1010123))
     private val window = BackgroundVisualObservation.Window(7, 0, 0, 48, 48)
     private fun image(at: Long = 100, color: Int = 0xff303030.toInt()) = ImageObservation(

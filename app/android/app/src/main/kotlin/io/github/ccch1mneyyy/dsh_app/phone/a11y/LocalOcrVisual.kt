@@ -9,13 +9,35 @@ internal object LocalOcrVisual {
     data class Region(val text: String, val risk: Boolean, val legacy: String,
         val point: Pair<Int, Int>?, val bounds: Box?)
 
+    /** Screenshot-pixel rectangles from this OCR frame, independent of the text-output budget. */
+    data class Redactions(val redactedBounds: List<Box>, val secretBounds: List<Box>)
+
+    fun redactions(result: LocalOcrResult, rawWidth: Int, rawHeight: Int, width: Int, height: Int): Redactions {
+        if (result !is LocalOcrResult.Recognized || rawWidth <= 0 || rawHeight <= 0 || width <= 0 || height <= 0)
+            return Redactions(emptyList(), emptyList())
+        val redacted = mutableListOf<Box>()
+        val secrets = mutableListOf<Box>()
+        for (line in result.lines) {
+            val secret = SafetyRules.isSecret(line.text)
+            if (!secret && ScreenMask.mask(line.text) == line.text) continue
+            if (line.left < 0 || line.top < 0 || line.right <= line.left || line.bottom <= line.top ||
+                line.right > rawWidth || line.bottom > rawHeight) continue
+            val box = Box(floor(line.left, width, rawWidth), floor(line.top, height, rawHeight),
+                ceil(line.right, width, rawWidth), ceil(line.bottom, height, rawHeight))
+            redacted += box
+            if (secret) secrets += box
+        }
+        return Redactions(redacted.distinct(), secrets.distinct())
+    }
+
     /** Visible native control from this capture, already classified as an ordinary visual target. */
     data class NativeTarget(val windowId: Int, val packageName: String?, val label: String,
         val fullText: String, val bounds: Box)
 
     data class Output(val text: String, val sensitiveText: Boolean, val hasPoints: Boolean,
         val elements: List<ScreenElement> = emptyList(), private val regions: List<Region> = emptyList(),
-        private val truncated: Boolean = false, private val readOnlyTexts: List<String> = emptyList()) {
+        private val truncated: Boolean = false, private val readOnlyTexts: List<String> = emptyList(),
+        val redactedBounds: List<Box> = emptyList(), val secretBounds: List<Box> = emptyList()) {
 
         /** Call only after this capture has a coordinate candidate; it does not accept that candidate. */
         fun numbered(firstId: Int, windowId: Int, packageName: String?,
@@ -81,6 +103,7 @@ internal object LocalOcrVisual {
         viewport: VisualBounds, geometry: ImageGeometry): Output {
         if (result !is LocalOcrResult.Recognized) return Output(LocalOcrBoundary.message(result), false, false)
         val sensitive = result.lines.any { SafetyRules.isSecret(it.text) || ScreenMask.mask(it.text) != it.text }
+        val redactions = redactions(result, rawWidth, rawHeight, geometry.width, geometry.height)
         var hasPoints = false
         val regions = mutableListOf<Region>()
         var truncated = false
@@ -103,25 +126,26 @@ internal object LocalOcrVisual {
             // be recognized by this matcher; SDK admission and existing known-secret gates remain.
             val secret = SafetyRules.isSecret(line.text)
             val text = if (secret) SafetyRules.MASK else ScreenMask.mask(line.text)
+            val privateText = secret || text != line.text
             val risk = secret || SafetyRules.sensitiveWord(line.text) != null
             val validBox = rawWidth > 0 && rawHeight > 0 && line.left >= 0 && line.top >= 0 &&
                 line.right > line.left && line.bottom > line.top && line.right <= rawWidth && line.bottom <= rawHeight
             val box = if (validBox && validGeometry) VisualBounds(
                 floor(line.left, geometry.width, rawWidth), floor(line.top, geometry.height, rawHeight),
                 ceil(line.right, geometry.width, rawWidth), ceil(line.bottom, geometry.height, rawHeight)) else null
-            val x = if (box != null && !sensitive) hit(box.left, box.right, viewport.left,
+            val x = if (box != null && !privateText) hit(box.left, box.right, viewport.left,
                 viewport.right - viewport.left, rawWidth, line.left, line.right) { geometry.toScreen(it, 0)!!.first } else null
-            val y = if (box != null && !sensitive) hit(box.top, box.bottom, viewport.top,
+            val y = if (box != null && !privateText) hit(box.top, box.bottom, viewport.top,
                 viewport.bottom - viewport.top, rawHeight, line.top, line.bottom) { geometry.toScreen(0, it)!!.second } else null
+            val point = if (x != null && y != null && redactions.redactedBounds.none { it.contains(x, y) }) x to y else null
             // l10n:keep model OCR format; quote after masking, never interpolate raw OCR
             val record = "V${index + 1} ${Json.write(text)}" +
                 (if (risk) " [敏感线索，需逐步确认或交用户]" else "") +
                 (if (box != null) " box=[${box.left},${box.top},${box.right},${box.bottom})" else "") +
-                (if (x != null && y != null) " point=($x,$y)" else " [只读文字，未提供点击点]") + "\n"
+                (if (point != null) " point=(${point.first},${point.second})" else " [只读文字，未提供点击点]") + "\n"
             val size = record.toByteArray(Charsets.UTF_8).size
             if (bytes + size + reserve > MAX_BYTES) { out.append(TRUNCATED); truncated = true; break }
             out.append(record)
-            val point = if (x != null && y != null) x to y else null
             val bounds = if (point != null) Box(
                 viewport.left + floor(line.left, viewport.right - viewport.left, rawWidth),
                 viewport.top + floor(line.top, viewport.bottom - viewport.top, rawHeight),
@@ -132,7 +156,7 @@ internal object LocalOcrVisual {
             bytes += size
         }
         return Output(out.toString(), sensitive, hasPoints, regions = regions.toList(), truncated = truncated,
-            readOnlyTexts = regions.map { it.text })
+            readOnlyTexts = regions.map { it.text }, redactedBounds = redactions.redactedBounds, secretBounds = redactions.secretBounds)
     }
 
     private fun floor(value: Int, shown: Int, raw: Int): Int = (value.toLong() * shown / raw).toInt()

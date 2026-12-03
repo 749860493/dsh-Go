@@ -126,7 +126,8 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
             val sx = w.toFloat() / origin.width.coerceAtLeast(1)
             val sy = h.toFloat() / origin.height.coerceAtLeast(1)
             val geometry = ImageGeometry(origin.left, origin.top, sx, sy, w, h)
-            val observation = ImageObservation(geometry, raw.capturedUptimeMs, frame)
+            val redactions = LocalOcrVisual.redactions(localText, bitmap.width, bitmap.height, w, h)
+            val observation = ImageObservation(geometry, raw.capturedUptimeMs, frame, redactions.secretBounds)
             val viewport = io.github.ccch1mneyyy.dsh_app.phone.VisualBounds(origin.left, origin.top, origin.right, origin.bottom)
             if (!image) return Shot(null, null, geometry, false, null, takenAt, observation,
                 localText, bitmap.width, bitmap.height, viewport,
@@ -139,7 +140,7 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
                 scaled = mutable
             }
             try {
-                draw(scaled, marks, secrets, origin, sx, sy)
+                draw(scaled, marks, secrets, origin, sx, sy, redactions.redactedBounds)
                 val out = ByteArrayOutputStream()
                 scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
                 return Shot(out.toByteArray(), "image/jpeg", geometry, false, null, takenAt,
@@ -246,7 +247,8 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
         return dark >= n * n * 97 / 100
     }
 
-    private fun draw(bitmap: Bitmap, marks: List<ScreenElement>, secrets: List<Box>, origin: Box, sx: Float, sy: Float) {
+    private fun draw(bitmap: Bitmap, marks: List<ScreenElement>, secrets: List<Box>, origin: Box, sx: Float, sy: Float,
+                     ocrRedactions: List<Box>) {
         val canvas = Canvas(bitmap)
         val grey = Paint().apply { color = Color.rgb(128, 128, 128) }
         for (b in secrets) {
@@ -271,6 +273,9 @@ internal class ScreenShooter(private val service: AccessibilityService, private 
             canvas.drawRoundRect(box, 4f, 4f, tag)
             canvas.drawRoundRect(box, 4f, 4f, halo)
             canvas.drawText(label, left + 4f, top + 1f - metrics.ascent, text)
+        }
+        for (b in ocrRedactions) {
+            canvas.drawRect(b.left.toFloat(), b.top.toFloat(), b.right.toFloat(), b.bottom.toFloat(), grey)
         }
     }
 
