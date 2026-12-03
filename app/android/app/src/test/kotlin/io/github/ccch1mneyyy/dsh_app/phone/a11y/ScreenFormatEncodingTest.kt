@@ -96,8 +96,8 @@ class ScreenFormatEncodingTest {
         val screen = format(button(raw))
         val received = Json.parse(String(Json.write(screen.text).toByteArray(Charsets.UTF_8),
             Charsets.UTF_8)) as String
-        val rowPrefix = "  [1] 按钮 "
-        val label = received.lines().single { it.startsWith(rowPrefix) }.removePrefix(rowPrefix)
+        val rowPrefix = "[1] 按钮 "
+        val label = received.lines().map { it.trimStart() }.single { it.startsWith(rowPrefix) }.removePrefix(rowPrefix)
         val request = Json.write(mapOf("steps" to listOf(mapOf(
             "do" to "tap", "on" to mapOf("text" to label, "role" to "button"),
         ))))
