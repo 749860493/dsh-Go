@@ -166,12 +166,13 @@ void main() {
   late CompanionMemoryStore store;
   var now = 1000000;
   var nextId = 0;
+  var requestBudget = const CompanionMemoryBudget();
   final forcedIds = <String>[];
   String id() =>
       forcedIds.isEmpty ? '00000000-0000-4000-8000-${(++nextId).toString().padLeft(12, '0')}' : forcedIds.removeAt(0);
   void open() {
     database = sqlite3.open('${directory.path}/memory.sqlite');
-    store = CompanionMemoryStore(database, nowMilliseconds: () => now, createId: id);
+    store = CompanionMemoryStore(database, nowMilliseconds: () => now, createId: id, requestBudget: requestBudget);
   }
 
   void reopen() {
@@ -218,6 +219,7 @@ void main() {
     directory = await Directory.systemTemp.createTemp('companion-memory-flow-');
     now = 1000000;
     nextId = 0;
+    requestBudget = const CompanionMemoryBudget();
     forcedIds.clear();
     open();
   });
@@ -1374,6 +1376,7 @@ void main() {
           mixed['text'],
         ]);
         final coffeeBefore = store.cards().singleWhere((card) => card['id'] == coffee['id']);
+        store.setRequestBudget(const CompanionMemoryBudget(dailyOutputTokens: 3000));
         for (var i = 0; i < 3; i++) {
           expect(reserve(), isNotNull);
         }
@@ -2631,9 +2634,49 @@ void main() {
       expect(reserve(), isNotNull, reason: 'the old three-yuan ceiling must not stop later memory work');
       expect(store.requests().first['estimated_cny'], 3);
     });
+
+    test('changing the allowance applies to new requests and keeps existing receipts', () {
+      store.setRequestBudget(const CompanionMemoryBudget(dailyInputTokens: 6000, dailyOutputTokens: 800));
+      final request = reserve()!;
+      store.markRequestSent(request);
+      store.finishRequest(request, terminal: 'complete');
+      final before = store.requests();
+      expect(reserve(), isNull);
+      store.setRequestBudget(const CompanionMemoryBudget(dailyInputTokens: 12000, dailyOutputTokens: 1600));
+      expect(reserve(), isNotNull);
+      expect(store.requests().first, before.single);
+      expect(reserve(input: 1, output: 0), isNull);
+      expect(reserve(input: 0, output: 1), isNull);
+      expect(reserve(category: 'chat'), isNotNull);
+    });
+
+    test('an invalid settings value leaves the current allowance in place', () {
+      final before = store.requestBudget;
+      for (final invalid in [
+        const CompanionMemoryBudget(dailyExtractRequests: -1),
+        const CompanionMemoryBudget(dailyInputTokens: -1),
+        const CompanionMemoryBudget(dailyOutputTokens: -1),
+        const CompanionMemoryBudget(monthlyCny: -1),
+      ]) {
+        expect(() => store.setRequestBudget(invalid), throwsArgumentError);
+        expect(store.requestBudget, same(before));
+      }
+    });
   });
 
   group('request receipts and rolling reservations', () {
+    setUp(() {
+      // Keep these receipt/window boundary cases small and independent of the
+      // default capacity for a full day of multi-round maintenance.
+      requestBudget = const CompanionMemoryBudget(
+        dailyExtractRequests: 10,
+        dailyInputTokens: 24000,
+        dailyOutputTokens: 3000,
+        monthlyCny: 3,
+      );
+      store.setRequestBudget(requestBudget);
+    });
+
     test('normalized output overrun closes the actual auxiliary budget without pretending raw usage is known', () {
       final request = reserve()!;
       store.markRequestUncertain(request);

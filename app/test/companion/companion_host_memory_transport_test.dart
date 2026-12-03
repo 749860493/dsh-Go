@@ -782,14 +782,14 @@ void main() {
         expect(store.archive['cursor_seq'], cursorBefore);
         expect(store.followups().single['state'], 'pending', reason: 'a rejected request is not a shown question');
         expect(host.posts, hasLength(1), reason: 'no replay or automatic fallback');
-        // Exactly 3000 new output tokens fit only if the prior preflight is
+        // The full output allowance fits only if the prior preflight is
         // proven unsent. An uncertain followup retains its 128-token hold.
         final next = store.reserveRequest(
           category: 'extract',
           provider: route.provider,
           model: route.model,
           inputTokens: 1,
-          outputTokens: 3000,
+          outputTokens: store.requestBudget.dailyOutputTokens,
         );
         expect(next, uncertain ? isNull : isNotNull);
       });

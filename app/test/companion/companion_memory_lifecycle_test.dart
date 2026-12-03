@@ -237,6 +237,51 @@ void main() {
     client.close();
   });
 
+  test('memory allowance settings apply immediately and survive an owner restart', () async {
+    SharedPreferences.setMockInitialValues({});
+    final root = Directory.systemTemp.createTempSync('companion-budget-reopen');
+    final first = ProviderContainer();
+    final owner = await first.read(companionMemoryOwnerProvider(root.absolute.path).future);
+    expect(owner.requestBudget.toJson(), const CompanionMemoryBudget().toJson());
+    const budget = CompanionMemoryBudget(
+      dailyExtractRequests: 3,
+      dailyInputTokens: 12345,
+      dailyOutputTokens: 1234,
+      monthlyCny: 5,
+    );
+    await owner.setRequestBudget(budget);
+    expect(owner.store.requestBudget.toJson(), budget.toJson());
+    expect(
+      owner.store.reserveRequest(
+        category: 'extract',
+        provider: 'configured',
+        model: 'configured',
+        inputTokens: 12346,
+        outputTokens: 0,
+      ),
+      isNull,
+    );
+    first.dispose();
+    final second = ProviderContainer();
+    try {
+      final reopened = await second.read(companionMemoryOwnerProvider(root.absolute.path).future);
+      expect(reopened.requestBudget.toJson(), budget.toJson());
+      expect(
+        reopened.store.reserveRequest(
+          category: 'extract',
+          provider: 'configured',
+          model: 'configured',
+          inputTokens: 12345,
+          outputTokens: 1234,
+        ),
+        isNotNull,
+      );
+    } finally {
+      second.dispose();
+      root.deleteSync(recursive: true);
+    }
+  });
+
   test('one path gives one owner across visits, and an ordinary container restart reopens its archive', () async {
     SharedPreferences.setMockInitialValues({});
     final root = Directory.systemTemp.createTempSync('companion-owner-reopen');

@@ -20,6 +20,7 @@ import 'companion_public_lookup.dart';
 import 'companion_widget.dart';
 
 const _screenMemoryKey = 'companion_screen_memory';
+const _memoryBudgetKey = 'companion_memory_budget';
 
 /// Key by the absolute folder path, not Directory object identity. This
 /// provider stays alive across room visits; it owns the Dart connection. The
@@ -29,11 +30,16 @@ final companionMemoryOwnerProvider = FutureProvider.family<CompanionMemoryOwner,
   await root.create(recursive: true);
   final preferences = await SharedPreferences.getInstance();
   if (!ref.mounted) throw const DshClosedException('Memory owner closed');
+  final savedBudget = preferences.getString(_memoryBudgetKey);
+  final requestBudget = savedBudget == null
+      ? const CompanionMemoryBudget()
+      : CompanionMemoryBudget.fromJson(jsonDecode(savedBudget) as Map<String, Object?>);
   final memory = CompanionMemoryOwner(
     CompanionMemoryStore(
       sqlite3.open('${root.path}/memory.sqlite'),
       nowMilliseconds: () => DateTime.now().millisecondsSinceEpoch,
       screenMemoryEnabled: preferences.getBool(_screenMemoryKey) ?? true,
+      requestBudget: requestBudget,
     ),
     CompanionLocal.at(root),
   );
@@ -80,6 +86,18 @@ class CompanionMemoryOwner extends ChangeNotifier {
   bool get working => _worker?.busy == true;
 
   bool get screenMemoryEnabled => store.screenMemoryEnabled;
+
+  CompanionMemoryBudget get requestBudget => store.requestBudget;
+
+  /// Applies to the next reservation without clearing previous usage.
+  Future<void> setRequestBudget(CompanionMemoryBudget budget) async {
+    store.setRequestBudget(budget);
+    changed();
+    final preferences = await SharedPreferences.getInstance();
+    if (!await preferences.setString(_memoryBudgetKey, jsonEncode(budget.toJson()))) {
+      throw StateError('memory allowance not saved');
+    }
+  }
 
   /// Applies at once; throws when the choice could not be kept for the next
   /// launch (Android's commit() can report false instead of throwing).

@@ -74,18 +74,50 @@ class _MemoryMergePlan {
   final List<String>? controlAnchors;
 }
 
+/// Shared auxiliary allowance. Each physical tool-loop request spends tokens;
+/// ordinary chat remains outside these rolling 24-hour / 30-day limits.
+class CompanionMemoryBudget {
+  const CompanionMemoryBudget({
+    this.dailyExtractRequests = 256,
+    this.dailyInputTokens = 256 * memoryBatchInputTokens * 2,
+    this.dailyOutputTokens = 256 * memoryBatchOutputTokens,
+    this.monthlyCny = 300,
+  });
+
+  final int dailyExtractRequests, dailyInputTokens, dailyOutputTokens, monthlyCny;
+
+  factory CompanionMemoryBudget.fromJson(Map<String, Object?> json) {
+    const defaults = CompanionMemoryBudget();
+    return CompanionMemoryBudget(
+      dailyExtractRequests: json['dailyExtractRequests'] as int? ?? defaults.dailyExtractRequests,
+      dailyInputTokens: json['dailyInputTokens'] as int? ?? defaults.dailyInputTokens,
+      dailyOutputTokens: json['dailyOutputTokens'] as int? ?? defaults.dailyOutputTokens,
+      monthlyCny: json['monthlyCny'] as int? ?? defaults.monthlyCny,
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'dailyExtractRequests': dailyExtractRequests,
+    'dailyInputTokens': dailyInputTokens,
+    'dailyOutputTokens': dailyOutputTokens,
+    'monthlyCny': monthlyCny,
+  };
+}
+
 class CompanionMemoryStore {
   /// Takes ownership of [database]. Use one connection on the owning isolate.
   CompanionMemoryStore(Database database, {
     required int Function() nowMilliseconds,
     String Function()? createId,
     bool screenMemoryEnabled = true,
+    CompanionMemoryBudget requestBudget = const CompanionMemoryBudget(),
   })
     : _db = database,
       _now = nowMilliseconds,
       _screenMemoryEnabled = screenMemoryEnabled,
       _createId = createId ?? uuidV4 {
     try {
+      setRequestBudget(requestBudget);
       _db.execute('PRAGMA foreign_keys = ON');
       _db.execute('PRAGMA busy_timeout = 1000');
       final version = _db.select('PRAGMA user_version').single['user_version'] as int;
@@ -347,6 +379,7 @@ class CompanionMemoryStore {
   final int Function() _now;
   final String Function() _createId;
   bool _screenMemoryEnabled;
+  late CompanionMemoryBudget _requestBudget;
 
   _PendingRawErase? _pendingRawErase;
   PreparedStatement? _controlRevisionQuery;
@@ -367,6 +400,22 @@ class CompanionMemoryStore {
   String get lightSessionId => archive['light_session_id'] as String;
 
   bool get screenMemoryEnabled => _screenMemoryEnabled;
+
+  CompanionMemoryBudget get requestBudget => _requestBudget;
+
+  /// A zero allowance permits no spend in that dimension. Existing
+  /// receipts keep their original costs when the person's limit changes.
+  void setRequestBudget(CompanionMemoryBudget budget) {
+    if ([budget.dailyExtractRequests, budget.dailyInputTokens, budget.dailyOutputTokens].any(
+          (value) => _usageCount(value) == null,
+        ) ||
+        budget.monthlyCny < 0 ||
+        budget.monthlyCny > 90071992) {
+      // The monetary allowance must also fit exact integer 1e-8 CNY units.
+      throw ArgumentError.value(budget, 'budget', 'Invalid companion memory allowance');
+    }
+    _requestBudget = budget;
+  }
 
   /// Applies to new screen memories, not already remembered shared moments.
   /// Retire captured work before returning so an in-flight answer cannot save it.
@@ -2588,14 +2637,17 @@ class CompanionMemoryStore {
         }
         return true;
       }).length;
-      if ((category == 'extract' && sameKind >= 10) || (category == 'organize' && sameKind >= 1)) {
+      if ((category == 'extract' && sameKind >= requestBudget.dailyExtractRequests) ||
+          (category == 'organize' && sameKind >= 1)) {
         return null;
       }
       final input = daily.fold<int>(inputTokens, (sum, row) => sum + _heldInput(row));
       final output = daily.fold<int>(outputTokens, (sum, row) => sum + _heldOutput(row));
-      if (input > 24000 || output > 3000) return null;
+      if (input > requestBudget.dailyInputTokens || output > requestBudget.dailyOutputTokens) return null;
       if (reservedCost != null) {
+        final monthlyLimit = requestBudget.monthlyCny * 100000000;
         var monthly = reservedCost;
+        if (monthly > monthlyLimit) return null;
         for (final row in rows) {
           final time = row['sent_at_ms'] ?? row['uncertain_at_ms'] ?? row['reserved_at_ms'];
           if ((time as int) <= at - 30 * 86400000 ||
@@ -2606,9 +2658,8 @@ class CompanionMemoryStore {
           monthly += _heldCost(row);
           // Stop before another large but valid integer observation could
           // overflow the running 64-bit sum.
-          if (monthly > 300000000) return null;
+          if (monthly > monthlyLimit) return null;
         }
-        if (monthly > 300000000) return null;
       }
     }
     final id = _createId();
@@ -3159,7 +3210,7 @@ class CompanionMemoryStore {
   );
 
   // Peak rates verified for this route: CNY 2 uncached input / .04 cache read /
-  // 8 output per million. Integer 1e-8 CNY units avoid a floating boundary at 3.
+  // 8 output per million. Integer 1e-8 CNY units keep the budget boundary exact.
   int _costUnits(int input, int read, int output) => input * 200 + read * 4 + output * 800;
 
   int _heldCost(Row row) {
