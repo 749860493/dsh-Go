@@ -181,6 +181,34 @@ class ScreenDigestTest {
         assertTrue(text, text.endsWith("（只列变化：其余 ${before.elements.size} 项与 s7 相同，编号不变）"))
     }
 
+    @Test fun aChangedLeafWhoseAncestorsFillTheScreenUsesTheShorterFullSnapshot() {
+        val before = nestedSwitchScreen(false, "s7")
+        val after = nestedSwitchScreen(true, "s8")
+        assertEquals(3, after.elements.size)
+        assertEquals(before.elements.map { Triple(it.id, it.parentId, it.listId) },
+            after.elements.map { Triple(it.id, it.parentId, it.listId) })
+        assertEquals(2, after.element(3)!!.parentId)
+        assertEquals(1, after.element(3)!!.listId)
+        assertEquals(listOf(2), after.elements.indices.filter {
+            before.elements[it].observationKey != after.elements[it].observationKey
+        })
+        val text = digest("s7", before, "s8", after)
+        assertEquals(after.text, text)
+        assertFalse(text, text.contains("只列变化"))
+    }
+
+    private fun nestedSwitchScreen(checked: Boolean, id: String): FormattedScreen {
+        val frame = Box(0, 0, 400, 800)
+        val control = UiNode(className = "android.widget.Switch", text = "通知", clickable = true,
+            checkable = true, checked = checked, bounds = Box(200, 300, 380, 350))
+        val row = UiNode(className = "android.widget.LinearLayout", text = "设置项目", clickable = true,
+            bounds = Box(10, 250, 390, 400), children = listOf(control))
+        val list = UiNode(className = "android.widget.ScrollView", desc = "通知设置", scrollable = true,
+            scroll = Scroll.FORWARD, bounds = Box(0, 200, 400, 600), children = listOf(row))
+        return ScreenFormat.format(ScreenInput(id, "示例", "example.app", 400, 800, false,
+            listOf(UiWindow(1, WindowKind.APP, "example.app", null, frame, UiNode(bounds = frame, children = listOf(list))))))
+    }
+
     private fun nestedScreen(id: String, labels: List<String>): FormattedScreen {
         val frame = Box(0, 0, 400, 1400)
         val fixed = (0..8).map { index -> UiNode(className = "android.widget.Button",
