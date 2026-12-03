@@ -16,9 +16,7 @@ internal class ScreenObservation(
     val poorTree = windows.isNotEmpty() && ScreenFormat.textCount(windows) < ScreenFormat.POOR_TREE
     private data class Window(val id: Int, val kind: WindowKind, val packageName: String?, val title: String?, val bounds: Box)
     // The index and observation keys use the same flatten order. Retain masked keys/bounds, not the raw tree.
-    private val coordinateElements = ScreenFormat.index(windows).map { it.bounds }.let { bounds ->
-        if (bounds.size == elements.size) bounds.zip(elements) else null
-    }
+    private val coordinateElements = ScreenFormat.index(windows).map { it.bounds }.zip(elements)
     private val windows = windows.map { Window(it.id, it.kind, it.packageName, it.title, it.bounds) }
     private val coordinateOcclusions = coordinateOcclusions.toList()
 
@@ -70,14 +68,14 @@ internal class ScreenObservation(
                 window.copy(title = null, bounds = area)
             }
         }
-        fun localElements(observation: ScreenObservation) = observation.coordinateElements?.filter {
+        fun localElements(observation: ScreenObservation) = observation.coordinateElements.filter {
             !it.first.intersect(region).isEmpty
         }
         fun localOcclusions(observation: ScreenObservation) = observation.coordinateOcclusions.mapNotNull {
             it.intersect(region).takeUnless(Box::isEmpty)
         }
-        val currentKeys = localElements(this) ?: return false
-        val previousKeys = localElements(previous) ?: return false
+        val currentKeys = localElements(this)
+        val previousKeys = localElements(previous)
         return localWindows(this) == localWindows(previous) && currentKeys == previousKeys &&
             localOcclusions(this) == localOcclusions(previous)
     }

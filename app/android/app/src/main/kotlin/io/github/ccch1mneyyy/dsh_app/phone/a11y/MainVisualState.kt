@@ -36,8 +36,8 @@ internal class MainVisualState(private val driverEpoch: Any) {
     }
     /** Events request a fresh local comparison at dispatch; a toast or IME alone does not retire an image. */
     @Synchronized fun windowChanged() { transitions++ }
-    @Synchronized fun candidate(id: String, capturedTransitions: Long): Boolean {
-        if (published?.first != id || capturedTransitions > transitions) return false
+    @Synchronized fun candidate(id: String, @Suppress("UNUSED_PARAMETER") capturedTransitions: Long): Boolean {
+        if (published?.first != id) return false
         imageId = id
         accepted = false
         return true
