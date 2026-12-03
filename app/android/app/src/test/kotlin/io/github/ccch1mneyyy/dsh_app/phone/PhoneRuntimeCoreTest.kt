@@ -1521,6 +1521,39 @@ class PhoneRuntimeCoreTest {
         }
     }
 
+    @Test fun anUnlockedOpenStillUsesItsBaselineOnTheSelectedScreen() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            f.unknownLaunch = screen == PhoneScreen.MAIN
+            if (screen == PhoneScreen.BACKGROUND) f.main.packageName = "other.app"
+            driver.afterBaseline = {
+                assertFalse(f.locked)
+                assertEquals(1, f.prompts.size)
+                assertEquals(2, driver.reads)
+                assertEquals(0, f.launchCount)
+                driver.nodes = listOf(button("opened screen"))
+            }
+
+            val output = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to screen.name.lowercase(),
+                "steps" to listOf(mapOf("do" to "open", "app" to "sample.app",
+                    "expect" to mapOf("changed" to true)))))
+            val result = checkNotNull(output.nativePlanResult)
+            assertEquals(PlanOutcome.DONE, result.outcome)
+            assertFalse(output.isError)
+            assertEquals(1, f.launchCount)
+            assertEquals(1, driver.baselineCalls)
+            assertEquals(3, driver.reads)
+            assertEquals(0, if (screen == PhoneScreen.MAIN) f.background.reads else f.main.reads)
+            assertEquals(1, f.prompts.size)
+            assertEquals(1013L, f.time.get())
+            assertTrue(f.actions.isEmpty())
+            val step = result.steps.single()
+            assertEquals(7L, step.waitMs)
+            assertNotNull(step.satisfiedExpect)
+            assertEquals("sample.app", step.packageAfter)
+        }
+    }
+
     @Test fun mainOpenExpectationTimeoutKeepsItsReceiptAndStopsBeforeTheNextAction() {
         Fixture().use { f ->
             f.afterLaunch = { f.main.packageName = "different.foreground" }
