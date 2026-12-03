@@ -393,9 +393,9 @@ class PhoneSkillPostconditionInputEchoTest {
         assertFalse(embedded.contains(observed.display))
         val after = fromNodes("s2", listOf(
             UiNode(text = "Saved: $value", bounds = Box(20, 740, 400, 800)),
-            UiNode(desc = embedded, bounds = Box(20, 840, 400, 900)),
+            UiNode(desc = embedded, viewId = "$pkg:id/embedded", bounds = Box(20, 840, 400, 900)),
         ))
-        val required = PlanCondition.Exists(PlanSelector.Literal(desc = embedded))
+        val required = PlanCondition.Exists(PlanSelector.Literal(desc = embedded, viewId = "$pkg:id/embedded"))
         assertEquals(ConditionCheck.Met, RuntimeConditions.check(required, after, null))
         val sources = PhoneSkillClippedSources.observePostconditions(observed.result.steps.last().observedPostconditions, after)
         val actual = observed.copy(plan = observed.plan.copy(steps = observed.plan.steps.dropLast(1) +
