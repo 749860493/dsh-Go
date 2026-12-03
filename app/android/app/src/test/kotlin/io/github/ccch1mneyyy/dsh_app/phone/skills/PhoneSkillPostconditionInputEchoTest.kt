@@ -434,8 +434,8 @@ class PhoneSkillPostconditionInputEchoTest {
                 it.copy(postconditionClippedSources = emptyList())
             })
             val prepared = PhoneSkillScriptCompiler.prepareRun(observed.plan, result)
-            assertNull("after_sources=$includeAfterSources; limited=${result.steps.last().postconditionClippedSources.any { it.limited }}",
-                prepared.record.rejection)
+            assertNull("after_sources=$includeAfterSources", prepared.record.rejection)
+            assertTrue(prepared.clippedSources.isEmpty())
             val admitted = PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepared)
             val compiled = PhoneSkillScriptCompiler.compilePrepared(trace(observed), admitted.map { it.record })
             assertTrue(compiled.toString(), compiled is PhoneSkillScriptCompiler.Result.Ready)
