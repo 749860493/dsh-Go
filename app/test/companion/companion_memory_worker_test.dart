@@ -722,7 +722,7 @@ void main() {
         expect(sent.last['reserved_input'], 6500, reason: 'the full physical cost is reserved, not the 1000 increment');
         expect(phone.store.messages().single['extraction_state'], 'done');
       } else {
-        expect(phone.store.messages().single['extraction_state'], 'skipped');
+        expect(phone.store.messages().single['extraction_state'], 'pending');
       }
       expect(phone.store.cards().single['text'], '我的咖啡喝无糖。');
       final receipts = phone.store.requests();

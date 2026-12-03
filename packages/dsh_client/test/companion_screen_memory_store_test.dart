@@ -384,6 +384,9 @@ void main() {
       expect(rows['unserved-user']!['extraction_state'], 'pending');
       expect(store.cards().map((row) => row['id']), committed ? [savedCard] : isEmpty);
 
+      final resumed = begin(claim(), role: servedRole);
+      expect((resumed['sources'] as List).map((row) => (row as MemoryRow)['id']), ['served-user']);
+      store.finishAgentMaintenance(turnId: resumed['id']! as String, complete: true);
       final unserved = begin(claim(), role: character);
       expect((unserved['sources'] as List).map((row) => (row as MemoryRow)['id']), ['unserved-user']);
       expect(
@@ -394,9 +397,6 @@ void main() {
         isTrue,
       );
       store.finishAgentMaintenance(turnId: unserved['id']! as String, complete: true);
-      final resumed = begin(claim(), role: servedRole);
-      expect((resumed['sources'] as List).map((row) => (row as MemoryRow)['id']), ['served-user']);
-      store.finishAgentMaintenance(turnId: resumed['id']! as String, complete: true);
       expect(
         store.nextAgentMaintenance(
           kind: 'extract',

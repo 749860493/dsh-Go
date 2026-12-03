@@ -4321,10 +4321,10 @@ void main() {
       final next = store.beginAgentMaintenance(
         kind: 'extract',
         claimId: retry['id']! as String,
-        characterId: secondRole,
+        characterId: firstRole,
       );
-      expect((next['sources'] as List).map((row) => (row as MemoryRow)['id']), [second['id']]);
-      expect((next['sources'] as List).single, containsPair('source_rev', 2));
+      expect((next['sources'] as List).map((row) => (row as MemoryRow)['id']), [first['id']]);
+      expect((next['sources'] as List).single, containsPair('source_rev', 1));
       final uncertain = store.reserveAgentMaintenanceRequest(
         turnId: next['id']! as String,
         provider: 'deepseek',
@@ -4334,10 +4334,12 @@ void main() {
       )!;
       store.markRequestUncertain(uncertain);
       reopen();
-      expect(
-        database.select('SELECT state,reason FROM memory_events WHERE seq=?', [edited['event_seq']]).single,
-        allOf(containsPair('state', 'pending'), containsPair('reason', null)),
-      );
+      for (final source in [first, edited]) {
+        expect(
+          database.select('SELECT state,reason FROM memory_events WHERE seq=?', [source['event_seq']]).single,
+          allOf(containsPair('state', 'pending'), containsPair('reason', null)),
+        );
+      }
       expect(
         database.select('SELECT state FROM memory_events WHERE seq=?', [second['event_seq']]).single['state'],
         'superseded',
