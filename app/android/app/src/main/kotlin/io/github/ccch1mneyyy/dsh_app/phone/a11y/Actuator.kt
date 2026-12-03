@@ -50,10 +50,10 @@ internal class Actuator(private val service: AccessibilityService, private val o
               deadline: ActionDeadline? = null, allowed: (AccessibilityNodeInfo?) -> Boolean): Outcome {
         val action = if (long) AccessibilityNodeInfo.ACTION_LONG_CLICK else AccessibilityNodeInfo.ACTION_CLICK
         fun able(n: AccessibilityNodeInfo) = n.isEnabled && if (long) n.isLongClickable else n.isClickable
-        // A node click is our input too: confirm cards refuse accessibility clicks while it lasts.
-        InjectGuard.mark(0)
         if (able(node)) {
             if (!allowed(node) || deadline?.permits() == false) return Outcome(false, null)
+            // Admission can wait; mark at the actual native send, not before it.
+            InjectGuard.mark(0)
             val ok = node.performAction(action)
             return Outcome(ok, if (ok) Via.NODE else null)
         }
@@ -65,6 +65,7 @@ internal class Actuator(private val service: AccessibilityService, private val o
             parent.getBoundsInScreen(rect)
             if (able(parent) && rect.contains(bounds.centerX, bounds.centerY)) {
                 if (!allowed(parent) || deadline?.permits() == false) return Outcome(false, null)
+                InjectGuard.mark(0)
                 val ok = parent.performAction(action)
                 return Outcome(ok, if (ok) Via.ANCESTOR else null)
             }
@@ -109,7 +110,9 @@ internal class Actuator(private val service: AccessibilityService, private val o
             InjectGuard.mark(durationMs)
             val latch = CountDownLatch(1)
             var completed = false
-            val send = { service.dispatchGesture(description, object : AccessibilityService.GestureResultCallback() {
+            val send = {
+                InjectGuard.mark(durationMs)
+                service.dispatchGesture(description, object : AccessibilityService.GestureResultCallback() {
                 override fun onCompleted(gestureDescription: GestureDescription?) { completed = true; latch.countDown() }
                 override fun onCancelled(gestureDescription: GestureDescription?) { latch.countDown() }
             }, gestureHandler) }
