@@ -61,6 +61,7 @@ internal class PhoneInterpreter(
                 check()?.let { return finish(it.outcome, number, reason = it.message) }
                 val started = host.nowMs()
                 var resolved: PlanSelector.Literal? = null
+                var targetRecordable = true
                 var resolveNodes: Long? = 0
                 var resolveEvents: Long? = 0
                 fun record(resolveMs: Long, dispatch: RuntimeDispatch? = null, elapsed: Long = 0,
@@ -75,7 +76,7 @@ internal class PhoneInterpreter(
                         waitEventCount = if (dispatch == null) resolveEvents else addCounts(resolveEvents, dispatch.waitEventCount),
                         treeNodeVisits = if (dispatch == null) resolveNodes else addCounts(resolveNodes, dispatch.treeNodeVisits),
                         targetSensitive = dispatch?.targetSensitive, inputLabel = dispatch?.inputLabel,
-                        localActions = dispatch?.localActions.orEmpty())
+                        localActions = dispatch?.localActions.orEmpty(), targetRecordable = targetRecordable)
                     checkpoint()
                 }
                 val step = when (val bound = item.bound) {
@@ -127,7 +128,11 @@ internal class PhoneInterpreter(
                 var target: ScreenElement? = null
                 if (!legacy && selector != null) {
                     when (val found = PhoneSelector.resolve(selector, frame!!.formatted)) {
-                        is SelectorResolution.Found -> { target = found.element; resolved = found.resolved.takeIf { found.recordable } }
+                        is SelectorResolution.Found -> {
+                            target = found.element
+                            resolved = found.resolved.takeIf { found.recordable }
+                            targetRecordable = found.recordable
+                        }
                         SelectorResolution.NotFound -> {
                             record(item.bindMs + host.nowMs() - started, skipped = step.optional)
                             if (step.optional) continue
@@ -154,6 +159,7 @@ internal class PhoneInterpreter(
                                 current.formatted, current.snapshot.id) as SelectorResolution.Found
                             target = focus
                             resolved = found.resolved.takeIf { found.recordable }
+                            targetRecordable = found.recordable
                             action = action.copy(on = found.resolved)
                         }
                         else -> {
@@ -205,7 +211,7 @@ internal class PhoneInterpreter(
                 val dispatchedAt = host.nowMs()
                 results += PlanStepResult(number, original.action.name, resolved,
                     if (original.action is PlanAction.Type) "text_$number" else null,
-                    resolveMs, actMs = null, waitMs = null, completed = false)
+                    resolveMs, actMs = null, waitMs = null, completed = false, targetRecordable = targetRecordable)
                 checkpoint()
                 // This step's fresh public capture may already contain the requested OCR fact.
                 // Private native polling cannot reproduce those visual elements; do not discard
