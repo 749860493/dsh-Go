@@ -47,7 +47,7 @@ internal object ScreenDigest {
         val out = changedLines(current, keep)
         // l10n:keep agent screen format
         out.append("（只列变化：其余 ${now.size - changed.size} 项与 $previousId 相同，编号不变）")
-        return out.toString()
+        return out.toString().takeIf { it.length < full.length } ?: full
     }
 
     private fun appended(previousId: String, previous: FormattedScreen, current: FormattedScreen): String? {
