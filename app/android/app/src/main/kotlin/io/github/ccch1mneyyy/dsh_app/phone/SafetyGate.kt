@@ -388,7 +388,7 @@ class SafetyGate(
         val decision = scope.userWait { g.confirm(v.request.copy(owner = owner)) }
         // A real tap is not authority over a task that replaced the one being asked about.
         if (!tasks.isCurrent(owner)) return stopped()
-        if (v.onlyOnce && decision != Decision.ALLOW_ONCE && decision != Decision.DENY &&
+        if (v.onlyOnce && decision != Decision.ALLOW_ONCE && decision != Decision.DENY && decision != Decision.TIMEOUT &&
             decision != Decision.STOP && decision != Decision.UNAVAILABLE)
             return Result.No("确认返回了本请求不提供的权限，未继续操作；不要自动重试。", "denied") // l10n:keep
         if (v.request.visualScope != null && decision == Decision.ALLOW_APP_FOR_TASK)
@@ -411,6 +411,7 @@ class SafetyGate(
                     Result.Go("confirmed-app") else stopped()
             }
             Decision.DENY -> Result.No(PhoneTasks.CANCELLED_MESSAGE + "。", "denied")
+            Decision.TIMEOUT -> Result.No("确认等待已超时，用户尚未回应；这条手机动作没有执行。请先告知用户，等待其回应后再继续。", "denied") // l10n:keep agent confirmation result
             Decision.STOP -> {
                 tasks.stopIfCurrent(owner, "用户在确认时选择了停止")
                 Result.No(PhoneTasks.STOPPED_MESSAGE + "。", "stopped")
@@ -423,7 +424,7 @@ class SafetyGate(
 
     /**
      * The screen the model gets back: replaced by a one-line refusal for DSH itself, deny-listed
-     * apps and secure windows. Images go with the text they belong to; a screen with a bank card or
+     * apps and hidden accessibility content. Images go with the text they belong to; a screen with a bank card or
      * ID number (masked in the text) keeps its text but loses the image.
      */
     fun filterScreen(s: ScreenSnapshot): ScreenSnapshot = filterScreen(s, policies())
@@ -435,7 +436,10 @@ class SafetyGate(
             s.packageName != null && s.packageName in p.denyPackages -> denied(labelOf(s.packageName, s.appLabel))
             sourceRefusal != null -> sourceRefusal.message
             // l10n:keep agent safety result
-            s.secure -> "安全窗口（禁止截屏 / 读取）。要操作请 handoff。"
+            s.hidden -> "当前应用隐藏了无障碍内容，无法读取或操作。请 handoff。"
+            s.secure -> return s.copy(
+                text = if (s.text.endsWith(SCREENSHOT_BLOCKED)) s.text else s.text + "\n" + SCREENSHOT_BLOCKED,
+                image = null, imageMime = null)
             s.image != null && s.imageReadPackages.any { checkRead(p, it, null) != null } ->
                 // l10n:keep agent safety result
                 return s.copy(text = s.text + "\n提示：截图范围包含当前不允许读取的应用，这次没有附截图。", image = null, imageMime = null)
@@ -467,6 +471,8 @@ class SafetyGate(
     }
 
     companion object {
+        // l10n:keep agent screenshot result
+        private const val SCREENSHOT_BLOCKED = "提示：这个窗口禁止截屏，只有文字，没有截图；不能使用 tap_xy 或 OCR。"
         // l10n:keep agent safety result
         const val OWN_APP = "这是 DSH 自己的界面，不读取也不操作。"
         fun denied(app: String) =

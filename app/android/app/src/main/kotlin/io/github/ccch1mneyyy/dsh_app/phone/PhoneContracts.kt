@@ -43,7 +43,7 @@ data class ScreenSnapshot(
     /** Foreground app label and package, when known. */
     val appLabel: String?,
     val packageName: String?,
-    /** The window refused capture (FLAG_SECURE) or the tree came back empty for a secure window. */
+    /** The system explicitly refused a screenshot (FLAG_SECURE); accessible text remains usable. */
     val secure: Boolean = false,
     /** Fewer than five text nodes: games, canvases, some mini-programs. */
     val poorTree: Boolean = false,
@@ -56,6 +56,8 @@ data class ScreenSnapshot(
     internal val focus: FocusObservation? = null,
     /** Known packages in the image capture scope; independent of text and not pixel attestation. */
     internal val imageReadPackages: Set<String> = emptySet(),
+    /** The app hides its content from accessibility; text and element actions remain unavailable. */
+    val hidden: Boolean = false,
 )
 
 /** What an element looks like to the safety rules, resolved from a snapshot id + element id. */
@@ -255,7 +257,7 @@ data class ConfirmRequest(
     val packageName: String?,
     /** First action in this app during this turn: shown in the card's header. */
     val firstInApp: Boolean,
-    val timeoutMs: Long = 30_000,
+    val timeoutMs: Long = 120_000,
     /**
      * Offer 本轮允许 ([Decision.ALLOW_APP_FOR_TASK]): the same app and kind of action is not asked
      * again for the rest of the turn. A gate that hides it still answers correctly, just asks more.
@@ -272,7 +274,7 @@ data class ConfirmRequest(
  * The person's answer. 本轮允许 ([ALLOW_APP_FOR_TASK]) never authorizes an independent visual
  * scope and never bypasses the hard rules.
  */
-enum class Decision { ALLOW_ONCE, ALLOW_APP_FOR_TASK, ALLOW_VISUAL_FOR_TASK, DENY, STOP, UNAVAILABLE }
+enum class Decision { ALLOW_ONCE, ALLOW_APP_FOR_TASK, ALLOW_VISUAL_FOR_TASK, DENY, STOP, UNAVAILABLE, TIMEOUT }
 
 enum class HandoffResult { CONTINUE, STOP, TIMEOUT }
 

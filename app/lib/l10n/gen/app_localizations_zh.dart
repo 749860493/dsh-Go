@@ -5646,6 +5646,24 @@ class L10nZh extends L10n {
   String get companionModeFullHint => '主机上的 DSH 引擎，带工具和手机操控';
 
   @override
+  String get companionModelTitle => '她的模型';
+
+  @override
+  String get companionModelFullHint => '她这个会话的模型，看屏吐槽和整理记忆也跟着用';
+
+  @override
+  String get companionModelFlash => 'DeepSeek Flash';
+
+  @override
+  String get companionModelFlashHint => '快，也省';
+
+  @override
+  String get companionModelPro => 'DeepSeek V4 Pro';
+
+  @override
+  String get companionModelProHint => '更聪明，慢一些、贵一些';
+
+  @override
   String get companionLightNoKey => '轻量模式要用 DeepSeek API Key，在设置里填上就能和我聊啦。';
 
   @override
@@ -10245,7 +10263,10 @@ class L10nZh extends L10n {
   String get feelSounds => '界面音效';
 
   @override
-  String get feelSoundsHint => '发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；手机静音时不响';
+  String get feelSoundsHint => '发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；跟随媒体音量，在 App 里按音量键就能调，手机静音或振动时不响';
+
+  @override
+  String get feelSoundsHintIos => '发送、回复完成或停下、等你确认、提问、出错、拨开关、长按、语音开关和切换模式时的提示音；跟随铃声音量，静音模式下不响';
 
   @override
   String get feelLaunchSound => '启动音';
@@ -10257,7 +10278,7 @@ class L10nZh extends L10n {
   String get searchKwFeelHaptics => '震动,振动,触感,触觉,马达,线性马达,haptic';
 
   @override
-  String get searchKwFeelSounds => '声音,音效,提示音,完成提示,静音,sound';
+  String get searchKwFeelSounds => '声音,音效,提示音,完成提示,静音,音量,媒体音量,铃声,sound';
 
   @override
   String get searchKwFeelLaunchSound => '启动音,开机音,启动音效,启动动画,开屏,launch sound';

@@ -112,7 +112,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val appLabel: String?,
         val protectedPage: Boolean,
         val ownApp: Boolean,
-        /** The front window hides its content from us (data-sensitive page): reported as secure. */
+        /** The front window hides its content from accessibility (data-sensitive page). */
         val hidden: Boolean,
         /** The window is there but nothing under it was readable (filtered subtree, page still drawing). */
         val unreadable: Boolean,
@@ -343,10 +343,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             }
         }
         if (snap.screen.poorTree) text.append("\n").append(formatted?.text ?: LocalOcrBoundary.message(localText))
-        if (secure) clearFocusCandidate()
-        return ScreenSnapshot(snap.id, text.toString(), snap.appLabel, snap.packageName, secure || snap.hidden, snap.screen.poorTree, bytes, mime,
-            readPackages = snap.readPackages, focus = snap.focus.takeUnless { secure },
-            imageReadPackages = imageReadPackages)
+        return ScreenSnapshot(snap.id, text.toString(), snap.appLabel, snap.packageName, secure, snap.screen.poorTree, bytes, mime,
+            readPackages = snap.readPackages, focus = snap.focus,
+            imageReadPackages = imageReadPackages, hidden = snap.hidden)
     }
 
     private fun ocrAllowed(cap: Capture, snap: Snapshot, gen: Long): Boolean =
@@ -1083,7 +1082,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         return Resolved(snap, el, cap, node, hit)
     }
 
-    private fun refuseWrite(r: Resolved): ActionResult? {
+    private fun refuseWrite(r: Resolved, nativeSecret: Boolean = false): ActionResult? {
         refuseRuntimeSensitive(r.cap)?.let { return it }
         val lifted = lifted
         return when {
@@ -1092,7 +1091,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             // l10n:keep agent screen result
             r.snap.protectedPage && !lifted.systemPages -> ActionResult(false, "这是系统权限 / 安全相关页面，DSH 不在这里点击或输入。需要的话请用 handoff 交给用户。")
             // l10n:keep agent screen result
-            (r.el.password || r.el.secret) && !lifted.secretFields -> ActionResult(false, "这是密码 / 验证码一类的输入框，DSH 不替用户点或填。请用 handoff 让用户自己来。")
+            (r.el.password || r.el.secret || nativeSecret) && !lifted.secretFields -> ActionResult(false, "这是密码 / 验证码一类的输入框，DSH 不替用户点或填。请用 handoff 让用户自己来。")
             else -> null
         }
     }
@@ -1102,7 +1101,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val res = resolve(a.screenId, a.elementId, typedNavigation = !a.long)
         val r = res as? Resolved ?: return res as ActionResult
         try {
-            refuseWrite(r)?.let { return it }
+            refuseWrite(r, nativeSecret = r.node.isPassword || r.node.isEditable && isSecretField(r.node))?.let { return it }
             if (r.el.kind == ElementKind.LIST) {
                 // l10n:keep agent screen result
                 return ActionResult(false, "[${a.elementId}] 是列表本身，不能点。看更多用 scroll，整理全部条目用 collect。")
@@ -1495,7 +1494,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillNavigationWitness(it.uid, it.version, it.updated, it.signers)
             } else null
             return ActionResult(ok, message + note + visualNote,
-                toSnapshot(snap, if (snap.ocrScreen == null) text + ocrText else text).copy(secure = snap.hidden || screenshotSecure),
+                toSnapshot(snap, if (snap.ocrScreen == null) text + ocrText else text).copy(secure = screenshotSecure),
                 navigationWitness = witness, screenChanged = ScreenVerdict.screenChanged(comparable, changed, appReported))
         } finally { cap.recycle() }
     }
@@ -1614,10 +1613,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     /** Uses the full captured tree, independently of the old target or rendered-page budget. */
     private fun refuseRuntimeSensitive(cap: Capture): ActionResult? {
         val scope = runtimeWaits.current() ?: return null
-        if (!scope.request.shouldStopForSensitive(cap.hiddenWindowTitle != null) {
-                secretFieldBounds(cap.windows).isNotEmpty()
-            }) return null
-        val message = "当前页面受保护或含密码、验证码输入，已停止计划。请交回用户。" // l10n:keep
+        if (!scope.request.shouldStopForSensitive(cap.hiddenWindowTitle != null)) return null
+        val message = "当前应用隐藏了无障碍内容，已停止计划。请交回用户。" // l10n:keep
         scope.recordStop(RuntimeStop(PlanOutcome.SENSITIVE, message))
         return ActionResult(false, message, toSnapshot(publish(cap, false)))
     }
@@ -1647,7 +1644,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         cap.hiddenWindowTitle == null &&
             (cap.windows.isEmpty() || (ScreenFormat.textCount(cap.windows) < ScreenFormat.POOR_TREE && !previousPoorTree))
 
-    /** Classifies metadata from the caller's successful refresh, without another platform read. */
+    /** Classifies the current native node's metadata without another platform read. */
     private fun isSecretField(node: AccessibilityNodeInfo): Boolean {
         val hint = ScreenFormat.clean(node.hintText?.toString())
             ?: if (node.isShowingHintTextCompat()) ScreenFormat.clean(node.text?.toString()) else null
@@ -1778,8 +1775,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         val appLabel = label(pkg)
         val titles = cap.windows.mapNotNull { it.title } + ProtectedPages.titleTexts(cap.windows.firstOrNull()?.root, cap.screen.height)
         val protectedPage = ProtectedPages.isProtected(pkg, titles)
-        // A note already shown on the previous screen of this app is not repeated: the model
-        // still has it, and a warning on every screen reads as nagging.
+        // Advisory notes are not repeated on consecutive screens of the same app.
+        // Capture completeness is current state and must be present on every frame.
         val seen = if (latest?.packageName == pkg) latest?.noteKeys ?: emptySet() else emptySet()
         val notes = mutableListOf<Pair<String, String>>()
         fun note(key: String, text: String) { if (key !in seen) notes += key to text }
@@ -1789,9 +1786,9 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         // l10n:keep agent screen result
         if (protectedPage && !lifted.systemPages) note("protected", "提示：这是系统权限 / 安全相关页面，DSH 只看不操作；需要的话用 handoff 交给用户。")
         // l10n:keep agent screen result
-        if (cap.truncated) note("truncated", "提示：页面元素太多，只读了一部分。")
+        if (cap.truncated) notes += "truncated" to "提示：页面元素太多，只读了一部分。"
         // l10n:keep agent screen result
-        if (cap.partial) note("partial", "提示：部分窗口或元素读不到，当前观测不完整。")
+        if (cap.partial) notes += "partial" to "提示：部分窗口或元素读不到，当前观测不完整。"
         if (cap.hiddenWindowTitle != null) {
             val name = cap.hiddenWindowTitle.takeIf { it.isNotBlank() }?.let { "「$it」" } ?: ""
             // l10n:keep agent screen result
@@ -1841,7 +1838,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
     }
 
     private fun toSnapshot(s: Snapshot, text: String = (s.ocrScreen ?: s.screen).text) =
-        ScreenSnapshot(s.id, text, s.appLabel, s.packageName, secure = s.hidden, poorTree = s.screen.poorTree, readPackages = s.readPackages, focus = s.focus)
+        ScreenSnapshot(s.id, text, s.appLabel, s.packageName, hidden = s.hidden, poorTree = s.screen.poorTree, readPackages = s.readPackages, focus = s.focus)
 
     /** A fresh text snapshot for an action result; null when the screen can't be read now. */
     private fun observeQuiet(): ScreenSnapshot? {
