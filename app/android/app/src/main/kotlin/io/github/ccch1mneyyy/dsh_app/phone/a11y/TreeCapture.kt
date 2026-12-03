@@ -229,13 +229,17 @@ internal object TreeCapture {
     }
 
     /** Only a screenshot-time event needs this second window list; never walks child/text nodes. */
-    fun imagePackages(service: AccessibilityService, screen: Box, budgetMs: Long): Pair<Set<String>, Int>? {
+    fun imagePackages(service: AccessibilityService, screen: Box, budgetMs: Long): Pair<Set<String>?, Int>? {
         val all = try { service.windows } catch (_: Exception) { return null } ?: return null
         val st = State(SystemClock.uptimeMillis() + budgetMs, null, null, null)
         try {
-            val windows = imageWindowMetadata(all, screen, st)
-            if (Thread.currentThread().isInterrupted || SystemClock.uptimeMillis() >= st.deadline) return null
-            return windows.mapNotNull { it.packageName }.toSet() to st.visitedNodes
+            val packages = try {
+                val windows = imageWindowMetadata(all, screen, st)
+                if (Thread.currentThread().isInterrupted || SystemClock.uptimeMillis() >= st.deadline) null
+                else windows.mapNotNull { it.packageName }.toSet()
+            } catch (e: InterruptedException) { throw e }
+              catch (_: Exception) { null }
+            return packages to st.visitedNodes
         } finally {
             @Suppress("DEPRECATION")
             if (Build.VERSION.SDK_INT < 33) all.forEach { runCatching { it.recycle() } }

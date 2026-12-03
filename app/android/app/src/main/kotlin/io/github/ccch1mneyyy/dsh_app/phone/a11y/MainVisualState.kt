@@ -47,7 +47,10 @@ internal class MainVisualState(private val driverEpoch: Any) {
         val revision = transitions()
         if (revision != capturedTransitions) {
             if (!readableTree) return false
-            val currentPackages = readPackages() ?: return false
+            val currentPackages = try { readPackages() }
+                catch (e: InterruptedException) { throw e }
+                catch (_: Exception) { null }
+                ?: return false
             if (!packages.containsAll(currentPackages)) return false
         }
         return synchronized(this) {

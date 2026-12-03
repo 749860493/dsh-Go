@@ -332,7 +332,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                         snap.image = shot.observation
                         snap.ocrOnlyEpoch = epoch
                     } else if (publicImage && !privateText) text.append("\n提示：${shot.error ?: if (shot.bytes != null)
-                        "截图期间窗口已变化，这次没有附截图，请重新读屏" else "截图失败"}。")
+                        "截图期间窗口已变化，这次没有附截图，请重新读屏" else "截图失败"}。") // l10n:keep agent screenshot result
                     if (snap.image != null && window != null) {
                         formatted = formatted?.numbered((snap.screen.elements.maxOfOrNull { it.id } ?: 0) + 1,
                             window.id, snap.packageName, ocrNativeTargets(snap))

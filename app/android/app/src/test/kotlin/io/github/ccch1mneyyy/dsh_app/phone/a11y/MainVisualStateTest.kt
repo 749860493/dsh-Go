@@ -160,9 +160,12 @@ class MainVisualStateTest {
             state.publish("s1")
             val captureStarted = state.transitions()
             if (duringCapture) state.windowChanged()
+            var metadataReads = 0
             assertEquals(!duringCapture, state.candidate("s1", captureStarted, readableTree = false) {
+                metadataReads++
                 error("an unreadable image cannot use package metadata to survive an event")
             })
+            assertEquals(0, metadataReads)
             state.accept("s1")
             if (!duringCapture) {
                 assertTrue(state.imageAccepted("s1"))
@@ -185,5 +188,18 @@ class MainVisualStateTest {
             state.accept("s1")
             assertFalse(state.imageAccepted("s1"))
         }
+    }
+
+    @Test fun aFailedMetadataReadDropsOnlyTheCandidateAndDoesNotConsumeCancellation() {
+        val state = MainVisualState(Any())
+        state.publish("s1")
+        val captureStarted = state.transitions()
+        state.windowChanged()
+        assertFalse(state.candidate("s1", captureStarted) { throw IllegalStateException("window disappeared") })
+        assertFalse(state.imageAccepted("s1"))
+        try {
+            state.candidate("s1", captureStarted) { throw InterruptedException("stop") }
+            fail("cancellation must propagate")
+        } catch (_: InterruptedException) { }
     }
 }

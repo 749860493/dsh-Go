@@ -93,7 +93,8 @@ internal class ScreenObservation(
             !screen.contains(x, y) || incomplete || previous.incomplete || hasSecretFields || previous.hasSecretFields ||
             !previous.imagePackages.containsAll(imagePackages))
             return false
-        if (!readableTree || !previous.readableTree) return sameState(previous)
+        if (!readableTree || !previous.readableTree)
+            return sameState(previous) && coordinateOcclusions == previous.coordinateOcclusions
         val region = Box(x - screen.width / 8, y - screen.height / 8,
             x + screen.width / 8 + 1, y + screen.height / 8 + 1).intersect(screen)
         fun localWindows(observation: ScreenObservation) = observation.windows.mapNotNull { window ->

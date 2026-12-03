@@ -13,9 +13,10 @@ class ScreenCoordinateReuseTest {
     private fun window(nodes: List<UiNode>, id: Int = 1, pkg: String = "example.app", bounds: Box = frame) =
         UiWindow(id, WindowKind.APP, pkg, null, bounds, UiNode(bounds = bounds, children = nodes))
     private fun observation(windows: List<UiWindow>, pkg: String = "example.app", keyboard: Boolean? = false,
-                            unavailable: Boolean = false, occlusions: List<Box> = emptyList()) =
+                            unavailable: Boolean = false, occlusions: List<Box> = emptyList(),
+                            packages: Set<String> = windows.mapNotNull { it.packageName }.toSet()) =
         ScreenObservation(pkg, windows, frame, keyboard, unavailable, false,
-            ScreenFormat.observationKeys(windows), occlusions)
+            ScreenFormat.observationKeys(windows), occlusions, packages)
     private fun screen(nodes: List<UiNode>, keyboard: Boolean? = false, unavailable: Boolean = false) =
         observation(listOf(window(nodes)), keyboard = keyboard, unavailable = unavailable)
 
@@ -84,10 +85,11 @@ class ScreenCoordinateReuseTest {
 
     @Test fun aDistantPopupAndKeyboardCanChangeWithoutRetiringTheTarget() {
         val main = window(listOf(target()))
-        val before = observation(listOf(main))
+        val packages = setOf("example.app", "keyboard.app")
+        val before = observation(listOf(main), packages = packages)
         val toast = window(listOf(UiNode(text = "Saved", bounds = Box(10, 650, 200, 700))), id = 2,
             bounds = Box(0, 620, 400, 720))
-        val current = observation(listOf(toast, main), keyboard = true, occlusions = listOf(Box(0, 500, 400, 800)))
+        val current = observation(listOf(toast, main), keyboard = true, occlusions = listOf(Box(0, 500, 400, 800)), packages = packages)
         assertTrue(current.reusableCoordinates(before, 200, 200))
         assertFalse(current.reusableCoordinates(before))
     }
@@ -122,6 +124,15 @@ class ScreenCoordinateReuseTest {
         assertFalse(observation(listOf(window(emptyList(), id = 2)), unavailable = true).reusableCoordinates(before, 200, 200))
         assertFalse(before.reusableCoordinates(before, -1, 200))
         assertFalse(before.reusableCoordinates(before, 400, 200))
+    }
+
+    @Test fun anUnreadableImageAlsoRetainsItsWholeOcclusionContext() {
+        val windows = listOf(window(emptyList()))
+        val occlusions = listOf(Box(0, 600, 400, 800))
+        val before = observation(windows, unavailable = true, occlusions = occlusions)
+        assertTrue(observation(windows, unavailable = true, occlusions = occlusions).reusableCoordinates(before, 200, 200))
+        assertFalse(observation(windows, unavailable = true, occlusions = listOf(Box(0, 150, 400, 800)))
+            .reusableCoordinates(before, 200, 200))
     }
 
     @Test fun aChangedInputValueInTheNeighbourhoodIsComparedPastTheDisplayBudget() {
