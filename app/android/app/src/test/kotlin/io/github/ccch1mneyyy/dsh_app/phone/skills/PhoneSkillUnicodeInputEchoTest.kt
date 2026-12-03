@@ -2,7 +2,9 @@ package io.github.ccch1mneyyy.dsh_app.phone.skills
 
 import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
+import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
+import io.github.ccch1mneyyy.dsh_app.phone.background.*
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 import java.net.URLEncoder
 import org.junit.Assert.*
@@ -44,7 +46,7 @@ class PhoneSkillUnicodeInputEchoTest {
     private fun trace(calls: List<Call>) = PhoneTaskTrace.Snapshot(PhoneTaskTrace.OwnerKey(1, 1), calls.map {
         val typing = it.plan.steps.single().action is PlanAction.Type
         PhoneTaskTrace.Step(if (typing) PhoneTaskTrace.Action.TYPE else PhoneTaskTrace.Action.TAP,
-            PhoneScreen.MAIN, if (typing) PhoneTaskTrace.Role.INPUT else PhoneTaskTrace.Role.BUTTON,
+            it.plan.screen, if (typing) PhoneTaskTrace.Role.INPUT else PhoneTaskTrace.Role.BUTTON,
             null, PhoneTaskTrace.Receipt.RETURNED_OK, postObservationAvailable = true)
     }, ended = true, eligible = true, gap = null)
 
@@ -279,6 +281,60 @@ class PhoneSkillUnicodeInputEchoTest {
     @Test fun aPrefixBeforeDisplayClippingRemainsPrivateInBothCompilers() {
         val value = "account-" + "x".repeat(350)
         transformedBeforeDisplayClipping(value, "Saved $value", witnesses = true)
+    }
+
+    @Test fun backgroundPrefixedLabelsAndTheirActualListScopeUseTheOptionalSourcePacket() {
+        val value = "account-" + "x".repeat(350)
+        val sources = listOf("unrelated-" + "z".repeat(40_000), "Results $value", "Saved $value")
+        val labels = sources.map { BackgroundTree.label(it, "", false, false, false) }
+        val collected = BackgroundDispatchObservation.clippedSources(sources.mapIndexed { index, source ->
+            BackgroundDispatchObservation.LabelSource(labels[index], source, if (index == 2) 1 else 0, index == 1)
+        }, 3)
+        assertEquals(2, collected.size)
+        assertFalse(collected.any { it.limited })
+        val packet = PhoneSkillClippedSources.encode(collected)
+        val received = BackgroundDispatchObservation.clippedSources(packet)
+        assertEquals(2, received.size)
+        val frame = BackgroundRuntime.frame(ScreenSnapshot("b1", "", null, "example.app",
+            readPackages = setOf("example.app")), labels.mapIndexed { index, label ->
+            BackgroundRuntime.Fact(Element(index + 1, if (index == 1) "列表" else "按钮", label, Region.MIDDLE,
+                indent = if (index == 2) 1 else 0, packageName = "example.app", isScrollable = index == 1,
+                viewId = "example:id/row$index", bounds = ElementBounds(0, index * 100, 200, index * 100 + 80)),
+                true, false, false, clippedSources = if (index == 2) received else emptyList())
+        }, true, 0, true, false)
+        val element = frame.formatted.elements.last()
+        val target = checkNotNull(PhoneSelector.bind(PlanSelector.Id("b1", 3), "b1", frame.formatted))
+        assertEquals(labels[1], (target.within as PlanSelector.Literal).text)
+        val observed = PhoneSkillClippedSources.observe(target, element, frame)
+        assertEquals(2, observed.size)
+        fun background(call: Call) = call.copy(plan = call.plan.copy(screen = PhoneScreen.BACKGROUND))
+        fun tapped(facts: List<PhoneSkillClippedSources.Fact>, expect: Map<String, Any?> = done) =
+            background(tap(target, expect)).let { call -> call.copy(result = call.result.copy(
+                steps = call.result.steps.map { it.copy(clippedSources = facts) })) }
+        val typed = background(typed(value))
+        val cleaned = target.copy(text = null, within = (target.within as PlanSelector.Literal).copy(text = null))
+        for (calls in listOf(listOf(typed, tapped(observed)), listOf(tapped(observed), typed))) {
+            for (legacy in listOf(false, true)) {
+                val script = ready(calls, legacy)
+                val plan = script.bind(script.parameters.associate { it.name to "replacement" })
+                assertEquals(PhoneScreen.BACKGROUND, plan.screen)
+                assertEquals(cleaned, (plan.steps.single { it.action is PlanAction.Tap }.action as PlanAction.Tap).on)
+                assertFalse(Json.write(script.toMap()).contains(labels[1]))
+                assertFalse(Json.write(script.toMap()).contains(labels[2]))
+            }
+            assertNotRetained(calls, value, labels[2])
+        }
+        for (legacy in listOf(false, true)) {
+            assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL),
+                compile(listOf(typed, tapped(observed, equals(otherInput, labels[2]))), legacy))
+            for (raw in listOf(null, byteArrayOf(1, 2, 3), packet.copyOf(packet.size - 1))) {
+                val unknown = BackgroundDispatchObservation.clippedSources(raw)
+                assertTrue(unknown.isEmpty())
+                val script = ready(listOf(typed, tapped(unknown)), legacy)
+                val plan = script.bind(script.parameters.associate { it.name to "replacement" })
+                assertEquals(target, (plan.steps.last().action as PlanAction.Tap).on)
+            }
+        }
     }
 
     @Test fun aSharedVisibleCharacterDoesNotBecomeAnInputEchoWithoutACompleteSuffixMatch() {
