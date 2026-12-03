@@ -133,7 +133,12 @@ extension CompanionAgentScreenClassifier on CompanionAgent {
         isCurrentObservation: isCurrentObservation,
       );
     }
-    final history = owner.store.modelMessages(sessionId: owner.store.lightSessionId, characterId: role, limit: 6);
+    final history = owner.store.modelMessages(
+      sessionId: owner.store.lightSessionId,
+      characterId: role,
+      limit: 6,
+      screenLimit: 8,
+    );
     final input = jsonEncode({
       'screen_observation': context,
       'recent_conversation': [
