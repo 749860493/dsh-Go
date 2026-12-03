@@ -1,5 +1,6 @@
 package io.github.ccch1mneyyy.dsh_app.phone.skills
 
+import io.github.ccch1mneyyy.dsh_app.phone.Json
 import io.github.ccch1mneyyy.dsh_app.phone.PhoneScreen
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
 import org.junit.Assert.*
@@ -90,5 +91,18 @@ class PhoneSkillConditionBudgetTest {
             assertEquals(original.copy(conditions = original.conditions + PlanCondition.Changed),
                 script.bind(emptyMap()).steps.single().expect)
         }
+    }
+
+    @Test fun optionalFactProvenanceDoesNotConsumeAnAlreadyLegalRunAllowance() {
+        val selector = PlanSelector.Literal(viewId = "$pkg:id/" + "a".repeat(220), role = "text")
+        val explicit = mapOf("all" to List(4) { mapOf("all" to List(25) {
+            mapOf("exists" to selector.toJson())
+        }) })
+        val calls = listOf(listOf(mapOf("do" to "read", "expect" to explicit)))
+        val required = PhonePlanParser.parse(mapOf("steps" to calls.single())).steps.single().expect as PlanCondition.AllOf
+        val baseline = ready(compile(calls, false, prepared = true))
+        assertTrue(Json.write(baseline.toMap()).toByteArray(Charsets.UTF_8).size > 28_000)
+        val observed = ready(compile(calls, true, prepared = true)).bind(emptyMap()).steps.single().expect
+        assertTrue(observed == required || observed == required.copy(conditions = required.conditions + PlanCondition.Changed))
     }
 }
