@@ -939,7 +939,6 @@ void main() {
       }
       expect(args['name'], 'run');
       expect(args['arguments'], {
-        'screen': 'main',
         'steps': [step],
       });
       return {
@@ -1018,7 +1017,6 @@ void main() {
       }
       expect(args['name'], 'run');
       expect(args['arguments'], {
-        'screen': 'main',
         'steps': [
           {'do': 'read'},
         ],
