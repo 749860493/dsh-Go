@@ -824,15 +824,20 @@ extension CompanionMemoryMaintenanceStore on CompanionMemoryStore {
   List<MemoryRow> _agentMaintenanceSources(Row claim, String? characterId) {
     final captured = _agentRevisions(claim['source_revisions'] as String);
     final cutoff = archive['history_after_seq'] as int;
+    // Only the live extraction may finish retained pending originals. Old
+    // claims and optional/organize history still obey the model cutoff.
+    final pendingExtract = claim['kind'] == 'extract' && _agentParentCurrent(claim);
     final sources = <MemoryRow>[];
     for (final entry in captured.entries) {
       final rows = _db.select('SELECT m.*,e.reason AS extraction_reason FROM memory_messages m '
           'JOIN memory_events e ON e.seq=m.event_seq '
-          'WHERE m.id=? AND m.source_rev=? AND m.scope=? AND m.first_seq>?', [
+          'WHERE m.id=? AND m.source_rev=? AND m.scope=? '
+          'AND (m.first_seq>? OR (?=1 AND e.state=\'pending\'))', [
         entry.key,
         entry.value,
         'real',
         cutoff,
+        pendingExtract ? 1 : 0,
       ]);
       if (rows.isNotEmpty) sources.add(Map<String, Object?>.from(rows.single));
     }

@@ -805,9 +805,13 @@ class CompanionMemoryStore {
   MemoryRow editMessage({required String id, required int expectedSourceRev, required String text}) {
     _messageText(text);
     return _transaction(() {
-      final rows = _db.select('SELECT * FROM memory_messages WHERE id=?', [id]);
+      final rows = _db.select('''
+        SELECT m.*,e.state AS extraction_state FROM memory_messages m
+        JOIN memory_events e ON e.seq=m.event_seq WHERE m.id=?
+      ''', [id]);
       if (rows.isEmpty || rows.single['source_rev'] != expectedSourceRev) throw _conflict;
-      final previous = rows.single;
+      final pendingRevision = rows.single['extraction_state'] == 'pending';
+      final previous = Map<String, Object?>.from(rows.single)..remove('extraction_state');
       if (previous['text'] == text) return Map<String, Object?>.from(previous);
       final at = _checkedNow();
       final sequence = _sequence();
@@ -829,6 +833,7 @@ class CompanionMemoryStore {
         role: previous['role'] as String,
         scope: previous['scope'] as String,
         firstSeq: previous['first_seq'] as int,
+        pendingRevision: pendingRevision,
         at: at,
       );
       if (previous['scope'] == 'real') _bumpControl();
@@ -987,14 +992,17 @@ class CompanionMemoryStore {
     required String role,
     required String scope,
     required int firstSeq,
+    bool pendingRevision = false,
     required int at,
   }) {
     final screen = role == 'assistant' && id.startsWith('screen:');
+    // An unfinished original remains work after an unrelated history cutoff.
+    // Already processed or explicitly skipped originals keep their old fence.
     final reason = (role != 'user' && !screen) || scope != 'real'
         ? 'not_real_user'
         : screen && !screenMemoryEnabled
         ? 'screen_memory_disabled'
-        : firstSeq <= (archive['history_after_seq'] as int)
+        : !pendingRevision && firstSeq <= (archive['history_after_seq'] as int)
         ? 'history_cutoff'
         : null;
     _db.execute(
@@ -1188,7 +1196,12 @@ class CompanionMemoryStore {
         if (targets == null) {
           _forgetTopics(topics, deleteChat: deleteChat);
         } else {
-          _removeFactRelations(targets.toSet(), deleteChat: deleteChat);
+          final roots = targets.toSet();
+          _removeFactRelations(
+            roots,
+            deleteChat: deleteChat,
+            beforeWrite: (removed) => _skipRemovedFactSources(roots, removed),
+          );
         }
       } else if (kind == 'cancel' || kind == 'postpone') {
         final selected =
@@ -1209,6 +1222,11 @@ class CompanionMemoryStore {
         }
       } else {
         for (final topic in topics) {
+          if (kind == 'never') {
+            final ids = _db.select('SELECT id FROM memory_cards WHERE topic_id=?', [topic])
+                .map((row) => row['id'] as String).toSet();
+            _skipRemovedFactSources(ids, ids);
+          }
           if (kind == 'never' || kind == 'less' || kind == 'normal') {
             _db.execute(
               '''
@@ -1268,6 +1286,7 @@ class CompanionMemoryStore {
     _removeFactRelations(
       {id},
       retainTopics: {for (final topic in topicControls()) topic['topic_id'] as String},
+      beforeWrite: (removed) => _skipRemovedFactSources({id}, removed),
       domainSnapshot: _memoryDomainCards(rows.single['character_id'] as String?)
           .where((card) => card['character_id'] == rows.single['character_id'])
           .toList(),
@@ -1493,10 +1512,52 @@ class CompanionMemoryStore {
   }
 
   void _forgetTopics(List<String> topics, {required bool deleteChat}) {
-    _removeFactRelations({
+    final roots = {
       for (final row in _db.select('SELECT id,topic_id FROM memory_cards'))
         if (topics.contains(row['topic_id'])) row['id'] as String,
-    }, deleteChat: deleteChat);
+    };
+    _removeFactRelations(
+      roots,
+      deleteChat: deleteChat,
+      beforeWrite: (removed) => _skipRemovedFactSources(roots, removed),
+    );
+  }
+
+  /// A local removal retires its own pending originals, not the whole archive.
+  /// A derived AND card does not authorize retiring an independent member;
+  /// use the same single-source/literal dependence as raw-source cleanup.
+  void _skipRemovedFactSources(Set<String> roots, Set<String> removed) {
+    if (removed.isEmpty) return;
+    final selected = _db.select(
+      'SELECT * FROM memory_cards WHERE id IN (SELECT value FROM json_each(?))',
+      [jsonEncode(removed.toList())],
+    ).map(_card).toList();
+    final rootCards = selected.where((card) => roots.contains(card['id'])).toList();
+    final sources = <String>{};
+    for (final card in selected) {
+      final root = roots.contains(card['id']);
+      for (final origin in _db.select('''
+        SELECT m.id,m.text FROM memory_card_cleanup_sources s JOIN memory_messages m ON m.id=s.message_id
+        WHERE s.card_id=?
+      ''', [card['id']])) {
+        if (root || rootCards.any((old) => _containsCardText(origin['text'] as String, old))) {
+          sources.add(origin['id'] as String);
+        }
+      }
+      for (final group in _supportGroups(card).values) {
+        final sameMessage = group.every((proof) => proof['message_id'] == group.first['message_id']);
+        for (final proof in group) {
+          if (root || sameMessage || rootCards.any((old) => _containsCardText(proof['quote'] as String, old))) {
+            sources.add(proof['message_id'] as String);
+          }
+        }
+      }
+    }
+    _db.execute('''
+      UPDATE memory_events SET state='skipped',reason='history_cutoff',batch_id=NULL
+      WHERE state='pending' AND seq IN (
+        SELECT event_seq FROM memory_messages WHERE id IN (SELECT value FROM json_each(?)))
+    ''', [jsonEncode(sources.toList())]);
   }
 
   Map<String, List<MemoryRow>> _supportGroups(MemoryRow card) {
@@ -1678,15 +1739,6 @@ class CompanionMemoryStore {
       _dropBatch(claim['id'] as String);
     }
     _db.execute('DELETE FROM memory_merge_batches');
-    if (historyAfterSeq != null) {
-      _db.execute(
-        '''
-        UPDATE memory_events SET state='skipped',reason='history_cutoff',batch_id=NULL
-        WHERE state='pending' AND message_id IN (SELECT id FROM memory_messages WHERE first_seq<=?)
-      ''',
-        [archive['history_after_seq']],
-      );
-    }
     _advanceCursor();
     // Every old presentation cache is fenced immediately. Independent pending
     // invitations may later be rebuilt from current sources under the new
@@ -1727,13 +1779,6 @@ class CompanionMemoryStore {
       }
       _dropBatch(claim['id'] as String);
     }
-    _db.execute(
-      '''
-      UPDATE memory_events SET state='skipped',reason='history_cutoff',batch_id=NULL
-      WHERE state='pending' AND message_id IN (SELECT id FROM memory_messages WHERE first_seq<=?)
-    ''',
-      [archive['history_after_seq']],
-    );
     _advanceCursor();
     final pending = _db.select('''
       SELECT m.*,e.queued_at_ms,e.format_failures FROM memory_events e JOIN memory_messages m
@@ -1810,15 +1855,13 @@ class CompanionMemoryStore {
       [id],
     );
     if (rows.isEmpty) return null;
-    final cutoff = archive['history_after_seq'] as int;
     final sources = <MemoryRow>[];
     for (final row in rows) {
       if (row['claim_state'] != 'pending' ||
           row['claim_rev'] != row['source_rev'] ||
           row['claim_seq'] != row['event_seq'] ||
           (row['role'] != 'user' && !isCompanionScreenMemorySource(row)) ||
-          row['scope'] != 'real' ||
-          (row['first_seq'] as int) <= cutoff) {
+          row['scope'] != 'real') {
         return null;
       }
       sources.add(

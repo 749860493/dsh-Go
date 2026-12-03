@@ -116,7 +116,8 @@ void main() {
       } else if (action == 'delete_card') {
         store.deleteCard(id: saved.targetId!, expectedRowRev: target['row_rev']! as int);
       } else if (action.startsWith('agent_')) {
-        final controlling = begin(say('command', '这条咖啡偏好不用再主动提起。'), [target]);
+        final command = action == 'agent_forget' ? '忘掉这条咖啡偏好，聊天保留。' : '以后别主动提这条咖啡偏好。';
+        final controlling = begin(say('command', command), [target]);
         final result = action == 'agent_forget'
             ? call(controlling, 'control-target', 'forget', {'card': saved.targetId})
             : call(controlling, 'control-target', 'quiet', {'card': saved.targetId, 'mode': 'never'});
