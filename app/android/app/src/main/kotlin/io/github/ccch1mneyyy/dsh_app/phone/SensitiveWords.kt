@@ -9,22 +9,30 @@ object SensitiveWords {
     /** Sensitive actions: a target whose label or view id hits one of these needs a confirm. */
     val confirm: List<String> = listOf(
         // l10n:keep external UI matcher
-        "发送", "发布", "提交", "支付", "付款", "购买", "下单", "转账", "红包",
+        "发送", "发布", "提交", "支付", "付款", "购买", "下单", "转账", "发红包", "塞钱进红包",
         // l10n:keep external UI matcher
-        "删除", "清空", "卸载", "注销", "退出登录", "授权", "同意", "拨打",
+        "删除", "卸载", "注销", "退出登录", "授权", "拨打",
     )
 
     /** The same intent in view-id words (`btn_send`, `payButton`). Matched as whole id words. */
     val confirmIdWords: Set<String> = setOf(
         "send", "publish", "submit", "pay", "payment", "checkout", "purchase", "buy",
-        "transfer", "redpacket", "hongbao", "delete", "uninstall", "logout", "signout",
-        "unregister", "authorize", "agree", "dial",
+        "transfer", "delete", "uninstall", "logout", "signout",
+        "unregister", "authorize", "dial",
     )
 
     /** English control labels use word boundaries: "buy" must not match "buyer". */
     private val confirmEnglish = (confirmIdWords + setOf(
-        "post", "clear", "call", "log out", "sign out", "place order", "red packet",
+        "post", "call", "log out", "sign out", "place order",
     )).map { word -> word to wholeWords(word) }
+
+    /** Navigation, local history and receiving a code or gift are not outgoing actions. */
+    private val nonActionLabels = setOf(
+        // l10n:keep external UI matcher
+        "支付宝", "购买记录", "订单记录", "发送验证码", "获取验证码",
+        // l10n:keep external UI matcher
+        "清空搜索历史", "搜索历史", "删除搜索记录", "领红包", "拆红包",
+    )
 
     private fun wholeWords(word: String): Regex = Regex(
         "(?<![\\p{L}\\p{N}_])" + word.split(' ').joinToString("\\s+") { Regex.escape(it) } +
@@ -47,30 +55,26 @@ object SensitiveWords {
     )
 
     /**
-     * Labels longer than this are content (a chat line, a card), not a control: they only
-     * count when the word opens or closes the label. Keeps `⚠` off every message that
-     * happens to contain "发送".
-     */
-    const val SHORT_LABEL = 24
-
-    /**
      * The word that makes tapping this target sensitive, or null. [label] is the rendered
-     * text (text → contentDescription → hint), [viewId] the resource id if any.
+     * control text (text → contentDescription → hint), [viewId] the resource id if any.
+     * Action words must open or close the label, including short labels.
      */
     fun confirmHit(label: String?, viewId: String?): String? {
         val text = label?.trim().orEmpty()
+        if (text in nonActionLabels) return null
         if (text.isNotEmpty()) {
             for (word in confirm) {
-                if (!text.contains(word)) continue
-                if (text.length <= SHORT_LABEL || text.startsWith(word) || text.endsWith(word)) return word
+                if (text.startsWith(word) || text.endsWith(word)) return word
             }
             for ((word, pattern) in confirmEnglish) {
                 for (match in pattern.findAll(text)) {
-                    if (text.length <= SHORT_LABEL || match.range.first == 0 || match.range.last == text.lastIndex)
+                    if (match.range.first == 0 || match.range.last == text.lastIndex)
                         return word
                 }
             }
         }
+        // A common search-clear icon. A visible deletion action above still takes precedence.
+        if (viewId?.substringAfterLast('/') == "iv_delete") return null
         return idWords(viewId).firstOrNull { it in confirmIdWords }
     }
 
