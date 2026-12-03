@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../companion/companion_memory.dart';
 import '../../companion/companion_memory_id.dart';
+import '../../companion/companion_memory_worker.dart' show CompanionMemoryWork;
 import '../../companion/companion_widget.dart';
 import '../../feel/feel.dart';
 import '../../l10n/l10n.dart';
@@ -40,11 +41,25 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> {
   /// 从通知看到的: only her notes from notifications, with where each came from.
   bool _fromNotices = false;
 
+  /// Why she can't save new memories on her own right now; null while she can.
+  String? _paused;
+  CompanionMemoryWork? _lastWork;
+
   @override
   void initState() {
     super.initState();
     widget.memory.addListener(_changed);
     unawaited(_clearWidget());
+    unawaited(_checkReadiness());
+  }
+
+  Future<void> _checkReadiness() async {
+    final readiness = await widget.memory.maintenanceReadiness();
+    if (!mounted) return;
+    setState(() {
+      _lastWork = widget.memory.lastMaintenanceWork;
+      _paused = readiness.available ? null : readiness.reason;
+    });
   }
 
   @override
@@ -63,7 +78,10 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> {
   }
 
   void _changed() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    // A finished or stopped attempt may come from a route that changed meanwhile.
+    if (widget.memory.lastMaintenanceWork != _lastWork) unawaited(_checkReadiness());
   }
 
   Future<void> _clearWidget() async {
@@ -280,11 +298,37 @@ class _CompanionMemoryPageState extends ConsumerState<CompanionMemoryPage> {
                   ),
             ],
           );
-    final Widget body = notices.isEmpty
+    final status = switch (_paused) {
+      'phone_key_required' => l10n.companionMemoryPausedKey,
+      'model_unconfigured' => l10n.companionMemoryPausedModel,
+      'memory_tools_unavailable' || 'agent_unsupported' => l10n.companionMemoryPausedTools,
+      final String reason when reason.startsWith('host/') => l10n.companionMemoryPausedHost,
+      _ => null,
+    };
+    final Widget? banner = status != null
+        ? SheetGroup(
+            margin: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+            children: [
+              SettingsTile(icon: AppIcons.info, tinted: false, title: l10n.companionMemoryPaused, subtitle: status),
+            ],
+          )
+        : _lastWork == CompanionMemoryWork.waiting || _lastWork == CompanionMemoryWork.configuration
+        ? Padding(
+            padding: const EdgeInsets.fromLTRB(24, 4, 24, 8),
+            child: Text(
+              l10n.companionMemoryWaiting,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(color: DshColors.of(context).textTertiary),
+            ),
+          )
+        : null;
+    final Widget body = notices.isEmpty && banner == null
         ? list
+        : notices.isEmpty
+        ? Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [banner!, list])
         : Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              ?banner,
               Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
                 child: SegmentedPill<bool>(

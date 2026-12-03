@@ -4526,6 +4526,11 @@
       }
     }
   },
+  "companionMemoryPaused": "她现在没法自己记下新的事",
+  "companionMemoryPausedKey": "轻量模式要先在手机上填好模型的 key",
+  "companionMemoryPausedModel": "她的会话还没选好模型",
+  "companionMemoryPausedTools": "这个模型用不了记忆工具，换一个试试",
+  "companionMemoryPausedHost": "连不上主机，连上后她会接着记",
   "automaticDiagnosticsRecover": "恢复本地记录",
   "automaticDiagnosticsRecoverHint": "仅恢复本机已有的分析记录，跳过旧故障，不会重新发起请求。",
   "automaticDiagnosticsTitle": "自动故障分析",

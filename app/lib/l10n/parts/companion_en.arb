@@ -1287,5 +1287,10 @@
         "type": "String"
       }
     }
-  }
+  },
+  "companionMemoryPaused": "She can’t save new memories on her own right now",
+  "companionMemoryPausedKey": "Light mode needs a model key on this phone first",
+  "companionMemoryPausedModel": "Her conversation has no model yet",
+  "companionMemoryPausedTools": "This model can’t use memory tools—try another",
+  "companionMemoryPausedHost": "Can’t reach the host; she’ll catch up once connected"
 }

@@ -7645,6 +7645,21 @@ class L10nZh extends L10n {
   }
 
   @override
+  String get companionMemoryPaused => '她现在没法自己记下新的事';
+
+  @override
+  String get companionMemoryPausedKey => '轻量模式要先在手机上填好模型的 key';
+
+  @override
+  String get companionMemoryPausedModel => '她的会话还没选好模型';
+
+  @override
+  String get companionMemoryPausedTools => '这个模型用不了记忆工具，换一个试试';
+
+  @override
+  String get companionMemoryPausedHost => '连不上主机，连上后她会接着记';
+
+  @override
   String get automaticDiagnosticsRecover => '恢复本地记录';
 
   @override
