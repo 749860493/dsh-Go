@@ -315,8 +315,8 @@ class CompanionMemoryStore {
       }
       if (version < 17) _migrateNotices();
       _transaction(() {
-        // A cold process can read old effects, but cannot retry an unknown
-        // dispatched maintenance source under a new claim identity.
+        // Retire old turns while keeping unfinished sources pending. Original
+        // request receipts and committed cards survive the next extraction.
         _retireAgentMaintenanceOnOpen();
         _db.execute('UPDATE memory_agent_turns SET closed=1 WHERE closed=0');
         // A response captured by the previous process cannot own a new batch.
@@ -416,17 +416,13 @@ class CompanionMemoryStore {
           _removeAgentScreenSources(claim, continuing[claim['id']]);
           continue;
         }
-        // Keep ordinary cancellation's consumption for the served scope.
-        // An unsent, unchanged role must remain available for later work.
+        // Retire the active scope while keeping ordinary user input pending.
+        // Only a dispatched organize scope counts as already examined.
         for (final turn in _db.select('SELECT * FROM memory_agent_turns WHERE claim_id=? AND closed=0', [
           claim['id'],
         ])) {
-          if (_agentMaintenanceEffectPossible(turn)) {
-            if (claim['kind'] == 'extract') {
-              _skipIncompleteAgentSources(claim, turn['character_id'] as String?);
-            } else {
-              _markAgentOrganizeExamined(turn);
-            }
+          if (claim['kind'] == 'organize' && _agentMaintenanceEffectPossible(turn)) {
+            _markAgentOrganizeExamined(turn);
           }
         }
         if (claim['kind'] == 'organize') {
