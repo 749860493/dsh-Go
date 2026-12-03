@@ -185,8 +185,9 @@ internal object PhoneSkillScriptCompiler {
             }
             val document = scriptDocument(plan.screen, steps, inputs.map { it.name },
                 labels.mapNotNull { (name, values) -> values.singleOrNull()?.let { name to it } }.toMap())
-            val clippedSources = result.steps.flatMap { it.clippedSources + it.postconditionClippedSources }
-            val scan = PrivacyScan(inputs, clippedSources, chargeWitness = true)
+            val clippedSources = result.steps.flatMap { it.clippedSources }
+            val scan = PrivacyScan(inputs, clippedSources, chargeWitness = true,
+                afterSources = result.steps.flatMap { it.postconditionClippedSources })
             val projected = sanitize(document, inputs, scan, observations = observations,
                 postconditions = results.mapValues { it.value.observedPostconditions },
                 conflicts = results.mapValues { it.value.projectionConflicts })
@@ -194,7 +195,7 @@ internal object PhoneSkillScriptCompiler {
                 step.copy(textParameter = references[step.step to "text"])
             }))
             val prepared = PreparedRun(RunRecord(plan.screen, receipts, projected.script, null), immutable(inputs),
-                projected.changeFallbacks, projected.baseExpectations, clippedSources)
+                projected.changeFallbacks, projected.baseExpectations, clippedSources + scan.finishSources())
             withKnowledge(boundFallbacks(listOf(prepared)), scan, false) {
                 result.steps.asSequence().flatMap { it.localActions.asSequence() }.mapNotNull { local ->
                     if (local.outcome != PlanOutcome.DONE || local.closed != true || local.resolved == null || local.label.isBlank())
@@ -686,31 +687,63 @@ internal object PhoneSkillScriptCompiler {
         } }
     }
     private class PrivacyScan(inputs: List<InputFingerprint>, evidence: List<PhoneSkillClippedSources.Fact> = emptyList(),
-        chargeWitness: Boolean = false, includeInputs: Boolean = true) {
-        private var remaining = PhoneSkillClippedSources.MAX_WORK
+        chargeWitness: Boolean = false, includeInputs: Boolean = true,
+        afterSources: List<PhoneSkillClippedSources.Source> = emptyList()) {
+        private val budget = PhoneSkillClippedSources.Budget()
+        private val pending = afterSources.toMutableList()
+        private val generated = mutableListOf<PhoneSkillClippedSources.Fact>()
+        private var retained = evidence.sumOf { it.retainedBytes.toLong() }
         init {
             if (evidence.any { it.limited }) reject(Reason.LIMIT)
             if (chargeWitness) {
                 val work = evidence.sumOf { it.work.toLong() }
-                if (work > remaining) reject(Reason.LIMIT)
-                remaining -= work.toInt()
+                if (work > budget.remaining) reject(Reason.LIMIT)
+                budget.remaining -= work.toInt()
             }
         }
         private val inputValues = inputs.flatMap { it.privateValues }
         private val inputHashes = inputValues.map { it.digest }.toSet()
-        private val values = (inputValues.takeIf { includeInputs }.orEmpty() +
-            evidence.filter { it.matches(inputHashes) }.flatMap { it.displays }.map {
-                ValueFingerprint(it.length, it.digest, true, it.suffix) }).groupBy { Triple(it.length, it.folded, it.suffix) }
-            .mapValues { it.value.map { value -> value.digest }.toSet() }
+        private val values = mutableMapOf<Triple<Int, Boolean, String?>, MutableSet<String>>()
+        init {
+            if (includeInputs) inputValues.forEach(::addValue)
+            evidence.forEach(::addEvidence)
+        }
+        private fun addValue(value: ValueFingerprint) {
+            values.getOrPut(Triple(value.length, value.folded, value.suffix)) { mutableSetOf() } += value.digest
+        }
+        private fun addEvidence(fact: PhoneSkillClippedSources.Fact) {
+            if (fact.matches(inputHashes)) fact.displays.forEach { addValue(ValueFingerprint(it.length, it.digest, true, it.suffix)) }
+        }
+        /** Knowledge projection may reuse these digests and the remaining budget, never unused raw sources. */
+        fun finishSources(): List<PhoneSkillClippedSources.Fact> {
+            pending.clear()
+            return generated.toList()
+        }
         private val digest = MessageDigest.getInstance("SHA-256")
         private fun digest(value: String, start: Int, length: Int): String {
-            remaining -= maxOf(1, length)
-            if (remaining < 0) reject(Reason.LIMIT)
+            budget.remaining -= maxOf(1, length)
+            if (budget.remaining < 0) reject(Reason.LIMIT)
             return hash(digest, value, start, length)
         }
         fun exact(value: String) = ValueFingerprint(value.length, digest(value, 0, value.length))
         fun containsPrivate(value: String): Boolean {
-            for (candidate in comparisonForms(value)) {
+            val candidates = comparisonForms(value)
+            if (pending.isNotEmpty()) {
+                val folded = candidates.map(::fold)
+                val sources = pending.iterator()
+                while (sources.hasNext()) {
+                    val source = sources.next()
+                    if (!source.matchesDisplay(folded)) continue
+                    sources.remove()
+                    val fact = source.capture(budget) ?: continue
+                    if (fact.limited) reject(Reason.LIMIT)
+                    retained += fact.retainedBytes
+                    if (retained > PhoneTaskTrace.MAX_BYTES) reject(Reason.LIMIT)
+                    generated += fact
+                    addEvidence(fact)
+                }
+            }
+            for (candidate in candidates) {
                 var folded: String? = null
                 for ((shape, hashes) in values) {
                     val (length, ignoreCase, suffix) = shape
@@ -810,11 +843,12 @@ internal object PhoneSkillScriptCompiler {
                 .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP)) }
         }.distinct()
         val privateMatches = (privateText + encodedText).map(::fold).distinct()
-        val clippedSources = rows.flatMap { it.result.clippedSources + it.result.postconditionClippedSources }
+        val clippedSources = rows.flatMap { it.result.clippedSources }
+        val afterSources = rows.flatMap { it.result.postconditionClippedSources }
         if (clippedSources.sumOf { it.retainedBytes.toLong() } > PhoneTaskTrace.MAX_BYTES) reject(Reason.LIMIT)
-        val witnessScan = if (clippedSources.isEmpty()) null else PrivacyScan(sources.mapIndexed { index, source ->
+        val witnessScan = if (clippedSources.isEmpty() && afterSources.isEmpty()) null else PrivacyScan(sources.mapIndexed { index, source ->
             InputFingerprint("witness_$index", 0, emptySet(), fingerprint(source.value), privateFingerprints(source.value))
-        }, clippedSources, chargeWitness = true, includeInputs = false)
+        }, clippedSources, chargeWitness = true, includeInputs = false, afterSources = afterSources)
         fun containsPrivate(value: String) = comparisonForms(value).any { candidate ->
             val folded = fold(candidate)
             privateMatches.any(folded::contains)

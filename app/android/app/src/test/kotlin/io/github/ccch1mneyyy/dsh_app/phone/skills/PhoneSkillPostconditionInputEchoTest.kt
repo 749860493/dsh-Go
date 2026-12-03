@@ -37,6 +37,11 @@ class PhoneSkillPostconditionInputEchoTest {
 
     private data class Scenario(val plan: PhonePlan, val result: PhonePlanResult, val display: String)
 
+    private fun materialize(sources: List<PhoneSkillClippedSources.Source>): List<PhoneSkillClippedSources.Fact> {
+        val budget = PhoneSkillClippedSources.Budget()
+        return sources.mapNotNull { it.capture(budget) }
+    }
+
     private fun scenario(): Scenario {
         val before = frame("s1", saved = false)
         val after = frame("s2", saved = true)
@@ -68,7 +73,7 @@ class PhoneSkillPostconditionInputEchoTest {
         assertEquals(listOf(concrete, PlanCondition.Changed), candidates)
         val afterSources = PhoneSkillClippedSources.observePostconditions(candidates, after)
         assertTrue(afterSources.isNotEmpty())
-        assertFalse(afterSources.any { it.limited })
+        assertFalse(materialize(afterSources).any { it.limited })
 
         val field = PlanSelector.Literal(viewId = "$pkg:id/query", role = "input")
         val plan = PhonePlanParser.parse(mapOf("steps" to listOf(
@@ -212,7 +217,7 @@ class PhoneSkillPostconditionInputEchoTest {
         val saved = after.formatted.elements.single { it.label.startsWith("Saved: ") }
         val selected = checkNotNull(PhoneSelector.bind(PlanSelector.Id("s2", saved.id), "s2", after.formatted))
         val candidates = listOf(PlanCondition.Exists(selected))
-        val facts = PhoneSkillClippedSources.observePostconditions(candidates, after)
+        val facts = materialize(PhoneSkillClippedSources.observePostconditions(candidates, after))
         assertTrue(facts.isNotEmpty())
         for (unknown in listOf(after.copy(complete = false), after.copy(snapshot = after.snapshot.copy(secure = true)),
             after.copy(hasSecretFields = true))) {
@@ -244,29 +249,35 @@ class PhoneSkillPostconditionInputEchoTest {
         assertEquals(2, candidates.filterIsInstance<PlanCondition.Exists>().count {
             (it.selector as PlanSelector.Literal).within != null
         })
-        val one = PhoneSkillClippedSources.observePostconditions(listOf(parent), after).single()
-        val shared = PhoneSkillClippedSources.observePostconditions(candidates, after).single()
+        val one = materialize(PhoneSkillClippedSources.observePostconditions(listOf(parent), after)).single()
+        val shared = materialize(PhoneSkillClippedSources.observePostconditions(candidates, after)).single()
         assertEquals(one.work, shared.work)
         assertEquals(one.retainedBytes, shared.retainedBytes)
         assertArrayEquals(one.packed(), shared.packed())
     }
 
-    @Test fun afterCollectionSignalsTheExistingWorkAndRetainedByteLimits() {
+    @Test fun afterProjectionHonorsTheExistingWorkAndRetainedByteLimits() {
         val before = frame("s1", false)
-        for (labels in listOf(listOf("Saved: " + "x".repeat(40_000)), List(16) { "Saved $it: $value" })) {
+        for (labels in listOf(listOf("Saved: " + "x".repeat(40_000)), List(16) { "Saved $it: " + "z".repeat(400) })) {
             val after = fromNodes("s2", labels.mapIndexed { index, label ->
                 UiNode(text = label, bounds = Box(20, 20 + index * 70, 400, 60 + index * 70))
             })
             val candidates = PhoneSkillPostconditions.observe(PlanAction.Read, null, null, before, after)
             assertEquals(labels.size, candidates.filterIsInstance<PlanCondition.Exists>().size)
-            val facts = PhoneSkillClippedSources.observePostconditions(candidates, after)
-            assertTrue(facts.single().limited)
-            assertTrue(facts.sumOf { it.retainedBytes.toLong() } <= PhoneTaskTrace.MAX_BYTES)
+            val sources = PhoneSkillClippedSources.observePostconditions(candidates, after)
+            assertEquals(labels.size, sources.size)
+            val required = PlanCondition.AllOf(candidates.filterIsInstance<PlanCondition.Exists>())
+            assertEquals(ConditionCheck.Met, RuntimeConditions.check(required, after, before))
             val observed = scenario()
-            val limited = observed.copy(result = observed.result.copy(steps = observed.result.steps.dropLast(1) +
-                observed.result.steps.last().copy(postconditionClippedSources = facts)))
+            // All these fields are required, so neither a later alternative nor App may bypass their budgets.
+            val limited = observed.copy(plan = observed.plan.copy(steps = observed.plan.steps.dropLast(1) +
+                observed.plan.steps.last().copy(expect = required)), result = observed.result.copy(steps = observed.result.steps.dropLast(1) +
+                observed.result.steps.last().copy(satisfiedExpect = required, observedPostconditions = candidates,
+                    postconditionClippedSources = sources)))
             assertEquals(PhoneSkillScriptCompiler.Reason.LIMIT,
                 PhoneSkillScriptCompiler.prepareRun(limited.plan, limited.result).record.rejection)
+            assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.LIMIT),
+                PhoneSkillScriptCompiler.compile(trace(limited), listOf(PhoneSkillScriptCompiler.Run(limited.plan, limited.result))))
         }
     }
 
@@ -284,10 +295,10 @@ class PhoneSkillPostconditionInputEchoTest {
         assertTrue(candidates[1] is PlanCondition.Exists)
         assertNull(((candidates[0] as PlanCondition.TextEquals).selector as PlanSelector.Literal).text)
         assertNull(((candidates[1] as PlanCondition.Exists).selector as PlanSelector.Literal).desc)
-        val individual = candidates.take(2).flatMap { PhoneSkillClippedSources.observePostconditions(listOf(it), after) }
+        val individual = materialize(candidates.take(2).flatMap { PhoneSkillClippedSources.observePostconditions(listOf(it), after) })
         assertEquals(2, individual.size)
         for (order in listOf(candidates, candidates.reversed())) {
-            val shared = PhoneSkillClippedSources.observePostconditions(order, after)
+            val shared = materialize(PhoneSkillClippedSources.observePostconditions(order, after))
             assertEquals(2, shared.size)
             assertEquals(individual.sumOf { it.work }, shared.sumOf { it.work })
             assertEquals(individual.sumOf { it.retainedBytes }, shared.sumOf { it.retainedBytes })
@@ -310,7 +321,7 @@ class PhoneSkillPostconditionInputEchoTest {
             val actual = observed.copy(result = observed.result.copy(steps = observed.result.steps.dropLast(1) +
                 observed.result.steps.last().copy(observedPostconditions = candidates, postconditionClippedSources = facts)))
             val prepared = PhoneSkillScriptCompiler.prepareRun(actual.plan, actual.result)
-            assertNull("unused_desc_chars=${description?.length ?: 0} witness_limited=${facts.any { it.limited }}",
+            assertNull("unused_desc_chars=${description?.length ?: 0}",
                 prepared.record.rejection)
             assertSafeObservedCondition(checkNotNull(prepared.record.script), observed.display)
         }

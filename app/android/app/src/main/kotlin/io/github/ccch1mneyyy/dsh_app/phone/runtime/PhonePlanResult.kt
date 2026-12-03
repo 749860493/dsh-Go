@@ -59,8 +59,8 @@ data class PlanStepResult(
     internal val localActions: List<LocalActionResult> = emptyList(),
     /** Alternatives verified in this step's final frame; discarded after script projection. */
     internal val observedPostconditions: List<PlanCondition> = emptyList(),
-    /** Bounded source digests from those after candidates; checked against postcondition sources. */
-    internal val postconditionClippedSources: List<io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources.Fact> = emptyList(),
+    /** Call-local masked sources from those after candidates; never retained in prepared records. */
+    internal val postconditionClippedSources: List<io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources.Source> = emptyList(),
 ) {
     fun toJson(): Map<String, Any?> = linkedMapOf(
         "step" to step, "do" to action, "resolved" to resolved?.toJson(),
