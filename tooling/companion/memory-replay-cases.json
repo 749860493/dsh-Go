@@ -446,7 +446,7 @@
           "suite": "sdk",
           "name": "test/companion_memory_flow_test.dart immediate controls and deletion forget removes controlled working copies, retains disjoint proof and cuts global history through the command",
           "file": "packages/dsh_client/test/companion_memory_flow_test.dart",
-          "scope": "此测试确实先占满辅助额度，控制不发新请求；后编辑复合旧源仍被分界排除。"
+          "scope": "此测试先占满辅助额度，控制不发新请求；被忘目标的复合旧源编辑后仍排除，无关 waiting 保持 pending 并与 after 一起重新抽取；聊天历史仍按全局边界过滤。"
         },
         {
           "id": "forget-raw-delete-independent-proof",
@@ -457,9 +457,9 @@
         {
           "id": "model-history-and-extraction-cutoff",
           "suite": "sdk",
-          "name": "test/companion_memory_flow_test.dart durable source and ordered queue model history and future extraction respect the first-sequence cutoff across rooms",
+          "name": "test/companion_memory_flow_test.dart durable source and ordered queue model history cutoff leaves unrelated pending extraction intact across rooms",
           "file": "packages/dsh_client/test/companion_memory_flow_test.dart",
-          "scope": "此条用 SQL 设边界；真正控制事务由同组另外测试覆盖。"
+          "scope": "此条用 SQL 单独设模型历史边界；未被删除的 pending 原话及其编辑仍可抽取。真正控制事务由同组另外测试覆盖。"
         },
         {
           "id": "controlled-create-never",
@@ -1862,7 +1862,7 @@
           "suite": "app",
           "name": "test/companion/companion_memory_worker_test.dart A2 extract and organize share the lane and cancellation preserves the original receipt",
           "file": "app/test/companion/companion_memory_worker_test.dart",
-          "scope": "真实 Worker/SQLite/MockClient：held organize 时其它维护 idle；stop 加真实删原话后释放旧 merge，stale 且不回填，已发 receipt 收尾；不是 Page 取消集成。"
+          "scope": "真实 Worker/SQLite/MockClient：held organize 时其它维护 idle；stop 加真实删原话后释放旧 merge，stale 且不回填，已发 receipt 收尾；无关 s3 保持 pending 并由下一次实际 extract 请求完成，聊天历史边界保留；不是 Page 取消集成。"
         },
         {
           "id": "story-excluded-from-merge-evidence",

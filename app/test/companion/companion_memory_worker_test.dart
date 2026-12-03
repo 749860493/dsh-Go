@@ -1026,9 +1026,19 @@ void main() {
     expect(phone.store.requests().single['state'], 'finished');
     expect(phone.store.requests().single['sent_at_ms'], phone.now);
     final later = phone.db.select("SELECT state,reason FROM memory_events WHERE message_id='s3'").single;
-    expect(later['state'], 'skipped');
-    expect(later['reason'], 'history_cutoff');
+    expect(later['state'], 'pending');
+    expect(later['reason'], isNull);
     expect(phone.store.messages().singleWhere((row) => row['id'] == 's3')['text'], '今天练了一会儿琴。');
+    late http.Request nextRequest;
+    final next = phone.withHttp((request) async {
+      nextRequest = request;
+      return _reply('整理完成。');
+    });
+    expect(await next.extract(forceTail: true), CompanionMemoryWork.committed);
+    expect((_input(nextRequest)['sources']! as List).cast<Map>().map((source) => source['id']), ['s3']);
+    expect(phone.db.select("SELECT state FROM memory_events WHERE message_id='s3'").single['state'], 'done');
+    expect(phone.store.requests(), hasLength(2));
+    expect(phone.store.messages(forModel: true), isEmpty);
   });
 
   test('A2 a sent malformed tool turn closes without an automatic format retry or mutation', () async {

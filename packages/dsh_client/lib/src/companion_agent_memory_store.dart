@@ -1035,6 +1035,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
         : null;
     final ordinary = _agentPlanControlGroup(turn, input, forgetting: forgetting, deleteChat: false);
     final pending = raw == null || raw.rawMessages.isEmpty ? null : _RawErasePlan(raw, ordinary);
+    _skipRemovedFactSources(ordinary.deleted, ordinary.deleted);
     _deleteCards(
       ordinary.deleted,
       retainTopics: ordinary.writes.map((write) => write.controlledTopic).whereType<String>().toSet(),
@@ -1972,6 +1973,7 @@ extension CompanionAgentMemoryStore on CompanionMemoryStore {
     if (cards.isEmpty) throw const _AgentMemoryRejected('topic_not_in_turn');
     final ids = cards.map((row) => row['id']! as String).toSet();
     _agentBudget(turn, ids);
+    if (mode == 'never') _skipRemovedFactSources(ids, ids);
     if (mode == 'normal') {
       // Match the existing normal control without revising cards or
       // retiring live invitations.

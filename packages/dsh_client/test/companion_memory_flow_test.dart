@@ -686,7 +686,7 @@ void main() {
       expect(store.commitExtraction(second, parsed(second)), isFalse);
     });
 
-    test('model history and future extraction respect the first-sequence cutoff across rooms', () {
+    test('model history cutoff leaves unrelated pending extraction intact across rooms', () {
       submit('kept', '我学长笛');
       final initial = batch();
       expect(
@@ -706,7 +706,7 @@ void main() {
       expect(store.messages(), hasLength(4));
       expect(store.messages(forModel: true).map((row) => row['id']), ['new']);
       expect(store.messages(sessionId: 'room-b', limit: 1).single['id'], 'control');
-      expect(batch().sources.map((row) => row['id']), ['new']);
+      expect(batch().sources.map((row) => row['id']), ['control', 'old', 'new']);
       expect(
         store.cards().single['text'],
         '我学长笛',
@@ -1416,7 +1416,7 @@ void main() {
         expect(edited['first_seq'], mixed['first_seq']);
         expect(store.messages().first['text'], '我周五复诊，周日去公园。');
         expect(store.messages().first['extraction_reason'], 'history_cutoff');
-        expect(batch().sources.map((source) => source['id']), ['after']);
+        expect(batch().sources.map((source) => source['id']), ['waiting', 'after']);
         expect(select('咖啡').ids, hasLength(1));
       },
     );
