@@ -17,6 +17,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundTree
 import io.github.ccch1mneyyy.dsh_app.phone.background.Element
 import io.github.ccch1mneyyy.dsh_app.phone.background.ElementBounds
 import io.github.ccch1mneyyy.dsh_app.phone.background.Region
+import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillPostconditions
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillScriptCompiler
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneTaskTrace
 import org.junit.Assert.*
@@ -347,6 +348,88 @@ class PhoneInterpreterTest {
         val published = result.steps.last().satisfiedUntil
         val actual = published?.let { RuntimeConditions.check(it, after, before) }
         assertTrue("published=$published, actual=$actual", published == null || actual == ConditionCheck.Met)
+    }
+
+    @Test fun learnedBackgroundResultsCannotFinishReplayAtAnUnchangedDisplayAlias() {
+        val raw = "x".repeat(47) + "1234567890123"
+        val short = BackgroundTree.cap(BackgroundTree.label(raw, "", filled = false, password = false, secret = false))
+        val before = backgroundFrame("b1", listOf(raw))
+        val after = backgroundFrame("b2", listOf(short))
+        assertEquals(before.formatted.element(2)!!.label, after.formatted.element(2)!!.label)
+        assertNotEquals(before.formatted.element(2)!!.fullText, after.formatted.element(2)!!.fullText)
+        val plans = compiledBackgroundTap(before, after)
+        val outcomes = plans.flatMap { plan -> listOf(before, after).map { observed ->
+            val host = Host(before).apply { dispatchObservation = { before }; nextFrames += observed }
+            val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now })
+            assertEquals(1, host.actions.size)
+            assertEquals(1, host.observes)
+            assertEquals(1, host.awaits)
+            result.outcome
+        } }
+        assertEquals(listOf(PlanOutcome.EXPECT_FAILED, PlanOutcome.DONE,
+            PlanOutcome.EXPECT_FAILED, PlanOutcome.DONE), outcomes)
+        for (plan in plans) {
+            val condition = checkNotNull(plan.steps.single().expect)
+            assertEquals(ConditionCheck.Pending, RuntimeConditions.check(condition, before, before))
+            assertEquals(ConditionCheck.Met, RuntimeConditions.check(condition, after, before))
+        }
+    }
+
+    @Test fun aBackgroundNextTargetUsesItsPublishedAppearancePredicate() {
+        val raw = "x".repeat(47) + "1234567890123"
+        val short = BackgroundTree.cap(BackgroundTree.label(raw, "", filled = false, password = false, secret = false))
+        val before = backgroundFrame("b1", listOf(raw))
+        val after = backgroundFrame("b2", listOf(short))
+        val target = PlanSelector.Literal(text = "Sort")
+        val next = PlanSelector.Literal(text = short, viewId = "example.app:id/row", role = "button")
+        val facts = PhoneSkillPostconditions.observe(PlanAction.Tap(target), target, next, before, after)
+        val published = facts.map { if (it is PlanCondition.Exists)
+            PlanCondition.Exists(parsedLiteral(it.selector as PlanSelector.Literal)) else it }
+        assertTrue(published.toString(), published.all {
+            RuntimeConditions.check(it, before, before) == ConditionCheck.Pending &&
+                RuntimeConditions.check(it, after, before) == ConditionCheck.Met
+        })
+        assertTrue(PlanCondition.Changed in published)
+        for (action in listOf(PlanAction.Read, PlanAction.Open(OpenTarget.App("example.app")))) {
+            val current = PhoneSkillPostconditions.observe(action, null, next, before, after).first() as PlanCondition.Exists
+            val publicCurrent = PlanCondition.Exists(parsedLiteral(current.selector as PlanSelector.Literal))
+            assertEquals(ConditionCheck.Met, RuntimeConditions.check(publicCurrent, before, null))
+            assertEquals(ConditionCheck.Met, RuntimeConditions.check(publicCurrent, after, before))
+        }
+    }
+
+    @Test fun anOrdinaryNewBackgroundResultRemainsAConcreteReplayCondition() {
+        val before = backgroundFrame("b1", listOf("Loading"))
+        val after = backgroundFrame("b2", listOf("Ready"))
+        for (plan in compiledBackgroundTap(before, after)) {
+            val condition = checkNotNull(plan.steps.single().expect)
+            assertTrue(condition.toString(), condition is PlanCondition.Exists)
+            assertEquals(ConditionCheck.Pending, RuntimeConditions.check(condition, before, before))
+            assertEquals(ConditionCheck.Met, RuntimeConditions.check(condition, after, before))
+        }
+    }
+
+    private fun compiledBackgroundTap(before: RuntimeFrame, after: RuntimeFrame): List<PhonePlan> {
+        val host = Host(before).apply { dispatchObservation = { before }; nextFrames += after }
+        val plan = PhonePlan(listOf(PlanStep(PlanAction.Tap(PlanSelector.Literal(text = "Sort")))), PhoneScreen.BACKGROUND)
+        val result = PhoneInterpreter(host).run(plan, { 1_000L - host.now })
+        assertEquals(PlanOutcome.DONE, result.outcome)
+        assertEquals(1, host.actions.size)
+        assertEquals(1, host.observes)
+        assertEquals(1, host.awaits)
+        val actual = result.steps.single()
+        assertTrue(actual.targetRecordable)
+        val prepared = PhoneSkillScriptCompiler.prepareRun(plan, result).record
+        val trace = PhoneTaskTrace.Snapshot(PhoneTaskTrace.OwnerKey(1, 1), listOf(
+            PhoneTaskTrace.Step(PhoneTaskTrace.Action.TAP, plan.screen, PhoneTaskTrace.Role.BUTTON, null,
+                PhoneTaskTrace.Receipt.RETURNED_OK, postObservationAvailable = actual.packageAfter != null)),
+            ended = true, eligible = true, gap = null)
+        val direct = PhoneSkillScriptCompiler.compile(trace, listOf(PhoneSkillScriptCompiler.Run(plan, result,
+            mapOf(1 to PhoneSkillScriptCompiler.Observation(actual.packageAfter, actual.satisfiedExpect)))))
+        assertNull(prepared.rejection)
+        assertTrue(direct.toString(), direct is PhoneSkillScriptCompiler.Result.Ready)
+        return listOf(checkNotNull(prepared.script), (direct as PhoneSkillScriptCompiler.Result.Ready).script)
+            .map { it.bind(emptyMap()) }
     }
 
     private fun parsedLiteral(selector: PlanSelector.Literal): PlanSelector.Literal =
