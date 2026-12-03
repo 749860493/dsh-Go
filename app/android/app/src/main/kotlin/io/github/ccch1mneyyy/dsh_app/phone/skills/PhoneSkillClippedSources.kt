@@ -11,9 +11,9 @@ import java.security.MessageDigest
 import java.text.Normalizer
 
 /** Complete suffix commitments from an actual masked source, never a short input-prefix guess. */
-internal object PhoneSkillClippedSources {
-    const val MAX_WORK = 2_000_000
-    class Budget { internal var remaining = MAX_WORK }
+object PhoneSkillClippedSources {
+    internal const val MAX_WORK = 2_000_000
+    internal class Budget { internal var remaining = MAX_WORK }
     class Fact internal constructor(
         internal val displays: List<PhoneSkillScriptCompiler.ValueFingerprint>, hashes: ByteArray,
         val work: Int, val limited: Boolean = false,
@@ -42,7 +42,7 @@ internal object PhoneSkillClippedSources {
         .map(PhoneSkillScriptCompiler::fold).distinct()
 
     /** Null is unknown. A work overflow is learning evidence of LIMIT, never a dispatch failure. */
-    fun capture(displayed: String, source: String, cap: Int, budget: Budget): Fact? {
+    internal fun capture(displayed: String, source: String, cap: Int, budget: Budget): Fact? {
         if (cap !in listOf(ScreenFormat.LABEL_CAP, ScreenFormat.FULL_CAP) || source.length <= cap ||
             ScreenFormat.clip(source, cap) != displayed) return null
         if (source.length > budget.remaining) { budget.remaining = -1; return limited() }
@@ -66,7 +66,7 @@ internal object PhoneSkillClippedSources {
     }
 
     /** The caller supplies its existing dispatch frame; this never reads or advances the screen. */
-    fun observe(selector: PlanSelector.Literal, target: ScreenElement, frame: RuntimeFrame?): List<Fact> {
+    internal fun observe(selector: PlanSelector.Literal, target: ScreenElement, frame: RuntimeFrame?): List<Fact> {
         if (frame == null || !frame.complete || frame.snapshot.secure || frame.hasSecretFields) return emptyList()
         val found = PhoneSelector.resolve(selector, frame.formatted) as? SelectorResolution.Found ?: return emptyList()
         if (found.element.observationKey != target.observationKey || found.element.coordinate != null) return emptyList()
@@ -90,7 +90,7 @@ internal object PhoneSkillClippedSources {
     }
 
     /** Optional bounded transport. Invalid or absent packets remain unknown to old consumers. */
-    fun encode(facts: List<Fact>): ByteArray = runCatching {
+    internal fun encode(facts: List<Fact>): ByteArray = runCatching {
         val retained = if (facts.sumOf { it.retainedBytes.toLong() } > PhoneTaskTrace.MAX_BYTES)
             listOf(limited()) else facts
         val bytes = ByteArrayOutputStream()
@@ -107,7 +107,7 @@ internal object PhoneSkillClippedSources {
         bytes.toByteArray()
     }.getOrDefault(byteArrayOf())
 
-    fun decode(bytes: ByteArray): List<Fact>? = runCatching {
+    internal fun decode(bytes: ByteArray): List<Fact>? = runCatching {
         require(bytes.size <= PhoneTaskTrace.MAX_BYTES)
         DataInputStream(ByteArrayInputStream(bytes)).use { input ->
             require(input.readInt() == 1)
