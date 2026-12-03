@@ -37,6 +37,21 @@ class BackgroundTargetMatchTest {
         assertEquals(DispatchTargetMatch.Result.Ambiguous(1, previousCount = 2), result)
     }
 
+    @Test fun aNativeDuplicateBeyondThePublishedPrefixPreventsFallback() {
+        val old = element()
+        val original = listOf(old) + (2..499).map {
+            element(it, "Filler row $it " + "x".repeat(60), third, viewId = "example:id/filler_$it")
+        } + element(500, bounds = third)
+        val counts = BackgroundTargetMatch.identityCounts(original)
+        val published = original.take(BackgroundTree.detailPrefixCount(original)).mapIndexed { index, element ->
+            element.copy(nativeIdentityCount = counts[index])
+        }
+        assertTrue(published.size < original.size)
+        assertEquals(1, published.count { it.label == old.label })
+        val result = match(published.first(), listOf(element(bounds = right)), published)
+        assertEquals(DispatchTargetMatch.Result.Ambiguous(1, previousCount = 2), result)
+    }
+
     @Test fun aDifferentLabelAtTheOldPositionRefusesTheMovedTarget() {
         val result = match(element(), listOf(element(bounds = right), element(2, label = "另一个人")))
         assertEquals(DispatchTargetMatch.Result.Replaced("另一个人"), result)
@@ -105,18 +120,19 @@ class BackgroundTargetMatchTest {
     @Test fun nativeIdentitySurvivesTheActualRequestCodecWithoutChangingPublicText() {
         val native = mapOf<String, Any?>(Proto.ELEMENT_MATCH_VERSION to 1,
             Proto.A_WINDOW_ID to intArrayOf(73), Proto.A_NATIVE_BOUNDS to intArrayOf(10, 20, 90, 60),
-            Proto.A_CHECKED to intArrayOf(0),
+            Proto.A_CHECKED to intArrayOf(0), Proto.A_MATCH_COUNT to intArrayOf(2),
             Proto.A_LABEL_HASH to arrayOf(BackgroundTree.labelHash("选项|c=false", "", false, false, false)))
         val decoded = checkNotNull(BackgroundTargetMatch.native(1, native::get)).single()
         val ordinary = Element(1, "勾选框", "选项|c=false", Region.MIDDLE, viewId = null,
             nativeWindowId = decoded.windowId, nativeBounds = decoded.bounds, nativeChecked = decoded.checked,
-            nativeLabelHash = decoded.labelHash)
+            nativeLabelHash = decoded.labelHash, nativeIdentityCount = decoded.identityCount)
         val expected = checkNotNull(BackgroundTargetMatch.expected(BackgroundTargetMatch.request(ordinary, listOf(ordinary))::get))
         assertEquals(73, expected.identity.windowId)
         assertEquals(false, expected.identity.checked)
         assertNull(expected.identity.viewId)
         assertEquals("选项|c=false", expected.identity.label)
         assertEquals(ordinary.nativeLabelHash, expected.identity.labelHash)
+        assertEquals(2, BackgroundTargetMatch.request(ordinary, listOf(ordinary))[Proto.EXPECT_MATCH_COUNT])
         assertNull(ordinary.bounds)
         val plain = BackgroundTree.render("b1", "Example", true, false, listOf(ordinary), true, false)
         val before = BackgroundTree.render("b1", "Example", true, false, listOf(ordinary.copy(

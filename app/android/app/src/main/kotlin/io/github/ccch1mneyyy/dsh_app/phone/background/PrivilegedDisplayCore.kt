@@ -1284,6 +1284,8 @@ class PrivilegedDisplayCore internal constructor(
         response.putStringArray(Proto.A_ROLE, role)
         response.putStringArray(Proto.A_LABEL, label)
         response.putStringArray(Proto.A_LABEL_HASH, labelHashes)
+        response.putIntArray(Proto.A_MATCH_COUNT, BackgroundTargetMatch.identityCounts(
+            elements.mapIndexed { index, node -> targetElement(index + 1, node) }).copyOf(n))
         response.putStringArray(Proto.A_INPUT_LABEL, inputLabels)
         response.putStringArray(Proto.A_VIEW_ID, viewIds)
         response.putStringArray(Proto.A_STATES, states)

@@ -10,7 +10,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.runtime.SelectorResolution
 
 /** Ordinary native element identities. These fields never grant screenshot coordinates. */
 internal object BackgroundTargetMatch {
-    data class Native(val windowId: Int, val bounds: ElementBounds, val checked: Boolean?, val labelHash: String)
+    data class Native(val windowId: Int, val bounds: ElementBounds, val checked: Boolean?, val labelHash: String, val identityCount: Int)
     data class Reference(val identity: DispatchTargetMatch.Identity, val bounds: Box)
 
     fun native(count: Int, value: (String) -> Any?): List<Native>? {
@@ -19,9 +19,16 @@ internal object BackgroundTargetMatch {
         val bounds = (value(Proto.A_NATIVE_BOUNDS) as? IntArray)?.takeIf { it.size.toLong() == count.toLong() * 4 } ?: return null
         val checked = (value(Proto.A_CHECKED) as? IntArray)?.takeIf { it.size == count && it.all { state -> state in -1..1 } } ?: return null
         val labels = (value(Proto.A_LABEL_HASH) as? Array<*>)?.takeIf { it.size == count && it.all { hash -> hash is String } } ?: return null
+        val counts = (value(Proto.A_MATCH_COUNT) as? IntArray)?.takeIf { it.size == count && it.all { matches -> matches > 0 } } ?: return null
         return List(count) { index -> Native(windows[index],
             ElementBounds(bounds[index * 4], bounds[index * 4 + 1], bounds[index * 4 + 2], bounds[index * 4 + 3]),
-            checked[index].takeUnless { it == -1 }?.let { it == 1 }, labels[index] as String) }
+            checked[index].takeUnless { it == -1 }?.let { it == 1 }, labels[index] as String, counts[index]) }
+    }
+
+    fun identityCounts(elements: List<Element>): IntArray {
+        val identities = elements.map { checkNotNull(reference(it)).identity }
+        val counts = identities.groupingBy { it }.eachCount()
+        return IntArray(elements.size) { counts.getValue(identities[it]) }
     }
 
     fun reference(element: Element): Reference? {
@@ -44,7 +51,7 @@ internal object BackgroundTargetMatch {
             put(Proto.EXPECT_WINDOW_ID, native.identity.windowId)
             put(Proto.EXPECT_KIND, native.identity.kind.name)
             put(Proto.EXPECT_CHECKED, native.identity.checked?.let { if (it) 1 else 0 } ?: -1)
-            put(Proto.EXPECT_MATCH_COUNT, original.count { reference(it)?.identity == native.identity })
+            put(Proto.EXPECT_MATCH_COUNT, element.nativeIdentityCount ?: original.count { reference(it)?.identity == native.identity })
             put(Proto.EXPECT_LABEL_HASH, native.identity.labelHash)
             put(Proto.EXPECT_BOUNDS, with(native.bounds) { intArrayOf(left, top, right, bottom) })
         }

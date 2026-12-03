@@ -772,7 +772,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
         }
         val cap = capture()
         try {
-            when (val matched = selectTarget(cap, el, snap.screen)) {
+            when (val matched = selectTarget(cap, el)) {
                 is DispatchTargetMatch.Result.Found -> Either.Right(info(screenId, matched.target.element).copy(elementId = elementId))
                 else -> Either.Left(ActionResult(false, DispatchTargetMatch.refusal(matched, el.label.ifEmpty { el.role }),
                     toSnapshot(publish(cap, false)), targetMatchRefused = true,
@@ -1072,8 +1072,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                                  val readPackages: Set<String> = emptySet())
 
     /** Literal actions use the real selector grammar on this capture; numbered actions retain identity. */
-    private fun selectTarget(cap: Capture, previous: ScreenElement, original: FormattedScreen,
-                             scrollToList: Boolean = false): DispatchTargetMatch.Result<SelectedTarget> {
+    private fun selectTarget(cap: Capture, previous: ScreenElement, scrollToList: Boolean = false): DispatchTargetMatch.Result<SelectedTarget> {
         val indexed = ScreenFormat.index(cap.windows)
         val literal = runtimeWaits.current()?.request?.dispatchSelector
         if (literal != null) {
@@ -1097,7 +1096,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             }
         }
         return when (val matched = DispatchTargetMatch.resolve(previous.dispatchIdentity, previous.bounds, indexed,
-            previousMatchCount = original.elements.count { it.dispatchIdentity == previous.dispatchIdentity },
+            previousMatchCount = previous.dispatchIdentityCount,
             identity = { it.target?.dispatchIdentity }, bounds = { it.bounds }, exact = { it.fingerprint == previous.fingerprint })) {
             is DispatchTargetMatch.Result.Found -> DispatchTargetMatch.Result.Found(
                 SelectedTarget(matched.target.target ?: previous, matched.target))
@@ -1127,7 +1126,7 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (request?.remainingMs()?.let { it <= 0 } == true)
                 return ActionResult(false, ACTION_DEADLINE, deadlineReached = true)
             val cap = capture(typed = typedNavigation && el.packageName == MarkorNavigation.PACKAGE)
-            val matched = selectTarget(cap, el, snap.screen, scrollToList)
+            val matched = selectTarget(cap, el, scrollToList)
             val chosen = (matched as? DispatchTargetMatch.Result.Found)?.target
             val hit = chosen?.indexed
             val node = hit?.let { cap.native(it.ref) }

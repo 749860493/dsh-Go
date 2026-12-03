@@ -28,6 +28,8 @@ class PhoneTargetMatchingBenchmarkTest {
 
     @Test fun aRemainingDuplicateCannotReplaceTheRowThatLeftTheScreen() = refused("duplicate-left-screen")
 
+    @Test fun aDuplicateOmittedByTheTextBudgetCannotReplaceTheSelectedRow() = refused("hidden-duplicate-left-screen")
+
     @Test fun aMissingTargetReturnsTheNewScreenWithoutDispatch() = refused("missing")
 
     private fun refused(name: String) {
@@ -94,7 +96,7 @@ class PhoneTargetMatchingBenchmarkTest {
 
 /** Invoked explicitly for before/after counts; no Android, model service, or wall-clock measurement. */
 internal object PhoneTargetMatchingBenchmark {
-    val cases = listOf("translated", "replaced", "duplicates-moved", "duplicate-left-screen", "missing", "exact-before-duplicates", "literal-refreshed")
+    val cases = listOf("translated", "replaced", "duplicates-moved", "duplicate-left-screen", "hidden-duplicate-left-screen", "missing", "exact-before-duplicates", "literal-refreshed")
 
     data class Result(val name: String, val output: ToolOutput, val actions: Int, val reads: Int,
                       val targetChangeRefusals: Int, val targetRefreshReads: Int,
@@ -135,6 +137,9 @@ internal object PhoneTargetMatchingBenchmark {
         require(name in cases)
         val duplicate = name == "duplicates-moved" || name == "duplicate-left-screen" || name == "exact-before-duplicates"
         val original = when {
+            name == "hidden-duplicate-left-screen" -> frame(*(listOf(button(1, "Details", "target", first)) +
+                (1..80).map { button(it + 1, "Filler row $it " + "x".repeat(60), "filler_$it", Box(10, 100 + it * 5, 110, 130 + it * 5)) } +
+                button(82, "Details", "target", Box(10, 560, 110, 600))).toTypedArray())
             duplicate -> frame(button(1, "Details", "target", first), button(2, "Details", "target", second))
             name == "replaced" -> frame(button(1, "Continue", "target", first), button(2, "Cancel", "other", second))
             else -> frame(button(1, "Continue", "target", first))
@@ -143,7 +148,7 @@ internal object PhoneTargetMatchingBenchmark {
             "translated" -> frame(button(1, "Continue", "target", shifted))
             "replaced" -> frame(button(2, "Cancel", "other", first), button(1, "Continue", "target", second))
             "duplicates-moved" -> frame(button(1, "Details", "target", shifted), button(2, "Details", "target", shiftedSecond))
-            "duplicate-left-screen" -> frame(button(2, "Details", "target", shifted))
+            "duplicate-left-screen", "hidden-duplicate-left-screen" -> frame(button(2, "Details", "target", shifted))
             "exact-before-duplicates" -> frame(button(1, "Details", "target", first), button(2, "Details", "target", shiftedSecond))
             "literal-refreshed" -> frame(button(3, "Continue", "new-target", shifted))
             else -> frame(button(2, "Cancel", "other", second))
@@ -154,6 +159,10 @@ internal object PhoneTargetMatchingBenchmark {
         PhoneBenchmarkFixture(scenario, BenchmarkWaitPolicy.RUNTIME).use { fixture ->
             val initial = fixture.core.call("screen", mapOf("image" to false))
             check(!initial.isError)
+            if (name == "hidden-duplicate-left-screen") {
+                val shown = checkNotNull(fixture.driver.runtimeFrame("s1")).formatted
+                check(shown.hidden > 0 && shown.elements.count { it.viewId == "target" } == 1)
+            }
             var refreshedAtDispatch = false
             val output = if (name == "literal-refreshed") {
                 // The plan reads once, then target() reads once (5 ms each). Refresh only

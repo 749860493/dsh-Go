@@ -204,6 +204,7 @@ object Proto {
     const val A_ROLE = "role"
     const val A_LABEL = "label"
     const val A_LABEL_HASH = "labelHash"
+    const val A_MATCH_COUNT = "matchCount"
     const val A_INPUT_LABEL = "inputLabel"
     const val A_VIEW_ID = "viewId"
     const val A_STATES = "states"       // states joined by \u0001

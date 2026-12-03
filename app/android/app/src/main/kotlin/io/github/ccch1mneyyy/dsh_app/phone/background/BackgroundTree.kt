@@ -53,6 +53,8 @@ data class Element(
     val nativeChecked: Boolean? = null,
     /** Hash of the complete masked native label, before display clipping. */
     val nativeLabelHash: String? = null,
+    /** Same-capture multiplicity before the emitted prefix is capped. */
+    val nativeIdentityCount: Int? = null,
     /** Same-dispatch literal projection only; never part of ordinary screen arrays or identity. */
     internal val selectorRecordable: Boolean? = null,
     /** Public canonical target from this same selection, separate from the requested predicate. */

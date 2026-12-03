@@ -1213,6 +1213,7 @@ class BackgroundDisplay internal constructor(
                     nativeBounds = native?.get(i)?.bounds,
                     nativeChecked = native?.get(i)?.checked,
                     nativeLabelHash = native?.get(i)?.labelHash,
+                    nativeIdentityCount = native?.get(i)?.identityCount,
                 ),
             )
         }

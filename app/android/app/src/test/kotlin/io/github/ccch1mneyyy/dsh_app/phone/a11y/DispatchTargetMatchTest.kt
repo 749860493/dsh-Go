@@ -15,9 +15,9 @@ class DispatchTargetMatchTest {
         display, UiNode(bounds = display, children = nodes.toList())))
     private fun target(windows: List<UiWindow>) = ScreenFormat.format(ScreenInput("s1", "Example", "example.app",
         400, 800, false, windows)).elements.first()
-    private fun match(old: ScreenElement, current: List<UiWindow>, original: List<ScreenElement> = listOf(old)) = DispatchTargetMatch.resolve(
+    private fun match(old: ScreenElement, current: List<UiWindow>) = DispatchTargetMatch.resolve(
         old.dispatchIdentity, old.bounds, ScreenFormat.index(current),
-        previousMatchCount = original.count { it.dispatchIdentity == old.dispatchIdentity }, identity = { it.target?.dispatchIdentity },
+        previousMatchCount = old.dispatchIdentityCount, identity = { it.target?.dispatchIdentity },
         bounds = { it.bounds }, exact = { it.fingerprint == old.fingerprint })
 
     @Test fun aUniqueNativeIdentityUsesTheNewBounds() {
@@ -32,7 +32,7 @@ class DispatchTargetMatchTest {
         val previous = ScreenFormat.format(ScreenInput("s1", "Example", "example.app", 400, 800, false,
             window(button(), button(bounds = other, ref = 2)))).elements
         val old = previous.first()
-        val result = match(old, window(button(), button(bounds = moved, ref = 2)), previous) as DispatchTargetMatch.Result.Found
+        val result = match(old, window(button(), button(bounds = moved, ref = 2))) as DispatchTargetMatch.Result.Found
         assertEquals(1, result.target.ref)
         assertEquals(original, result.target.bounds)
     }
@@ -40,7 +40,7 @@ class DispatchTargetMatchTest {
     @Test fun aRemainingMovedDuplicateCannotStandInForTheMissingOriginal() {
         val original = ScreenFormat.format(ScreenInput("s1", "Example", "example.app", 400, 800, false,
             window(button(), button(bounds = other, ref = 2)))).elements
-        val result = match(original.first(), window(button(bounds = moved, ref = 2)), original)
+        val result = match(original.first(), window(button(bounds = moved, ref = 2)))
         assertEquals(DispatchTargetMatch.Result.Ambiguous(1, previousCount = 2), result)
         assertTrue(DispatchTargetMatch.refusal(result, "Continue").contains("原屏有 2 个"))
     }
