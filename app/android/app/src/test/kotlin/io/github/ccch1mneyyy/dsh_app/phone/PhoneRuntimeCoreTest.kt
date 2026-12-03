@@ -61,6 +61,8 @@ class PhoneRuntimeCoreTest {
             val observationCounters = mutableListOf<Pair<Long?, Long?>>()
             var latest: RuntimeFrame? = null
             var collectStop: RuntimeStop? = null
+            var collectDeadlineReached = false
+            var collectScreen = true
             var secureCollect = false
             var collectPackage: String? = null
             var collectSources: Set<String> = emptySet()
@@ -182,11 +184,13 @@ class PhoneRuntimeCoreTest {
             override fun collect(screenId: String, listElementId: Int, maxPages: Int, until: String?): CollectResult {
                 collectRequests += Triple(listElementId, maxPages, until)
                 val items = collectItems
+                val deadlineReached = collectDeadlineReached
                 collectStop?.let { waiting.current()?.recordStop(it) }
                 collectPackage?.let { packageName = it }
                 val snapshot = publish().copy(secure = secureCollect)
                 afterCollect()
-                return CollectResult(items, 1, "end", snapshot, readPackages = collectSources)
+                return CollectResult(items, 1, "end", snapshot.takeIf { collectScreen },
+                    readPackages = collectSources, deadlineReached = deadlineReached)
             }
         }
         val core = PhoneCore(object : PhoneEnv {
@@ -1873,6 +1877,40 @@ class PhoneRuntimeCoreTest {
             assertNull(steps(result).single()["output"])
             assertFalse(mcpText(checkNotNull(f.lastOutput)).contains("row one"))
             if (secure) assertFalse((result["screen"] as String).contains("条目"))
+        }
+    }
+
+    @Test fun timeoutCollectionKeepsAuthorizedRowsAndStopsBeforeTheNextAction() {
+        for (screen in PhoneScreen.entries) for (withScreen in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            val stopped = "deadline stopped before next scroll"
+            driver.collectDeadlineReached = true
+            driver.collectScreen = withScreen
+            driver.collectSources = setOf("sample.app")
+            driver.collectStop = RuntimeStop(PlanOutcome.TIMEOUT, stopped)
+            val out = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to screen.name.lowercase(),
+                "steps" to listOf(mapOf("do" to "collect", "on" to mapOf("role" to "list"), "max_pages" to 2),
+                    mapOf("do" to "key", "key" to "back"))))
+            val result = checkNotNull(out.nativePlanResult)
+            assertTrue(out.isError)
+            assertEquals(PlanOutcome.TIMEOUT, result.outcome)
+            assertEquals(1, result.stoppedAt)
+            assertFalse(result.sourceReadDenied)
+            val row = result.steps.single()
+            assertEquals("collect", row.action)
+            assertTrue(row.completed)
+            assertNotNull(row.resolved)
+            assertEquals(listOf(Triple(1, 2, null)), driver.collectRequests)
+            assertEquals(2, driver.reads)
+            assertTrue(f.actions.isEmpty())
+            assertTrue(f.prompts.isEmpty())
+            val body = "收集到 2 条（翻了 1 页，停下原因：本次手机调用总期限已到）：\n1. row one\n2. row two"
+            val model = Json.parseStrict(mcpText(out)) as Map<*, *>
+            assertEquals("$screen withScreen=$withScreen", mapOf(
+                "native_output" to body, "model_message" to "$body\n\n$stopped"), mapOf(
+                "native_output" to row.output, "model_message" to model["message"]))
         }
     }
 
