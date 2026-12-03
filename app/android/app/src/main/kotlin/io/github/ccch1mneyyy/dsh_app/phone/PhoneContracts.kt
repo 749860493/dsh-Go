@@ -100,6 +100,8 @@ sealed interface PhoneAction {
         val text: String,
         /** Press the IME action / Enter after typing. */
         val submit: Boolean = false,
+        /** Internal dispatch fact: this submit skipped consent only because the field was search. */
+        internal val requiresSearchSubmit: Boolean = false,
     ) : PhoneAction
 
     data class Scroll(override val screenId: String, val elementId: Int?, val direction: Direction) : PhoneAction

@@ -770,16 +770,21 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             val target = info(screenId, el)
             if (!el.editable) return target
             val node = cap.native(found.ref) ?: return target
-            val editor = if (node.isFocused) service.focusInputObservation.editorFor(el.packageName,
-                node.viewIdResourceName) { pkg, field ->
-                try { service.packageManager.getResourcesForApplication(pkg).getResourceName(field) }
-                catch (_: Exception) { null }
-            } else null
-            val imeSearch = editor != null &&
-                editor.imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEARCH
-            target.copy(isSearchField = SafetyRules.isSearchInput(node.hintText?.toString(),
-                node.contentDescription?.toString(), node.viewIdResourceName, node.className?.toString(), imeSearch))
+            target.copy(isSearchField = isSearchInput(node, el.packageName))
         } finally { cap.recycle() }
+    }
+
+    /** Uses the already captured/refreshed node and the existing same-editor IME observation. */
+    private fun isSearchInput(node: AccessibilityNodeInfo, packageName: String?): Boolean {
+        val editor = if (node.isFocused) service.focusInputObservation.editorFor(packageName,
+            node.viewIdResourceName) { pkg, field ->
+            try { service.packageManager.getResourcesForApplication(pkg).getResourceName(field) }
+            catch (_: Exception) { null }
+        } else null
+        val imeSearch = editor != null &&
+            editor.imeOptions and EditorInfo.IME_MASK_ACTION == EditorInfo.IME_ACTION_SEARCH
+        return SafetyRules.isSearchInput(node.hintText?.toString(), node.contentDescription?.toString(),
+            node.viewIdResourceName, node.className?.toString(), imeSearch)
     }
 
     /** [el] as the core and the gate see it. */
@@ -1171,6 +1176,8 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
             if (r.node.isPassword && !lifted.secretFields) return ActionResult(false, "这是密码框，DSH 不代填。请用 handoff 让用户自己输入。")
             // l10n:keep agent screen result
             if (a.text.length > 2_000) return ActionResult(false, "一次最多输入 2000 字。")
+            if (a.submit && a.requiresSearchSubmit && !isSearchInput(r.node, r.el.packageName))
+                return ActionResult(false, "输入框已不再是搜索框，未输入或提交。请重新观察并确认提交。") // l10n:keep agent input receipt
             refuseHalted(allowed)?.let { return it }
             val dispatchObservation = beforeRuntimeDispatch(r.cap, observeDispatch = !a.submit && r.node.isFocused)
             val before = clock.count
@@ -1194,6 +1201,11 @@ internal class MainScreenDriver(private val service: PhoneA11yService, private v
                 // The read-back can take 1.5 s: a pause in it keeps the text but sends nothing.
                 if (!allowed()) return ActionResult(false, "$message 但本任务已暂停或停止，没有提交。") // l10n:keep agent result
                 val submitted = if (Build.VERSION.SDK_INT < 30 || !r.node.refresh()) false else {
+                    if (a.requiresSearchSubmit && !isSearchInput(r.node, r.el.packageName)) {
+                        return after(before, r.snap, gen,
+                            "已输入，但输入框已不再是搜索框，未发起键盘提交。请先核对新屏幕并确认；不要重复输入或自动提交。", // l10n:keep agent input receipt
+                            ok = false, beforeDispatch = dispatchObservation, dispatchDeadline = deadline)
+                    }
                     val id = AccessibilityNodeInfo.AccessibilityAction.ACTION_IME_ENTER.id
                     if (r.node.actionList.none { it.id == id }) false else {
                         if (isSecretField(r.node) && !lifted.secretFields) {

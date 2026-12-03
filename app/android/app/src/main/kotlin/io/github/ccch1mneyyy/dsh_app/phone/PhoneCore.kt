@@ -2250,10 +2250,12 @@ class PhoneCore(
             if (policyFailure.get() == null) acknowledgementSources.updateAndGet { it + packages }
             return policyFailure.get() == null
         }
+        val dispatchedAction = if (action is PhoneAction.Type && action.submit && !ordinaryConfirmed &&
+            safety.requiresSearchSubmit(target, pkg)) action.copy(requiresSearchSubmit = true) else action
         val ticket = skillTrace.beginAction(owner, action, target, pkg)
         val res = traceResult(ticket) {
             val result = if (deadline?.allowed() == false) dispatchRefusal(deadline, summary)
-                else driver.perform(action, { deadline?.reached?.get() != true && deadline?.cancelled?.get() != true && policyAllowed() && deadline?.allowed() != false }, null, ::actionSourcesAllowed)
+                else driver.perform(dispatchedAction, { deadline?.reached?.get() != true && deadline?.cancelled?.get() != true && policyAllowed() && deadline?.allowed() != false }, null, ::actionSourcesAllowed)
             policyFailure.get()?.let {
                 // A later gate (e.g. submit after text entry) can refuse after a prior side effect.
                 result.copy(ok = false, staleSnapshot = false,

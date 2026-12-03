@@ -47,6 +47,8 @@ object Proto {
     const val EXPECT_VIEW_ID = "expectViewId"
     const val TEXT = "text"
     const val SUBMIT = "submit"
+    /** `text` only: submit consent depended on this same field remaining search. */
+    const val REQUIRE_SEARCH_SUBMIT = "requireSearchSubmit"
 
     /** `text` only: the person allowed password / code inputs (absent, as from an older app: no). */
     const val ALLOW_SECRET = "allowSecret"
@@ -222,6 +224,8 @@ object Reasons {
                 // l10n:keep agent input receipt
                 "textReadbackMismatch" -> "回读与预期不一致"
                 // l10n:keep agent input receipt
+                "textSearchChanged" -> "输入框已不再是搜索框，未发起键盘提交"
+                // l10n:keep agent input receipt
                 "deadlineReached" -> "后续操作前已到截止时间"
                 // l10n:keep agent input receipt
                 else -> "后续核验或提交未确认"
@@ -306,6 +310,8 @@ object Reasons {
         "textFocusMissing" -> "后台屏上没有已聚焦的输入框"
         // l10n:keep privileged protocol
         "textTargetChanged" -> "后台屏输入框或焦点已改变，未继续输入"
+        // l10n:keep privileged protocol
+        "textSearchChanged" -> "后台屏输入框已不再是搜索框，未输入或提交。请重新观察并确认提交"
         // l10n:keep privileged protocol
         "textRequiresManual" -> "此输入框需要用户手动输入"
         // l10n:keep privileged protocol

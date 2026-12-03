@@ -2080,6 +2080,9 @@ class PrivilegedDisplayCore internal constructor(
                     throw Fault("textUnsupported")
                 requireShown(pkg, null)
                 val submit = request.getBoolean(Proto.SUBMIT)
+                val requiresSearchSubmit = submit && request.getBoolean(Proto.REQUIRE_SEARCH_SUBMIT)
+                fun stillSearch() = SafetyRules.isSearchInput(node.hintText?.toString(),
+                    node.contentDescription?.toString(), node.viewIdResourceName, node.className?.toString())
                 if (submit) {
                     if (!node.isFocused) {
                         actionDeadline?.beforeAction()
@@ -2087,6 +2090,7 @@ class PrivilegedDisplayCore internal constructor(
                     }
                     if (!node.refresh() || !node.isFocused) throw Fault("textTargetChanged")
                 }
+                if (requiresSearchSubmit && !stillSearch()) throw Fault("textSearchChanged")
                 requireShown(pkg, null)
                 if (!submit) captured?.let { onRead?.invoke(it) }
                 // type(id, text) replaces the entire value, regardless of the old selection.
@@ -2110,6 +2114,7 @@ class PrivilegedDisplayCore internal constructor(
                 if (submit) {
                     if (!node.isFocused) throw Fault("textTargetChanged")
                     requireShown(pkg, null)
+                    if (requiresSearchSubmit && !stillSearch()) throw Fault("textSearchChanged")
                     globalKey("enter", actionDeadline)
                 }
             } finally { node.recycle() }

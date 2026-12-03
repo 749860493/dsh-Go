@@ -611,6 +611,7 @@ class BackgroundDisplay internal constructor(
                 fingerprint(action.elementId, request)
                 request.putString(Proto.TEXT, action.text)
                 request.putBoolean(Proto.SUBMIT, action.submit)
+                request.putBoolean(Proto.REQUIRE_SEARCH_SUBMIT, action.requiresSearchSubmit)
                 // 解除限制 › 密码和验证码: the privileged side refuses such inputs unless told so.
                 request.putBoolean(Proto.ALLOW_SECRET, PhoneRegistry.unlocks().secretFields)
             }

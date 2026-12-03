@@ -342,6 +342,12 @@ class SafetyGate(
     private fun roundGranted(p: PhonePolicies, pkg: String?, reason: String): Boolean =
         tasks.hasGrant(pkg, reason) || (p.alwaysAllowEnabled && pkg != null && pkg in p.alwaysAllowPackages)
 
+    /** Called only after ordinary confirmation is resolved; explicit submit grants need no search fact. */
+    internal fun requiresSearchSubmit(target: TargetInfo?, pkg: String?): Boolean {
+        val p = policies()
+        return SafetyRules.isSearchTarget(target) && !waived(p) && !roundGranted(p, pkg, "submit")
+    }
+
     /** A driver proof never waives sensitive, per-write or non-tap policy. */
     private fun eligibleCoordinate(action: PhoneAction.TapXY, visual: VisualTarget?, policy: PhonePolicies): Boolean {
         if (action.gesture != PhoneAction.CoordinateGesture.TAP || visual == null) return false
