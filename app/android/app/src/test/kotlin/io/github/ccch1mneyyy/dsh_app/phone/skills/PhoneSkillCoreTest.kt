@@ -985,6 +985,8 @@ class PhoneSkillCoreTest {
                 assertEquals(PlanOutcome.DONE, returned.nativePlanResult?.outcome)
                 assertEquals(3, device.actions)
                 device.assertFinished()
+                val counters = listOf(device.actions.toLong(), device.screenReads.toLong(), device.captureNodes, clock.waitMs, clock.now)
+                println("CLIPPED_SELECTOR duplicate=$duplicate actions_reads_nodes_wait_clock=$counters")
                 assertTrue(runs.complete(owner, epoch, "completed"))
                 assertTrue(f.tasks.finish(owner.taskId))
                 val completed = checkNotNull(runs.awaitFinish(key, epoch))
@@ -1004,6 +1006,26 @@ class PhoneSkillCoreTest {
                     val action = script.bind(mapOf(script.parameters.single().name to "new query")).steps.last().action as PlanAction.Tap
                     assertTrue(PhoneSelector.resolve(action.on, formatted) is SelectorResolution.Found)
                 }
+                val folder = TemporaryFolder()
+                folder.create()
+                try {
+                    val root = folder.newFolder("rootfs")
+                    File(root, "root/.dsh").mkdirs()
+                    val native = folder.newFolder("native")
+                    fun store() = PhoneSkillStore(root, native, PhoneSkillValidation::clean, PhoneSkillValidation::redactLegacy)
+                    val document = PhoneSkillDocument("phone-clipped-query", "Search catalog", "Open a search result",
+                        "When searching the catalog", listOf(DeviceFrame.PACKAGE),
+                        PhoneSkillDocument.englishHeadings.mapValues { "Enter a query, search, and open a result." }, true)
+                    val source = store()
+                    val draft = source.putDraft(document, PhoneSkillOrigin(key.session, owner.taskId), script = prepared.script?.toMap())
+                    source.accept(draft.id)
+                    val saved = store().get(document.name)
+                    assertEquals(!duplicate, saved.script != null)
+                    assertFalse(saved.body.contains(input))
+                    assertFalse(saved.script?.toString().orEmpty().contains(clipped))
+                } finally { folder.delete() }
+                assertEquals(counters,
+                    listOf(device.actions.toLong(), device.screenReads.toLong(), device.captureNodes, clock.waitMs, clock.now))
             }
         }
     }
