@@ -721,6 +721,256 @@ void main() {
     });
   }
 
+  test('deleting a reference-only child preserves its surviving parent pending source', () {
+    final role = character('local:reference-parent');
+    final original = sayAs('parent-original', '我住杭州。', role);
+    final creating = begin(original);
+    final parent = call(creating, 'remember-parent', 'remember', {'text': '我住杭州'});
+    expect(parent.applied, isTrue, reason: parent.code);
+    final child = call(creating, 'remember-child', 'remember', {
+      'collection': 'our_story', 'kind': 'episode', 'text': '我们曾聊起落脚的城市',
+      'sources': <String>[], 'references': [parent.targetId],
+    });
+    expect(child.applied, isTrue, reason: child.code);
+    final parentBefore = actualCard(parent.targetId!);
+    final childBefore = actualCard(child.targetId!);
+    expect(parentBefore['character_id'], isNull);
+    expect(childBefore['character_id'], role);
+    expect(childBefore['evidence'], isEmpty);
+    expect((parentBefore['evidence'] as List).cast<MemoryRow>().single['message_id'], original['id']);
+    expect(database.select('SELECT parent_card_id FROM memory_card_references WHERE card_id=?', [child.targetId])
+        .map((row) => row['parent_card_id']), [parent.targetId]);
+    expect(database.select('SELECT message_id FROM memory_card_cleanup_sources WHERE card_id=?', [child.targetId])
+        .map((row) => row['message_id']), [original['id']]);
+    store.closeAgentTurn(creating);
+    final waiting = sayAs('waiting-original', '我开始学长笛。', role);
+    store.deleteCard(id: child.targetId!, expectedRowRev: childBefore['row_rev']! as int);
+    expect(store.cards().map((row) => row['id']), [parent.targetId]);
+    expect(actualCard(parent.targetId!), parentBefore);
+    expect(store.messages().singleWhere((row) => row['id'] == original['id']), allOf(
+      containsPair('text', original['text']), containsPair('source_rev', 1), containsPair('extraction_state', 'pending'),
+    ));
+    expect(store.messages(forModel: true), isEmpty);
+    reopen();
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    );
+    expect(claim, isNotNull);
+    expect(claim!['source_revisions'], {original['id']: 1, waiting['id']: 1});
+    final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String, characterId: role);
+    expect((extracting['sources'] as List<MemoryRow>).map((row) => row['id']), [original['id'], waiting['id']]);
+    expect((extracting['cards'] as List<MemoryRow>).map((row) => row['id']), contains(parent.targetId));
+    grantMaintenance(extracting);
+    final turn = extracting['id']! as String;
+    final retained = call(turn, 'retain-parent-proof', 'remember', {
+      'card': parent.targetId, 'text': parentBefore['text'], 'source': original['id'],
+    });
+    expect(retained.applied, isTrue, reason: retained.code);
+    final remembered = call(turn, 'remember-waiting', 'remember', {'text': waiting['text'], 'source': waiting['id']});
+    expect(remembered.applied, isTrue, reason: remembered.code);
+    store.finishAgentMaintenance(turnId: turn, complete: true);
+    expect(store.cards().map((row) => row['text']), unorderedEquals([parentBefore['text'], waiting['text']]));
+    for (final source in [original, waiting]) {
+      expect(store.messages().singleWhere((row) => row['id'] == source['id'])['extraction_state'], 'done');
+    }
+    expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
+    expect(store.messages(forModel: true), isEmpty);
+  });
+
+  for (final containsRoot in [false, true]) {
+    test('grouped deletion checks a referenced composite direct source (contains root: $containsRoot)', () {
+      final original = say('root-original', '我住杭州。');
+      final supporting = say('composite-original', containsRoot ? '我住杭州，也喜欢红茶。' : '我喜欢红茶。');
+      final waiting = say('waiting-original', '我开始学长笛。');
+      final claim = store.nextAgentMaintenance(
+        kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+      );
+      expect(claim, isNotNull);
+      final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim!['id']! as String);
+      expect((extracting['sources'] as List<MemoryRow>).map((row) => row['id']), [
+        original['id'], supporting['id'], waiting['id'],
+      ]);
+      final turn = extracting['id']! as String;
+      final root = call(turn, 'remember-root', 'remember', {'text': '我住杭州', 'source': original['id']});
+      expect(root.applied, isTrue, reason: root.code);
+      final composite = call(turn, 'remember-composite', 'remember', {
+        'text': '我住杭州，也喜欢红茶', 'source': supporting['id'], 'references': [root.targetId],
+      });
+      expect(composite.applied, isTrue, reason: composite.code);
+      final proof = (actualCard(composite.targetId!)['evidence'] as List).cast<MemoryRow>();
+      expect(proof.single['message_id'], supporting['id']);
+      expect(proof.single['quote'], supporting['text']);
+      expect(database.select('SELECT parent_card_id FROM memory_card_references WHERE card_id=?', [composite.targetId])
+          .map((row) => row['parent_card_id']), [root.targetId]);
+      expect(database.select('SELECT message_id FROM memory_card_cleanup_sources WHERE card_id=?', [composite.targetId])
+          .map((row) => row['message_id']), unorderedEquals([original['id'], supporting['id']]));
+      final forgotten = call(turn, 'forget-group', 'forget', {
+        'changes': [
+          {'card': root.targetId, 'forget': true},
+          {'card': composite.targetId, 'forget': true},
+        ],
+      });
+      expect(forgotten.applied, isTrue, reason: forgotten.code);
+      expect(forgotten.changedCardIds, unorderedEquals([root.targetId, composite.targetId]));
+      expect(store.cards(), isEmpty);
+      expect(store.isAgentTurnCurrent(turn), isTrue);
+      expect(store.messages().singleWhere((row) => row['id'] == original['id'])['extraction_reason'], 'history_cutoff');
+      expect(store.messages().singleWhere((row) => row['id'] == supporting['id'])['extraction_state'],
+          containsRoot ? 'skipped' : 'pending');
+      if (containsRoot) {
+        expect(store.messages().singleWhere((row) => row['id'] == supporting['id'])['extraction_reason'], 'history_cutoff');
+      }
+      final remaining = [if (!containsRoot) supporting, waiting];
+      final refreshed = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+      expect((refreshed['sources'] as List<MemoryRow>).map((row) => row['id']), remaining.map((row) => row['id']));
+      // One new card proves both surviving clauses without exceeding the
+      // three distinct changed IDs of this claim: root, composite, replacement.
+      final remembered = call(turn, 'remember-independent', 'remember', {
+        'text': containsRoot ? waiting['text'] : '我喜欢红茶，也开始学长笛。',
+        'sources': [for (final source in remaining) source['id']],
+      });
+      expect(remembered.applied, isTrue, reason: remembered.code);
+      expect((actualCard(remembered.targetId!)['evidence'] as List).cast<MemoryRow>().map((row) => row['message_id']),
+          remaining.map((row) => row['id']));
+      store.finishAgentMaintenance(turnId: turn, complete: true);
+      expect(store.cards().single['id'], remembered.targetId);
+      for (final source in remaining) {
+        expect(store.messages().singleWhere((row) => row['id'] == source['id'])['extraction_state'], 'done');
+      }
+      for (final source in [original, supporting]) {
+        expect(store.messages().singleWhere((row) => row['id'] == source['id'])['text'], source['text']);
+      }
+      expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
+      expect(store.messages(forModel: true), isEmpty);
+    });
+  }
+
+  for (final route in ['manual', 'structured']) {
+    for (final newFact in [false, true]) {
+      test('a locally retired source edit respects normalization after $route replacement (new fact: $newFact)', () {
+        final original = say('retired-original', '我使用 IPAD 阅读。');
+        final creating = begin(original);
+        final saved = call(creating, 'remember-original', 'remember', {'text': original['text']});
+        expect(saved.applied, isTrue, reason: saved.code);
+        store.closeAgentTurn(creating);
+        final before = actualCard(saved.targetId!);
+        const replacementText = '我使用纸质书阅读。';
+        if (route == 'manual') {
+          store.saveManual(
+            CompanionMemory(id: saved.targetId!, text: replacementText),
+            expectedRowRev: before['row_rev']! as int, currentValueChange: true, realityKnown: true,
+          );
+          expect(actualCard(saved.targetId!)['evidence'], isEmpty);
+        } else {
+          final replacement = say('replacement-original', '我现在使用纸质书阅读，请更新手记。');
+          final revising = begin(replacement, [before]);
+          final revised = call(revising, 'replace-proof', 'revise', {'card': saved.targetId, 'text': replacementText});
+          expect(revised.applied, isTrue, reason: revised.code);
+          expect((actualCard(saved.targetId!)['evidence'] as List).cast<MemoryRow>().single['message_id'], replacement['id']);
+          store.closeAgentTurn(revising);
+        }
+        expect(actualCard(saved.targetId!)['text'], replacementText);
+        expect(store.messages().singleWhere((row) => row['id'] == original['id']), allOf(
+          containsPair('extraction_state', 'skipped'), containsPair('extraction_reason', 'history_cutoff'),
+        ));
+        expect(store.archive['history_after_seq']! as int, lessThan(original['first_seq']! as int));
+        final editedText = newFact ? '我改用电子墨水屏阅读。' : '我使用 ipad 阅读。';
+        expect(normalizeMemoryText(editedText) == normalizeMemoryText(original['text']! as String), !newFact);
+        now += 1000;
+        final edited = store.editMessage(id: original['id']! as String, expectedSourceRev: 1, text: editedText);
+        expect(edited['source_rev'], 2);
+        expect(edited['first_seq'], original['first_seq']);
+        expect(edited['said_at_utc'], original['said_at_utc']);
+        expect(edited['offset_minutes'], original['offset_minutes']);
+        expect(edited['edited_at_utc'], now);
+        expect(store.messages().singleWhere((row) => row['id'] == original['id'])['extraction_state'],
+            newFact ? 'pending' : 'skipped');
+        final waiting = say('waiting-original', '我开始学长笛。');
+        store.deleteCard(id: saved.targetId!, expectedRowRev: actualCard(saved.targetId!)['row_rev']! as int);
+        expect(store.cards(), isEmpty);
+        expect(store.messages().singleWhere((row) => row['id'] == original['id'])['text'], editedText);
+        if (!newFact) {
+          expect(store.messages().singleWhere((row) => row['id'] == original['id'])['extraction_reason'], 'history_cutoff');
+        }
+        reopen();
+        final claim = store.nextAgentMaintenance(
+          kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+        );
+        expect(claim, isNotNull);
+        expect(claim!['source_revisions'], {if (newFact) original['id']: 2, waiting['id']: 1});
+        final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+        expect((extracting['sources'] as List<MemoryRow>).map((row) => row['id']), [
+          if (newFact) original['id'], waiting['id'],
+        ]);
+        final turn = extracting['id']! as String;
+        if (newFact) {
+          final remembered = call(turn, 'remember-new-fact', 'remember', {'text': editedText, 'source': original['id']});
+          expect(remembered.applied, isTrue, reason: remembered.code);
+          expect((actualCard(remembered.targetId!)['evidence'] as List).cast<MemoryRow>().single['source_rev'], 2);
+        }
+        final remembered = call(turn, 'remember-waiting', 'remember', {'text': waiting['text'], 'source': waiting['id']});
+        expect(remembered.applied, isTrue, reason: remembered.code);
+        store.finishAgentMaintenance(turnId: turn, complete: true);
+        expect(store.cards().map((row) => row['text']), unorderedEquals([if (newFact) editedText, waiting['text']]));
+        expect(store.messages().singleWhere((row) => row['id'] == original['id'])['extraction_state'],
+            newFact ? 'done' : 'skipped');
+        expect(store.messages().singleWhere((row) => row['id'] == waiting['id'])['extraction_state'], 'done');
+        expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
+        expect(store.messages(forModel: true), isEmpty);
+      });
+    }
+  }
+
+  test('an explicit parsed correction retires its replaced pending source before later deletion', () {
+    final original = say('wrong-original', '我咖啡喝半糖。');
+    final creating = begin(original);
+    final saved = call(creating, 'remember-wrong', 'remember', {'text': original['text'], 'keywords': ['咖啡', '半糖']});
+    expect(saved.applied, isTrue, reason: saved.code);
+    store.closeAgentTurn(creating);
+    final before = actualCard(saved.targetId!);
+    expect(store.messages().singleWhere((row) => row['id'] == original['id'])['extraction_state'], 'pending');
+    final correction = say('correction-original', '咖啡改成我咖啡一直喝无糖。');
+    final parsed = parseMemoryControl(correction['text']! as String, store.cards());
+    expect(parsed, isNotNull);
+    expect(parsed, allOf(
+      containsPair('kind', 'correct'), containsPair('ambiguous', false),
+      containsPair('target_card_id', saved.targetId), containsPair('replacement_text', '我咖啡一直喝无糖。'),
+    ));
+    store.correctFromMessage(
+      cardId: saved.targetId!, expectedRowRev: before['row_rev']! as int,
+      messageId: correction['id']! as String, expectedSourceRev: 1, text: parsed!['replacement_text']! as String,
+    );
+    final current = actualCard(saved.targetId!);
+    expect(current['text'], '我咖啡一直喝无糖。');
+    expect(current['current_basis_seq'], correction['first_seq']);
+    expect((current['evidence'] as List).cast<MemoryRow>().single['message_id'], correction['id']);
+    expect(store.messages().singleWhere((row) => row['id'] == correction['id'])['extraction_state'], 'done');
+    final waiting = say('waiting-original', '我开始学长笛。');
+    store.deleteCard(id: saved.targetId!, expectedRowRev: current['row_rev']! as int);
+    expect(store.cards(), isEmpty);
+    expect(store.messages().singleWhere((row) => row['id'] == original['id']), allOf(
+      containsPair('text', original['text']), containsPair('extraction_state', 'skipped'),
+      containsPair('extraction_reason', 'history_cutoff'),
+    ));
+    reopen();
+    final claim = store.nextAgentMaintenance(
+      kind: 'extract', offsetMinutes: 0, estimateTokens: (text) => text.length, forceTail: true,
+    );
+    expect(claim, isNotNull);
+    expect(claim!['source_revisions'], {waiting['id']: 1});
+    final extracting = store.beginAgentMaintenance(kind: 'extract', claimId: claim['id']! as String);
+    expect((extracting['sources'] as List<MemoryRow>).map((row) => row['id']), [waiting['id']]);
+    final remembered = call(extracting['id']! as String, 'remember-waiting', 'remember', {
+      'text': waiting['text'], 'source': waiting['id'],
+    });
+    expect(remembered.applied, isTrue, reason: remembered.code);
+    store.finishAgentMaintenance(turnId: extracting['id']! as String, complete: true);
+    expect(store.cards().single['text'], waiting['text']);
+    expect(store.messages().singleWhere((row) => row['id'] == waiting['id'])['extraction_state'], 'done');
+    expect(store.nextBatch(forceTail: true, estimateTokens: (text) => text.length), isNull);
+    expect(store.messages(forModel: true), isEmpty);
+  });
+
   test('turn revision follows visible writes, including raw writes from another connection', () {
     final other = sqlite3.open('${directory.path}/memory.sqlite');
     addTearDown(other.close);
