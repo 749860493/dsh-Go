@@ -89,12 +89,13 @@ extension on _CompanionAgentVisit {
     );
   }
 
-  Future<void> _appendFirstScreenLines(
+  Future<void> _appendScreenLines(
     List<MemoryRow> lines,
     DshClient client,
     HostRef host,
     String session,
     bool Function() current,
+    Set<String> Function() received,
   ) async {
     final scope = (epoch: epoch, host: host, client: client, session: session);
     if (screenLineScope != scope) {
@@ -102,21 +103,33 @@ extension on _CompanionAgentVisit {
       screenLineTail = Future.value();
     }
     final delivery = screenLineTail.then((_) async {
+      final present = received();
       for (final row in lines) {
-        if (!current() || screenLinePlace.host != session) return;
-        await client.appendCompanionScreenLine(
-          sessionId: session,
-          id: row['id']! as String,
-          text: row['text']! as String,
-          saidAtUtc: row['said_at_utc']! as int,
-          // Phone history has no original route; do not attribute it to today's model.
-          source: const ModelSelection(provider: 'unknown', model: 'unknown'),
-        );
+        final id = row['id']! as String;
+        if (present.contains(id)) continue;
+        if (!current() || screenLinePlace.host != session) {
+          debugPrint('Companion screen line $id deferred: session changed');
+          return;
+        }
+        try {
+          await client.appendCompanionScreenLine(
+            sessionId: session,
+            id: id,
+            text: row['text']! as String,
+            saidAtUtc: row['said_at_utc']! as int,
+            // Phone history has no original route; do not attribute it to today's model.
+            source: const ModelSelection(provider: 'unknown', model: 'unknown'),
+          );
+          present.add(id);
+        } on Object catch (error) {
+          debugPrint('Companion screen line $id was not delivered to $session: $error');
+          return;
+        }
       }
-    }).catchError((Object _) {});
+    });
     screenLineTail = delivery;
-    // Only this first binding waits for its captured batch. A later send or a
-    // new connection may already have its own tail by the time it completes.
+    // Wait for this captured batch before its user prompt. A new connection
+    // may already have its own tail by the time this delivery completes.
     await delivery;
   }
 }
@@ -354,12 +367,21 @@ class _CompanionFullSession {
             return false;
           }
           if (!current()) return false;
-          // Bind phone memory while the session is still clean, then keep her
-          // earlier lines before this same prepared request enters the inbox.
-          if (firstScreenLines.isNotEmpty) {
-            await visit._appendFirstScreenLines(firstScreenLines, client, visit.boundHost, id, current);
-            if (!current()) return false;
-          }
+          // Prepare phone memory first, then recover this session's missing
+          // spoken lines before the user's turn. Existing ids stay idempotent.
+          final prefix = 'screen:$id:';
+          final lines = [
+            ...firstScreenLines,
+            for (final row in run.memory.store.modelMessages(
+              characterId: run.source['character_id'] as String?,
+              idPrefix: prefix,
+            ))
+              if (row['role'] == 'assistant' && !(row['id']! as String).substring(prefix.length).contains(':')) row,
+          ];
+          await visit._appendScreenLines(lines, client, visit.boundHost, id, current, () => {
+            for (final event in controller.events.whereType<AssistantMessageEvent>()) event.message.id,
+          });
+          if (!current()) return false;
           devices = await CompanionSessionTools.open(
             client,
             sessionId: id,
