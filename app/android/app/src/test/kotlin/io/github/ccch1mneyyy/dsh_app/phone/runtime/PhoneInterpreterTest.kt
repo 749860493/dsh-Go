@@ -62,6 +62,7 @@ class PhoneInterpreterTest {
         var waitEvents: Long? = null
         val actions = mutableListOf<PlanAction>()
         val targets = mutableListOf<Int?>()
+        val dispatchSelectors = mutableListOf<PlanSelector.Literal?>()
         val references = mutableMapOf(current.snapshot.id to current)
         val nextFrames = ArrayDeque<RuntimeFrame>()
         val referenceActionCounts = mutableListOf<Int>()
@@ -86,6 +87,7 @@ class PhoneInterpreterTest {
         override fun dispatch(action: PlanAction, frame: RuntimeFrame?, target: ScreenElement?, wait: RuntimeWait): RuntimeDispatch {
             actions += action
             targets += target?.id
+            dispatchSelectors += wait.dispatchSelector
             now += 3
             if (actions.size == interruptDispatchAt) interrupt()
             if (actions.size == platformFailureAt) throw IllegalStateException("disconnected")
@@ -838,6 +840,7 @@ class PhoneInterpreterTest {
         assertTrue(host.referenceActionCounts.all { it == 0 })
         assertEquals(listOf("first", "second"), result.steps.map { it.resolved?.text })
         assertTrue(host.actions.all { (it as PlanAction.Tap).on is PlanSelector.Literal })
+        assertEquals(listOf(null, null), host.dispatchSelectors)
     }
 
     @Test fun interruptedCallsPreserveCompletedStepsAndTheLastSafeFrame() {
@@ -1002,6 +1005,8 @@ class PhoneInterpreterTest {
         assertEquals(2, host.actions.size)
         assertTrue(host.referenceActionCounts.all { it == 0 })
         assertTrue(result.steps.last().resolved?.within is PlanSelector.Literal)
+        assertEquals("future", host.dispatchSelectors.last()!!.text)
+        assertTrue(host.dispatchSelectors.last()!!.within is PlanSelector.Literal)
     }
 
     @Test fun waitRequiresBothUntilAndExpect() {
@@ -1031,6 +1036,7 @@ class PhoneInterpreterTest {
             PlanStep(PlanAction.Key(PhoneAction.GlobalKey.BACK)))
         assertEquals(PlanOutcome.DONE, result.outcome)
         assertEquals("item one\nitem two", result.steps.first().output)
+        assertEquals(listOf(null, null), host.dispatchSelectors)
         assertNull(result.steps.last().output)
         assertTrue(result.steps.all { it.satisfiedUntil == null })
     }
@@ -1055,6 +1061,7 @@ class PhoneInterpreterTest {
         assertEquals("Search", result.steps.single().resolved?.text)
         assertNotNull(host.targets.single())
         assertEquals(result.steps.single().resolved, (host.actions.single() as PlanAction.Type).on)
+        assertEquals(listOf<PlanSelector.Literal?>(null), host.dispatchSelectors)
     }
 
     @Test fun aFocusedInputWithAnUnrecordableParentDoesNotBecomeATargetlessScript() {

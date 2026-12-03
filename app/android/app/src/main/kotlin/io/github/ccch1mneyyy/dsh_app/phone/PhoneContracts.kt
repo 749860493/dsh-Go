@@ -130,6 +130,8 @@ data class ActionResult(
     internal val screenChanged: Boolean? = null,
     /** This request explicitly stopped a subsequent write at its absolute deadline. */
     internal val deadlineReached: Boolean = false,
+    /** A no-input target mismatch whose diagnostic is derived from the attached fresh screen. */
+    internal val targetMatchRefused: Boolean = false,
 )
 
 /** A definite refusal before collection starts; normal empty and partial results have none. */
@@ -207,6 +209,11 @@ interface PhoneDriver {
      * (window, bounds, text); the bridge then refuses and re-observes.
      */
     fun target(screenId: String, elementId: Int): TargetInfo?
+
+    /** A fresh target refusal may already contain its capture; do not read it a second time. */
+    fun resolveTarget(screenId: String, elementId: Int): Either<ActionResult, TargetInfo> =
+        target(screenId, elementId)?.let { Either.Right(it) }
+            ?: Either.Left(ActionResult(false, "", staleSnapshot = true))
 
     /** Captures only the original committed observation's editor. */
     fun prepareFocusInput(screenId: String): Either<String, FocusInput> =

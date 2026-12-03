@@ -52,6 +52,7 @@ class PhoneTargetMatchingBenchmarkTest {
         assertEquals(PlanOutcome.DONE, result.output.nativePlanResult?.outcome)
         assertEquals(1, result.actions)
         assertEquals("new-target", result.targets.single().viewId)
+        assertEquals("new-target", result.output.nativePlanResult!!.steps.single().resolved!!.viewId)
         assertEquals(Box(20, 40, 120, 80), result.targets.single().bounds)
         assertEquals(0, result.targetChangeRefusals)
         assertEquals(0, result.targetRefreshReads)

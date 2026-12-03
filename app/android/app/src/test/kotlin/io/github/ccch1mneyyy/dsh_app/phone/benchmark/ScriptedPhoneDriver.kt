@@ -209,20 +209,44 @@ internal class ScriptedPhoneDriver(
         return snapshot(published, published.formatted.text + "\n" + text)
     }
 
-    override fun target(screenId: String, elementId: Int): TargetInfo? {
-        val old = latest?.takeIf { it.id == screenId } ?: return null
-        val element = old.formatted.element(elementId) ?: return null
-        if (!matches(capture(), element)) {
+    override fun target(screenId: String, elementId: Int): TargetInfo? =
+        (resolveTarget(screenId, elementId) as? Either.Right)?.value
+
+    override fun resolveTarget(screenId: String, elementId: Int): Either<ActionResult, TargetInfo> {
+        val old = latest?.takeIf { it.id == screenId }
+            ?: return Either.Left(ActionResult(false, "", staleSnapshot = true))
+        val element = old.formatted.element(elementId)
+            ?: return Either.Left(ActionResult(false, "", staleSnapshot = true))
+        val captured = capture()
+        val selected = select(captured, element)
+        if (selected !is DispatchTargetMatch.Result.Found) {
             targetChangeRefusals++
-            targetRefreshPending = true
-            return null
+            return Either.Left(ActionResult(false, DispatchTargetMatch.refusal(selected, element.label), snapshot(publish(captured)), targetMatchRefused = true))
         }
-        return TargetInfo(screenId, elementId, element.role, element.label, element.packageName,
-            DeviceFrame.LABEL, element.password, element.secret, element.editable, element.viewId)
+        return Either.Right(info(screenId, elementId, selected.target))
     }
 
-    private fun matches(frame: DeviceFrame, element: ScreenElement): Boolean =
-        ScreenFormat.index(frame.windows).count { it.fingerprint == element.fingerprint } == 1
+    private fun info(screenId: String, elementId: Int, element: ScreenElement) =
+        TargetInfo(screenId, elementId, element.role, element.label, element.packageName,
+            DeviceFrame.LABEL, element.password, element.secret, element.editable, element.viewId)
+
+    private fun select(frame: DeviceFrame, element: ScreenElement): DispatchTargetMatch.Result<ScreenElement> {
+        runtimeWaits.current()?.request?.dispatchSelector?.let { literal ->
+            return when (val found = PhoneSelector.resolve(literal, runtimeCapture(frame).formatted)) {
+                is SelectorResolution.Found -> DispatchTargetMatch.Result.Found(found.element)
+                is SelectorResolution.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(found.candidates.size)
+                SelectorResolution.NotFound -> DispatchTargetMatch.Result.Missing
+            }
+        }
+        val current = ScreenFormat.index(frame.windows)
+        return when (val matched = DispatchTargetMatch.resolve(element.dispatchIdentity, element.bounds, current,
+            identity = { it.target?.dispatchIdentity }, bounds = { it.bounds }, exact = { it.fingerprint == element.fingerprint })) {
+            is DispatchTargetMatch.Result.Found -> DispatchTargetMatch.Result.Found(checkNotNull(matched.target.target))
+            is DispatchTargetMatch.Result.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(matched.count)
+            is DispatchTargetMatch.Result.Replaced -> DispatchTargetMatch.Result.Replaced(matched.label)
+            DispatchTargetMatch.Result.Missing -> DispatchTargetMatch.Result.Missing
+        }
+    }
 
     private fun begin(tool: String, element: ScreenElement?, action: PhoneAction? = null): Long {
         element?.let(dispatchedTargets::add)
@@ -266,13 +290,30 @@ internal class ScriptedPhoneDriver(
             is PhoneAction.Scroll -> action.elementId
             else -> null
         }
-        val element = elementId?.let { checkNotNull(previous.formatted.element(it)) }
+        var element = elementId?.let { checkNotNull(previous.formatted.element(it)) }
         // MainScreenDriver resolves again immediately before each element action, after consent.
-        val dispatchFrame = if (element != null) capture() else null
-        if (element != null && !matches(checkNotNull(dispatchFrame), element)) {
-            targetChangeRefusals++
-            targetRefreshPending = true
-            return ActionResult(false, "Fixture target changed", staleSnapshot = true)
+        var dispatchFrame: DeviceFrame? = null
+        if (element != null) {
+            val expected = element
+            while (true) {
+                val request = runtimeWaits.current()?.request
+                if (request?.remainingMs()?.let { it <= 0 } == true)
+                    return ActionResult(false, "Action deadline reached", deadlineReached = true)
+                val captured = capture()
+                dispatchFrame = captured
+                when (val selected = select(captured, expected)) {
+                    is DispatchTargetMatch.Result.Found -> element = selected.target
+                    else -> {
+                        targetChangeRefusals++
+                        return ActionResult(false, DispatchTargetMatch.refusal(selected, expected.label), snapshot(publish(captured)), targetMatchRefused = true)
+                    }
+                }
+                when (request?.onDispatchTarget?.invoke(info(action.screenId, checkNotNull(elementId), element))) {
+                    DispatchTargetAdmission.RECHECK -> continue
+                    DispatchTargetAdmission.REFUSE -> return ActionResult(false, "Actual target was not authorized", snapshot(publish(captured)))
+                    else -> break
+                }
+            }
         }
         runtimeWaits.current()?.request?.onBeforeDispatch?.let { accept ->
             // Element actions reuse their real final target capture. Global

@@ -45,6 +45,12 @@ object Proto {
     const val EXPECT_ROLE = "expectRole"
     const val EXPECT_LABEL = "expectLabel"
     const val EXPECT_VIEW_ID = "expectViewId"
+    /** Optional real native identity, independent of screenshot coordinate receipts. */
+    const val ELEMENT_MATCH_VERSION = "elementMatchVersion"
+    const val EXPECT_WINDOW_ID = "expectWindowId"
+    const val EXPECT_BOUNDS = "expectBounds"
+    const val EXPECT_KIND = "expectKind"
+    const val EXPECT_CHECKED = "expectChecked"
     const val TEXT = "text"
     const val SUBMIT = "submit"
 
@@ -192,6 +198,10 @@ object Proto {
     const val A_INDENT = "indent"
     /** Optional observation fields. Absence on older peers means unknown; bounds remain detail-only. */
     const val A_BOUNDS = "bounds" // flattened left, top, right, bottom for each emitted element
+    const val A_WINDOW_ID = "nativeWindowId"
+    const val A_NATIVE_BOUNDS = "nativeBounds"
+    /** -1 is not checkable; 0/1 are the actual native unchecked/checked state. */
+    const val A_CHECKED = "nativeChecked"
     const val ELEMENT_OVERFLOW = "elementOverflow" // read primary elements minus emitted prefix
     const val TREE_COMPLETE = "treeComplete" // bounded accessibility/privacy scan only
 

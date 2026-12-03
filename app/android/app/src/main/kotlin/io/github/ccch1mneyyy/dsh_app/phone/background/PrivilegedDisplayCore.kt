@@ -21,6 +21,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.ImageGeometry
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ImageObservation
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.VisualFrame
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ScreenFormat
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.DispatchTargetMatch
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Rect
@@ -1238,6 +1239,9 @@ class PrivilegedDisplayCore internal constructor(
         val states = arrayOfNulls<String>(n); val flags = IntArray(n)
         val region = IntArray(n); val indent = IntArray(n)
         val bounds = if (detail) IntArray(n * 4) else null
+        val nativeBounds = IntArray(n * 4)
+        val windows = IntArray(n)
+        val checked = IntArray(n)
         for (i in 0 until n) {
             val e = capped[i]
             role[i] = e.role; label[i] = e.label; states[i] = e.states.joinToString("\u0001")
@@ -1245,6 +1249,10 @@ class PrivilegedDisplayCore internal constructor(
             inputLabels[i] = e.inputLabel
             flags[i] = if (dismissalContext) e.flags else e.flags and Proto.FLAG_DISMISS_DESCRIPTION_SAFE.inv()
             region[i] = e.region; indent[i] = e.indent
+            windows[i] = e.windowId
+            checked[i] = e.checked?.let { if (it) 1 else 0 } ?: -1
+            nativeBounds[i * 4] = e.bounds.left; nativeBounds[i * 4 + 1] = e.bounds.top
+            nativeBounds[i * 4 + 2] = e.bounds.right; nativeBounds[i * 4 + 3] = e.bounds.bottom
             if (bounds != null) {
                 bounds[i * 4] = e.bounds.left; bounds[i * 4 + 1] = e.bounds.top
                 bounds[i * 4 + 2] = e.bounds.right; bounds[i * 4 + 3] = e.bounds.bottom
@@ -1259,6 +1267,10 @@ class PrivilegedDisplayCore internal constructor(
         response.putIntArray(Proto.A_REGION, region)
         response.putIntArray(Proto.A_INDENT, indent)
         if (bounds != null) response.putIntArray(Proto.A_BOUNDS, bounds)
+        response.putInt(Proto.ELEMENT_MATCH_VERSION, 1)
+        response.putIntArray(Proto.A_WINDOW_ID, windows)
+        response.putIntArray(Proto.A_NATIVE_BOUNDS, nativeBounds)
+        response.putIntArray(Proto.A_CHECKED, checked)
     }
 
     private fun appLabel(pkg: String): String? {
@@ -1517,6 +1529,7 @@ class PrivilegedDisplayCore internal constructor(
         var complete = true
         var hasSecrets = false
         var targetWindowId: Int? = null
+        var nativeWindowId: Int? = null
         var target: AccessibilityNodeInfo? = null
     }
 
@@ -1580,6 +1593,7 @@ class PrivilegedDisplayCore internal constructor(
             val selected = BackgroundTree.selectApplicationWindow(roots.map { it?.packageName?.toString() }, pkg)
                 ?: throw Fault(if (roots.firstOrNull() != null) "displayTargetChanged" else "treeUnavailable")
             val tree = TreeRead(targetId, inspectVisual, targetEvidence, coordinates, captureSources)
+            tree.nativeWindowId = windows[selected.index].id
             if (targetEvidence != null) tree.targetWindowId = windows[selected.index].id
             if (displayWindows.size == 1 && windows.size == 1) {
                 val window = windows[selected.index]
@@ -1681,7 +1695,7 @@ class PrivilegedDisplayCore internal constructor(
             val emit = actionable || (text.isNotEmpty() && node.isVisibleToUser)
             if (emit && node.isVisibleToUser) {
                 val rect = Rect().also { node.getBoundsInScreen(it) }
-                tree.elements.add(toElement(node, text, rect, indent, tree.captureSources))
+                tree.elements.add(toElement(node, text, rect, indent, tree.captureSources, checkNotNull(tree.nativeWindowId)))
                 if (coordinateIndex >= 0) tree.coordinateElementIds[coordinateIndex] = tree.elements.size
                 // Retain the exact node assigned this screen id, not whichever editor has focus.
                 if (tree.elements.size == tree.targetId) tree.target = AccessibilityNodeInfo.obtain(node)
@@ -1695,7 +1709,8 @@ class PrivilegedDisplayCore internal constructor(
         }
     }
 
-    private fun toElement(node: AccessibilityNodeInfo, text: String, rect: Rect, indent: Int, captureSources: Boolean = false): BgNode {
+    private fun toElement(node: AccessibilityNodeInfo, text: String, rect: Rect, indent: Int, captureSources: Boolean = false,
+                          windowId: Int = node.windowId): BgNode {
         val cls = node.className?.toString().orEmpty()
         val password = node.isPassword || secretInput(node)
         val hint = node.hintText?.toString().orEmpty()
@@ -1732,7 +1747,8 @@ class PrivilegedDisplayCore internal constructor(
             node.text?.toString(), node.isShowingHintText, viewId) else null
         val labelSource = text.takeIf { captureSources && !password && !secret &&
             label.endsWith("…") && it.length > ScreenFormat.LABEL_CAP }
-        return BgNode(role, label, states, flags, indent, rect, node.packageName?.toString(), viewId, inputLabel, labelSource)
+        return BgNode(role, label, states, flags, indent, rect, node.packageName?.toString(), viewId, inputLabel, labelSource,
+            windowId, if (node.isCheckable) node.isChecked else null)
     }
 
     private fun role(node: AccessibilityNodeInfo, cls: String): String = when {
@@ -1800,7 +1816,9 @@ class PrivilegedDisplayCore internal constructor(
         var captured: TreeRead? = null
         val e = if (target == null) {
             val tree = readTree(displayId(), pkg, captureSources = onRead != null).also { if (onRead != null) captured = it }
-            val fresh = tree.elements.getOrNull(index - 1) ?: throw Fault("elementMissing")
+            val chosen = BackgroundTargetMatch.resolve(request::get, tree.elements.mapIndexed { i, node -> targetElement(i + 1, node) })
+            val selected = (chosen as? DispatchTargetMatch.Result.Found<Element>)?.target ?: throw Fault("staleSnapshot")
+            val fresh = tree.elements[selected.id - 1]
             if (request.containsKey(Proto.LOCAL_DISMISS) &&
                 !BackgroundLocalDismiss.freshTargetSafe(tree.complete, fresh.flags, fresh.states,
                     singleWindow = tree.visualWindow != null, hasSecrets = tree.hasSecrets)) throw Fault("staleSnapshot")
@@ -1822,6 +1840,14 @@ class PrivilegedDisplayCore internal constructor(
         captured?.let { onRead?.invoke(it) }
         return e
     }
+
+    private fun targetElement(id: Int, node: BgNode): Element = Element(id, node.role, node.label, Region.MIDDLE,
+        indent = node.indent, states = node.states, sensitive = node.flags and Proto.FLAG_SENSITIVE != 0,
+        packageName = node.packageName, isPassword = node.flags and Proto.FLAG_PASSWORD != 0,
+        isSecretField = node.flags and Proto.FLAG_SECRET != 0, isEditable = node.flags and Proto.FLAG_EDITABLE != 0,
+        viewId = node.viewId, isScrollable = node.flags and Proto.FLAG_SCROLLABLE != 0, inputLabel = node.inputLabel,
+        nativeWindowId = node.windowId, nativeBounds = ElementBounds(node.bounds.left, node.bounds.top, node.bounds.right, node.bounds.bottom),
+        nativeChecked = node.checked)
 
     private fun coordinateScope(shown: PhoneAppIdentity?): BackgroundCoordinateObservation.Scope? {
         val vd = display ?: return null
@@ -2248,6 +2274,8 @@ class BgNode(
     val viewId: String? = null,
     val inputLabel: String? = null,
     internal val labelSource: String? = null,
+    val windowId: Int,
+    val checked: Boolean?,
 ) {
     var region: Int = 1
 }

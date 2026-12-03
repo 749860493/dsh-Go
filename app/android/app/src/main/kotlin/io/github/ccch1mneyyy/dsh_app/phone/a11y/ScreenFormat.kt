@@ -98,6 +98,8 @@ class ScreenElement(
     internal val clippedSources: List<io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillClippedSources.Fact> = emptyList(),
     /** Original masked background name; other screens do not give fullText selector semantics. */
     internal val selectorName: String? = null,
+    /** Native action identity, independent of clipped labels and entered input contents. */
+    internal val dispatchIdentity: DispatchTargetMatch.Identity? = null,
 )
 
 class FormattedScreen(
@@ -126,6 +128,8 @@ class IndexedElement(
     val fullText: String,
     /** For a list: its items' texts in on-screen order. */
     val itemTexts: List<String>,
+    /** Same native node's current attributes, without a public numbered-id claim. */
+    internal val target: ScreenElement? = null,
 )
 
 object ScreenFormat {
@@ -241,6 +245,7 @@ object ScreenFormat {
                     item.fingerprint(), item.node.ref, item.window.id, item.kind, item.role, item.node.bounds,
                     item.fullText(),
                     if (item.kind == ElementKind.LIST) item.subs.map { it.fullText() }.filter { it.isNotBlank() } else emptyList(),
+                    item.toElement(0, null, null, item.key()),
                 )
                 walk(item.subs)
             }
@@ -349,6 +354,7 @@ object ScreenFormat {
                 nativeDismissAllowed = SensitiveWords.confirmHit(node.desc, null) == null &&
                     SensitiveWords.secretHit(null, node.desc, null) == null,
                 enabled = node.enabled,
+                dispatchIdentity = DispatchTargetMatch.Identity(window.id, kind, role, node.viewId, label, checkedState),
             )
         }
     }

@@ -1,0 +1,96 @@
+package io.github.ccch1mneyyy.dsh_app.phone.background
+
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.DispatchTargetMatch
+import org.junit.Assert.*
+import org.junit.Test
+
+class BackgroundTargetMatchTest {
+    private val left = ElementBounds(10, 20, 90, 60)
+    private val right = ElementBounds(30, 100, 110, 140)
+    private val third = ElementBounds(30, 180, 110, 220)
+    private fun element(id: Int = 1, label: String = "目标", bounds: ElementBounds = left,
+                        window: Int = 41, checked: Boolean? = null, viewId: String? = "example:id/target") =
+        Element(id, "按钮", label, Region.MIDDLE, viewId = viewId,
+            nativeWindowId = window, nativeBounds = bounds, nativeChecked = checked)
+    private fun match(old: Element, current: List<Element>) =
+        BackgroundTargetMatch.resolve(BackgroundTargetMatch.request(old)::get, current)
+
+    @Test fun aMovedUniqueNativeTargetUsesItsNewIndexAndBounds() {
+        val old = element()
+        val fresh = listOf(element(label = "别的", bounds = third, viewId = "example:id/other"),
+            element(2, bounds = right))
+        val found = match(old, fresh) as DispatchTargetMatch.Result.Found<Element>
+        assertSame(fresh[1], found.target)
+        assertEquals(right, found.target.nativeBounds)
+    }
+
+    @Test fun anExactTargetWinsOverAnotherIdenticalMovedTarget() {
+        val old = element()
+        val fresh = listOf(element(bounds = right), element(2))
+        assertSame(fresh[1], (match(old, fresh) as DispatchTargetMatch.Result.Found<Element>).target)
+    }
+
+    @Test fun aDifferentLabelAtTheOldPositionRefusesTheMovedTarget() {
+        val result = match(element(), listOf(element(bounds = right), element(2, label = "另一个人")))
+        assertEquals(DispatchTargetMatch.Result.Replaced("另一个人"), result)
+    }
+
+    @Test fun identicalTargetsThatAllMovedRemainAmbiguous() {
+        val result = match(element(), listOf(element(bounds = right), element(2, bounds = third)))
+        assertEquals(DispatchTargetMatch.Result.Ambiguous(2), result)
+    }
+
+    @Test fun nativeWindowCheckedStateAndNullViewIdStayPartOfIdentity() {
+        val old = element(viewId = null)
+        for (changed in listOf(element(window = 42, viewId = null), element(checked = false, viewId = null),
+            element(viewId = "null"))) {
+            assertEquals(changed.toString(), DispatchTargetMatch.Result.Missing, match(old, listOf(changed)))
+        }
+    }
+
+    @Test fun aMissingTargetHasTheMissingReason() {
+        val result = match(element(), listOf(element(label = "别的", bounds = right)))
+        assertEquals(DispatchTargetMatch.Result.Missing, result)
+        assertTrue(DispatchTargetMatch.refusal(result, "目标").contains("已不在当前屏幕"))
+    }
+
+    @Test fun nativeIdentitySurvivesTheActualRequestCodecWithoutChangingPublicText() {
+        val native = mapOf<String, Any?>(Proto.ELEMENT_MATCH_VERSION to 1,
+            Proto.A_WINDOW_ID to intArrayOf(73), Proto.A_NATIVE_BOUNDS to intArrayOf(10, 20, 90, 60),
+            Proto.A_CHECKED to intArrayOf(0))
+        val decoded = checkNotNull(BackgroundTargetMatch.native(1, native::get)).single()
+        val ordinary = Element(1, "勾选框", "选项|c=false", Region.MIDDLE, viewId = null,
+            nativeWindowId = decoded.windowId, nativeBounds = decoded.bounds, nativeChecked = decoded.checked)
+        val expected = checkNotNull(BackgroundTargetMatch.expected(BackgroundTargetMatch.request(ordinary)::get))
+        assertEquals(73, expected.identity.windowId)
+        assertEquals(false, expected.identity.checked)
+        assertNull(expected.identity.viewId)
+        assertEquals("选项|c=false", expected.identity.label)
+        assertNull(ordinary.bounds)
+        val plain = BackgroundTree.render("b1", "Example", true, false, listOf(ordinary), true, false)
+        val before = BackgroundTree.render("b1", "Example", true, false, listOf(ordinary.copy(
+            nativeWindowId = null, nativeBounds = null, nativeChecked = null)), true, false)
+        assertEquals(before, plain)
+        assertFalse(plain.contains("@["))
+    }
+
+    @Test fun olderPeersKeepTheirExistingIndexAndThreeFieldCheck() {
+        val old = element().copy(nativeWindowId = null, nativeBounds = null)
+        val request = BackgroundTargetMatch.request(old)
+        assertNull(BackgroundTargetMatch.expected(request::get))
+        assertFalse(request.containsKey(Proto.ELEMENT_MATCH_VERSION))
+        val same = element(bounds = right)
+        assertSame(same, (BackgroundTargetMatch.resolve(request::get, listOf(same)) as DispatchTargetMatch.Result.Found<Element>).target)
+        assertEquals(DispatchTargetMatch.Result.Missing,
+            BackgroundTargetMatch.resolve(request::get, listOf(same.copy(label = "其他"))))
+    }
+
+    @Test fun absentOrInconsistentNativeArraysDoNotInventAWindow() {
+        assertNull(BackgroundTargetMatch.native(1) { null })
+        val invalid = mapOf<String, Any?>(Proto.ELEMENT_MATCH_VERSION to 1,
+            Proto.A_WINDOW_ID to intArrayOf(73), Proto.A_NATIVE_BOUNDS to intArrayOf(1, 2, 3, 4),
+            Proto.A_CHECKED to intArrayOf(2))
+        assertNull(BackgroundTargetMatch.native(1, invalid::get))
+        assertNull(BackgroundTargetMatch.native(2, invalid::get))
+    }
+}

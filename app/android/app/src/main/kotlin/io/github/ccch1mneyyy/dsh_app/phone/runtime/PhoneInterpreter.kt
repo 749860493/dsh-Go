@@ -109,6 +109,11 @@ internal class PhoneInterpreter(
                     else -> step.expect
                 }
                 val selector = selector(action)
+                // Binding an id also produces a Literal. Eligibility comes only from the request.
+                val dispatchSelector = (selector as? PlanSelector.Literal)?.takeIf {
+                    !legacy && selector(original.action) is PlanSelector.Literal &&
+                        (action is PlanAction.Tap || action is PlanAction.Type || action is PlanAction.Scroll)
+                }
                 val previousFrame = frame
                 val needsFrame = selector != null || action is PlanAction.Type || action is PlanAction.Scroll ||
                     action is PlanAction.Wait || action is PlanAction.Read || condition?.needsBaseline() == true
@@ -185,7 +190,7 @@ internal class PhoneInterpreter(
                 }
                 var expectMetAtDispatch: Boolean? = null
                 var observedBefore: RuntimeFrame? = null
-                val projectedTarget = resolved?.takeIf {
+                fun projectedTarget() = resolved?.takeIf {
                     (action is PlanAction.Tap || action is PlanAction.Type) && PhoneSkillSelectorProjection.mayBeClipped(it)
                 }
                 var projectionConflicts = emptyList<Int>()
@@ -199,13 +204,35 @@ internal class PhoneInterpreter(
                         before = fresh; rememberOcr(fresh)
                         observedBefore = fresh
                     } else null,
-                    onDispatchObservation = if (!legacy || dispatchExpectation != null || projectedTarget != null) { fresh ->
+                    onDispatchObservation = if (!legacy || dispatchExpectation != null || projectedTarget() != null) { fresh ->
                         if (fresh != null) observedBefore = fresh
-                        if (dispatchExpectation != null || projectedTarget != null) rememberOcr(fresh)
-                        if (projectedTarget != null && target != null)
-                            projectionConflicts = PhoneSkillSelectorProjection.observe(projectedTarget, target, fresh)
-                        if (projectedTarget != null && target != null)
-                            clippedSources = PhoneSkillClippedSources.observe(projectedTarget, target, fresh)
+                        if (dispatchSelector != null && fresh != null) {
+                            val actual = PhoneSelector.resolve(dispatchSelector, fresh.formatted) as? SelectorResolution.Found
+                            if (actual != null) {
+                                val previous = target
+                                val changedTarget = previous == null || previous.windowId != actual.element.windowId ||
+                                    previous.kind != actual.element.kind || previous.role != actual.element.role ||
+                                    previous.viewId != actual.element.viewId || previous.description != actual.element.description ||
+                                    (previous.selectorName ?: previous.label) != (actual.element.selectorName ?: actual.element.label) ||
+                                    previous.parentId != actual.element.parentId || previous.listId != actual.element.listId
+                                target = actual.element
+                                if (changedTarget) {
+                                    val bound = PhoneSelector.resolve(PlanSelector.Id(fresh.snapshot.id, actual.element.id),
+                                        fresh.formatted, fresh.snapshot.id) as SelectorResolution.Found
+                                    resolved = bound.resolved.takeIf { bound.recordable }
+                                    targetRecordable = bound.recordable
+                                } else if (!actual.recordable) {
+                                    resolved = null
+                                    targetRecordable = false
+                                }
+                            }
+                        }
+                        val projected = projectedTarget()
+                        if (dispatchExpectation != null || projected != null) rememberOcr(fresh)
+                        if (projected != null && target != null)
+                            projectionConflicts = PhoneSkillSelectorProjection.observe(projected, target!!, fresh)
+                        if (projected != null && target != null)
+                            clippedSources = PhoneSkillClippedSources.observe(projected, target!!, fresh)
                         expectMetAtDispatch = dispatchExpectation?.let { expected -> fresh?.let { current ->
                             val opposite = when (expected) {
                                 is PlanCondition.Exists -> PlanCondition.Gone(expected.selector)
@@ -220,7 +247,8 @@ internal class PhoneInterpreter(
                             }
                         } }
                     } else null,
-                    onExistingDispatchCapture = if (!legacy) { fresh -> observedBefore = fresh } else null)
+                    onExistingDispatchCapture = if (!legacy) { fresh -> observedBefore = fresh } else null,
+                    dispatchSelector = dispatchSelector)
                 val resolveMs = item.bindMs + host.nowMs() - started
                 check()?.let {
                     record(resolveMs)

@@ -748,9 +748,11 @@ class BackgroundDisplay internal constructor(
 
     private fun fingerprint(elementId: Int, request: Bundle) {
         val e = lastElements.getOrNull(elementId - 1) ?: return
-        request.putString(Proto.EXPECT_ROLE, e.role)
-        request.putString(Proto.EXPECT_LABEL, e.label)
-        e.viewId?.let { request.putString(Proto.EXPECT_VIEW_ID, it) }
+        for ((key, value) in BackgroundTargetMatch.request(e)) when (value) {
+            is String -> request.putString(key, value)
+            is Int -> request.putInt(key, value)
+            is IntArray -> request.putIntArray(key, value)
+        }
     }
 
     private fun putTarget(request: Bundle, target: PhoneAppIdentity) {
@@ -1120,6 +1122,7 @@ class BackgroundDisplay internal constructor(
         val region = response.getIntArray(Proto.A_REGION) ?: IntArray(n)
         val indent = response.getIntArray(Proto.A_INDENT) ?: IntArray(n)
         val bounds = response.getIntArray(Proto.A_BOUNDS)?.takeIf { it.size == n * 4 }
+        val native = BackgroundTargetMatch.native(n, response::get)
         val out = ArrayList<Element>(n)
         for (i in 0 until n) {
             val lbl = label[i].orEmpty()
@@ -1141,6 +1144,9 @@ class BackgroundDisplay internal constructor(
                     isScrollable = f and Proto.FLAG_SCROLLABLE != 0,
                     bounds = bounds?.let { ElementBounds(it[i * 4], it[i * 4 + 1], it[i * 4 + 2], it[i * 4 + 3]) },
                     inputLabel = inputLabels?.getOrNull(i),
+                    nativeWindowId = native?.get(i)?.windowId,
+                    nativeBounds = native?.get(i)?.bounds,
+                    nativeChecked = native?.get(i)?.checked,
                 ),
             )
         }

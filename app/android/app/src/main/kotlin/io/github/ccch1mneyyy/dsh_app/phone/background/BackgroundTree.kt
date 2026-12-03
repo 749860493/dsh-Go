@@ -45,6 +45,10 @@ data class Element(
     val bounds: ElementBounds? = null,
     /** Native input name, kept separate from a label that may display entered text. */
     val inputLabel: String? = null,
+    /** Native identity used only for dispatch; not the runtime's local window group. */
+    val nativeWindowId: Int? = null,
+    val nativeBounds: ElementBounds? = null,
+    val nativeChecked: Boolean? = null,
 )
 
 object BackgroundTree {
