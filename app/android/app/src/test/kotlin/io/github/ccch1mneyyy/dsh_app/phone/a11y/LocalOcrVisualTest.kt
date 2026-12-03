@@ -227,4 +227,44 @@ class LocalOcrVisualTest {
         assertEquals(2, result.elements.size)
         assertNotNull(result.elements.last().sensitiveWord)
     }
+
+    @Test fun unresolvedCodeLabelsRequestImageOmissionButPasswordsDoNot() {
+        fun masks(label: String, value: String? = null) = LocalOcrVisual.redactions(
+            LocalOcrResult.Recognized(listOf(LocalOcrResult.Line(label, 10, 10, 50, 30)) +
+                listOfNotNull(value?.let { LocalOcrResult.Line(it, 60, 10, 120, 30) })), 200, 100, 200, 100)
+        for (label in listOf("验证码", "校验码", "动态码", "OTP", "one-time", "verification code")) {
+            assertTrue(label, masks(label).omitImage)
+            assertFalse(label, masks(label, "123456").omitImage)
+        }
+        for (label in listOf("密码", "password", "支付密码")) {
+            assertFalse(label, masks(label).omitImage)
+            assertEquals(1, masks(label).secretBounds.size)
+        }
+        assertFalse(masks("hotpot").omitImage)
+        assertTrue(masks("hotpot").secretBounds.isEmpty())
+        for (invalid in listOf("123", "123456789", "1234 items")) assertTrue(masks("OTP", invalid).omitImage)
+    }
+
+    @Test fun inlineCodesAndNearbyOrdinaryTextKeepTheirExistingPrivacyBoundary() {
+        for (label in listOf("验证码 123456", "校验码：1234", "动态码为1234-5678", "OTP: 1234 56")) {
+            val masks = LocalOcrVisual.redactions(LocalOcrResult.Recognized(listOf(line(label))), 100, 100, 50, 50)
+            assertFalse(label, masks.omitImage)
+            assertEquals(listOf(Box(0, 0, 5, 5)), masks.secretBounds)
+        }
+        val distant = LocalOcrResult.Recognized(listOf(LocalOcrResult.Line("OTP", 10, 10, 50, 30),
+            LocalOcrResult.Line("123456", 10, 70, 100, 90)))
+        assertTrue(LocalOcrVisual.redactions(distant, 200, 100, 200, 100).omitImage)
+        val intervening = LocalOcrResult.Recognized(listOf(LocalOcrResult.Line("OTP", 10, 10, 50, 30),
+            LocalOcrResult.Line("说明", 10, 31, 50, 36), LocalOcrResult.Line("123456", 10, 40, 100, 60)))
+        assertTrue(LocalOcrVisual.redactions(intervening, 200, 100, 200, 100).omitImage)
+    }
+
+    @Test fun missingGeometryCannotUnmaskSecretText() {
+        val result = LocalOcrVisual.format(LocalOcrResult.Recognized(listOf(line("密码 hidden"), line("OTP 123456"))),
+            0, 0, VisualBounds(0, 0, 0, 0), ImageGeometry(0, 0, 0f, 0f, 0, 0))
+        assertTrue(result.sensitiveText)
+        assertFalse(result.hasPoints)
+        assertFalse(result.text.contains("hidden"))
+        assertFalse(result.text.contains("123456"))
+    }
 }

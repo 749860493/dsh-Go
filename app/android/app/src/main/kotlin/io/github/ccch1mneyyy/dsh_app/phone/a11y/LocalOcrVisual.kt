@@ -10,24 +10,57 @@ internal object LocalOcrVisual {
         val point: Pair<Int, Int>?, val bounds: Box?)
 
     /** Screenshot-pixel rectangles from this OCR frame, independent of the text-output budget. */
-    data class Redactions(val redactedBounds: List<Box>, val secretBounds: List<Box>)
+    data class Redactions(val redactedBounds: List<Box>, val secretBounds: List<Box>,
+        val omitImage: Boolean = false, internal val secretLines: Set<Int> = emptySet())
+
+    // l10n:keep external OCR labels; action risk still uses the shared sensitiveWord matcher.
+    private val codeLabel = Regex("验证码|校验码|动态码|verification\\s+code|(?<![\\p{L}\\p{N}_])(?:otp|one[-\\s]time)(?![\\p{L}\\p{N}_])",
+        RegexOption.IGNORE_CASE)
+    private val codeValue = Regex("\\p{Nd}(?:[\\p{Zs}\\t-]*\\p{Nd}){3,7}")
+    private val inlineCode = Regex("^[\\s:：=]*(?:为|是)?[\\s:：=]*\\p{Nd}(?:[\\p{Zs}\\t-]*\\p{Nd}){3,7}(?![\\p{Zs}\\t-]*\\p{Nd})")
 
     fun redactions(result: LocalOcrResult, rawWidth: Int, rawHeight: Int, width: Int, height: Int): Redactions {
-        if (result !is LocalOcrResult.Recognized || rawWidth <= 0 || rawHeight <= 0 || width <= 0 || height <= 0)
+        if (result !is LocalOcrResult.Recognized)
             return Redactions(emptyList(), emptyList())
+        val boxes = result.lines.map { line ->
+            if (line.left >= 0 && line.top >= 0 && line.right > line.left && line.bottom > line.top &&
+                line.right <= rawWidth && line.bottom <= rawHeight) Box(line.left, line.top, line.right, line.bottom)
+            else null
+        }
+        val secretLines = result.lines.indices.filterTo(mutableSetOf()) { SafetyRules.isSecret(result.lines[it].text) }
+        val values = result.lines.indices.filter { boxes[it] != null && codeValue.matches(result.lines[it].text.trim()) }
+        var omitImage = false
+        for ((index, line) in result.lines.withIndex()) {
+            val labels = codeLabel.findAll(line.text).toList()
+            if (labels.isEmpty()) continue
+            secretLines += index
+            val label = boxes[index]
+            if (label == null) { omitImage = true; continue }
+            val nearby = values.filter { value ->
+                val box = checkNotNull(boxes[value])
+                if (box.left >= label.right && label.rowOverlap(box) >= .5) true
+                else box.top >= label.bottom && box.top - label.bottom <= maxOf(label.height, box.height) &&
+                    box.left < label.right && label.left < box.right &&
+                    boxes.none { between -> between != null && between.top >= label.bottom && between.bottom <= box.top &&
+                        between.left < label.right && label.left < between.right }
+            }
+            secretLines += nearby
+            // A value in the label's own OCR block is already covered by that whole rectangle.
+            val inline = labels.any { inlineCode.containsMatchIn(line.text.substring(it.range.last + 1)) }
+            if (!inline && nearby.isEmpty()) omitImage = true
+        }
         val redacted = mutableListOf<Box>()
         val secrets = mutableListOf<Box>()
-        for (line in result.lines) {
-            val secret = SafetyRules.isSecret(line.text)
+        for ((index, line) in result.lines.withIndex()) {
+            val secret = index in secretLines
             if (!secret && ScreenMask.mask(line.text) == line.text) continue
-            if (line.left < 0 || line.top < 0 || line.right <= line.left || line.bottom <= line.top ||
-                line.right > rawWidth || line.bottom > rawHeight) continue
+            if (boxes[index] == null || width <= 0 || height <= 0) continue
             val box = Box(floor(line.left, width, rawWidth), floor(line.top, height, rawHeight),
                 ceil(line.right, width, rawWidth), ceil(line.bottom, height, rawHeight))
             redacted += box
             if (secret) secrets += box
         }
-        return Redactions(redacted.distinct(), secrets.distinct())
+        return Redactions(redacted.distinct(), secrets.distinct(), omitImage, secretLines.toSet())
     }
 
     /** Visible native control from this capture, already classified as an ordinary visual target. */
@@ -102,13 +135,14 @@ internal object LocalOcrVisual {
     fun format(result: LocalOcrResult, rawWidth: Int, rawHeight: Int,
         viewport: VisualBounds, geometry: ImageGeometry): Output {
         if (result !is LocalOcrResult.Recognized) return Output(LocalOcrBoundary.message(result), false, false)
-        val sensitive = result.lines.any { SafetyRules.isSecret(it.text) || ScreenMask.mask(it.text) != it.text }
         val redactions = redactions(result, rawWidth, rawHeight, geometry.width, geometry.height)
+        val sensitive = redactions.secretLines.isNotEmpty() || result.lines.any { ScreenMask.mask(it.text) != it.text }
         var hasPoints = false
         val regions = mutableListOf<Region>()
         var truncated = false
         // l10n:keep model OCR format
         val out = StringBuilder("本机文字区域（截图像素 ${geometry.width}×${geometry.height}）：V 编号不是 tap 的原生 id；坐标仅供 tap_xy，仍须原有确认。文字不证明完整、安全或可点击。\n")
+        if (redactions.omitImage) out.append("未能定位验证码值，已省略整张截图；本机文字只读。\n") // l10n:keep model OCR result
         var bytes = out.toString().toByteArray(Charsets.UTF_8).size
         val reserve = TRUNCATED.toByteArray(Charsets.UTF_8).size
         val validGeometry = rawWidth > 0 && rawHeight > 0 && viewport.valid &&
@@ -122,9 +156,8 @@ internal object LocalOcrVisual {
             geometry.scaleY == geometry.height.toFloat() / (viewport.bottom - viewport.top)
         for ((index, line) in result.lines.withIndex()) {
             if (index == MAX_LINES) { out.append(TRUNCATED); truncated = true; break }
-            // Secret labels mask the entire record before quoting. Bare unlabelled secrets cannot
-            // be recognized by this matcher; SDK admission and existing known-secret gates remain.
-            val secret = SafetyRules.isSecret(line.text)
+            // A code value split from its label is private in text as well as in image pixels.
+            val secret = index in redactions.secretLines
             val text = if (secret) SafetyRules.MASK else ScreenMask.mask(line.text)
             val privateText = secret || text != line.text
             val risk = secret || SafetyRules.sensitiveWord(line.text) != null
@@ -133,9 +166,9 @@ internal object LocalOcrVisual {
             val box = if (validBox && validGeometry) VisualBounds(
                 floor(line.left, geometry.width, rawWidth), floor(line.top, geometry.height, rawHeight),
                 ceil(line.right, geometry.width, rawWidth), ceil(line.bottom, geometry.height, rawHeight)) else null
-            val x = if (box != null && !privateText) hit(box.left, box.right, viewport.left,
+            val x = if (box != null && !privateText && !redactions.omitImage) hit(box.left, box.right, viewport.left,
                 viewport.right - viewport.left, rawWidth, line.left, line.right) { geometry.toScreen(it, 0)!!.first } else null
-            val y = if (box != null && !privateText) hit(box.top, box.bottom, viewport.top,
+            val y = if (box != null && !privateText && !redactions.omitImage) hit(box.top, box.bottom, viewport.top,
                 viewport.bottom - viewport.top, rawHeight, line.top, line.bottom) { geometry.toScreen(0, it)!!.second } else null
             val point = if (x != null && y != null && redactions.redactedBounds.none { it.contains(x, y) }) x to y else null
             // l10n:keep model OCR format; quote after masking, never interpolate raw OCR

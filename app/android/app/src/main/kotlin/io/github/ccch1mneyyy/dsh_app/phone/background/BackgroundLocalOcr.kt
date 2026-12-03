@@ -55,6 +55,7 @@ internal object BackgroundLocalOcr {
             val result = LocalOcrBoundary.read(true, true, bitmap.width, bitmap.height, deadline,
                 SystemClock::uptimeMillis, cancelled) { localOcr.recognize(bitmap, deadline, cancelled) }
             val redactions = LocalOcrVisual.redactions(result, bitmap.width, bitmap.height, bitmap.width, bitmap.height)
+            if (redactions.omitImage) return Read(result, null)
             if (redactions.redactedBounds.isEmpty()) return unchanged(result)
             // The OCR engine has returned its borrowed frame. Mask that exact decoded image;
             // never capture or recognize again, and never return its unmasked bytes on failure.
