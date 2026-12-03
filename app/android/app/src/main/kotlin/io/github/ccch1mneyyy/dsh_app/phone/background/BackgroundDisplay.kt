@@ -18,6 +18,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.TargetInfo
 import io.github.ccch1mneyyy.dsh_app.phone.VisualScope
 import io.github.ccch1mneyyy.dsh_app.phone.VisualBounds
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ImageGeometry
+import io.github.ccch1mneyyy.dsh_app.phone.a11y.ImageObservation
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.LocalOcrBoundary
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.LocalOcrResult
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.LocalOcrVisual
@@ -941,7 +942,7 @@ class BackgroundDisplay internal constructor(
         coordinateOcrEpoch = ocrOnlyEpoch
         if (coordinate != null) {
             // l10n:keep agent coordinate protocol
-            text += "\n截图坐标范围：${coordinate.width}×${coordinate.height}像素；30秒内可单次使用；只有明确普通目标可使用独立的本任务视觉许可，未知目标及长按/滑动仍逐次确认。未证明画布没有敏感内容或目标像素未变。"
+            text += "\n截图坐标范围：${coordinate.width}×${coordinate.height}像素；${ImageObservation.TTL_MS / 1_000}秒内可单次使用；点击按目标及当前授权判断是否确认，敏感目标、长按和滑动仍按现有规则确认。"
         } else if (image != null && coordinateSupported) {
             // l10n:keep agent coordinate protocol
             text += "\n本次截图没有可用坐标凭据（窗口、隐私、几何或帧条件未满足）。请用元素操作或交给用户。"

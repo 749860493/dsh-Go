@@ -6,6 +6,7 @@ import io.github.ccch1mneyyy.dsh_app.phone.VisualBounds
 
 /** Same-image action facts, including native elements outside the printed text prefix. */
 internal data class BackgroundCoordinateTarget(val index: Int, val bounds: VisualBounds, val word: String) {
+    // A gate-only action summary. Physical dispatch still uses the image receipt and its point.
     fun target(screenId: String, packageName: String) =
         TargetInfo(screenId, index, "", word, packageName, null, false, false, false)
 
