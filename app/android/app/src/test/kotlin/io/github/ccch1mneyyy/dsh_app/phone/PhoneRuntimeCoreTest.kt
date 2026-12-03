@@ -246,6 +246,58 @@ class PhoneRuntimeCoreTest {
     private fun tap(text: String, vararg extra: Pair<String, Any?>) = mapOf("do" to "tap", "on" to mapOf("text" to text)) + extra
     private fun steps(result: Map<*, *>) = (result["steps"] as List<*>).map { it as Map<*, *> }
 
+    @Test fun screenshotRefusalKeepsTreeReadAndOrdinaryPlanUsable() {
+        for (screen in PhoneScreen.entries) for (screenshotRefused in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.secureRead = screenshotRefused
+            val read = f.core.call(PhoneToolCatalog.SCREEN,
+                mapOf("background" to (screen == PhoneScreen.BACKGROUND), "image" to screenshotRefused))
+            assertTrue("$screen screenshotRefused=$screenshotRefused: ${read.text}", read.text.contains("继续"))
+            assertNull(read.image)
+            val result = f.run(tap("继续"))
+            assertEquals("$screen reads=${driver.reads} actions=${f.actions.size}", "done", result["outcome"])
+            assertEquals(1, f.actions.size)
+            assertTrue(checkNotNull(result["screen"] as? String).contains("继续"))
+        }
+    }
+
+    @Test fun passwordPageKeepsOrdinaryStepsAndChecksOnlyTheSelectedSecret() {
+        for (screen in PhoneScreen.entries) for (unlocked in listOf(false, true)) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(button("继续"), input(secret = true))
+            driver.secureRead = true
+            f.policies = f.policies.copy(unlocks = PhoneUnlocks(secretFields = unlocked))
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND)))
+            val ordinary = f.run(tap("继续"))
+            assertEquals("$screen unlocked=$unlocked reads=${driver.reads} actions=${f.actions.size}",
+                "done", ordinary["outcome"])
+            assertEquals(1, f.actions.size)
+            assertFalse(checkNotNull(ordinary["screen"] as? String).contains("old"))
+            val secret = f.run(tap("密码"))
+            assertEquals(if (unlocked) "done" else "sensitive", secret["outcome"])
+            assertEquals(if (unlocked) 2 else 1, f.actions.size)
+            if (!unlocked) assertTrue(checkNotNull(f.lastOutput).text.contains("交给用户") ||
+                checkNotNull(f.lastOutput).text.contains("handoff"))
+        }
+    }
+
+    @Test fun screenshotRefusalDoesNotDiscardReadableCollectedRows() {
+        for (screen in PhoneScreen.entries) Fixture().use { f ->
+            val driver = if (screen == PhoneScreen.MAIN) f.main else f.background
+            driver.nodes = listOf(UiNode(ref = 5, className = "androidx.recyclerview.widget.RecyclerView",
+                scrollable = true, bounds = bounds, children = listOf(button("条目"))))
+            driver.secureRead = true
+            driver.secureCollect = true
+            f.core.call(PhoneToolCatalog.SCREEN, mapOf("background" to (screen == PhoneScreen.BACKGROUND)))
+            val result = f.run(mapOf("do" to "collect", "on" to mapOf("role" to "列表"), "max_pages" to 1))
+            assertEquals("$screen reads=${driver.reads} collections=${driver.collectRequests.size}",
+                "done", result["outcome"])
+            assertEquals(1, driver.collectRequests.size)
+            assertTrue(checkNotNull(steps(result).single()["output"] as? String).contains("row one"))
+            assertTrue(f.actions.isEmpty())
+        }
+    }
+
 
     @Test fun sensitiveSingletonDistinguishesObservationFromAnAcknowledgedKey() {
         for (dispatchFirst in listOf(false, true)) Fixture().use { f ->
