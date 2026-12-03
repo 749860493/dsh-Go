@@ -18,17 +18,20 @@ class BackgroundCoordinateBoundsTest {
         for (request in invalid) {
             val state = BackgroundCoordinateImage()
             state.publishScope("b1", true, "owner", PhoneAppIdentity("example.app", 10123))
-            state.candidate("b1", receipt, mapOf(1 to VisualBounds(0, 0, 10, 10)), listOf(risk))
+            state.candidate("b1", receipt, mapOf(1 to VisualBounds(0, 0, 10, 10)), listOf(risk),
+                secretBounds = listOf(VisualBounds(35, 35, 40, 40)))
             state.accept("b1")
             assertNull(state.take("b1") { request.fits(it.width, it.height) })
             assertEquals(1, state.targetAt("b1", 1, 1))
             assertEquals(risk, state.sensitiveTargetAt("b1", 25, 25))
+            assertTrue(state.secretAlong("b1", 37, 37))
 
             val corrected = if (request.gesture == "swipe") request.copy(x2 = 47, y2 = 47)
                 else request.copy(x = 47, y = 47)
             assertSame(receipt, state.take("b1") { corrected.fits(it.width, it.height) })
             assertNull(state.targetAt("b1", 1, 1))
             assertNull(state.sensitiveTargetAt("b1", 25, 25))
+            assertFalse(state.secretAlong("b1", 37, 37))
             assertNull(state.take("b1"))
         }
     }
