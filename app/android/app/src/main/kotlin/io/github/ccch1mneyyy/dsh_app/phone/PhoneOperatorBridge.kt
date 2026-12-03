@@ -169,7 +169,16 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
             val plan = result.nativePlanResult.takeIf { name == PhoneToolCatalog.RUN }
             val restricted = plan?.outcome == PlanOutcome.DENIED || plan?.outcome == PlanOutcome.SENSITIVE ||
                 result.readRestricted(name)
-            if (!restricted) return false
+            if (!restricted) {
+                val row = plan?.steps?.singleOrNull()
+                // Keep the already public diagnostic even when a hard stop wins before step bookkeeping.
+                if (plan?.outcome == PlanOutcome.TIMEOUT && row?.step == 1 &&
+                    row.action in setOf("open", "key", "tap", "type", "scroll") &&
+                    result.nativeInterjections.isEmpty() && !userInterjected(result.text, plan)) {
+                    plan.message?.takeIf { it.isNotEmpty() }?.let { runNotice = it }
+                }
+                return false
+            }
             // The completed receipt still limits an unsent hard handoff when engine detachment wins the lock.
             screen.setLength(0)
             hasDeltas = false
@@ -462,7 +471,7 @@ internal class PhoneOperatorBridge(private val clock: () -> Long, private val tr
             digest()
         }
         private val screenHeader = Regex("""(?:\A|\n\n)(屏幕 (?:[sb]\d+ · |s\d+·))""") // l10n:keep native screen heading
-        private val deltaMarker = Regex("""(?m)^（(?:与 |只列变化：其余 \d+ 项与 )[sb]\d+ 相同，编号不变）$""") // l10n:keep native digest
+        private val deltaMarker = Regex("""(?m)^（(?:与 |(?:只列变化|变化摘要)：其余 \d+ 项与 )[sb]\d+ 相同，编号不变）$""") // l10n:keep native digest
         private val runActions = setOf("read", "open", "tap", "type", "scroll", "key", "wait", "collect")
         private val planReceiptTools = setOf(PhoneToolCatalog.RUN, PhoneToolCatalog.TAP, PhoneToolCatalog.TYPE,
             PhoneToolCatalog.SCROLL, PhoneToolCatalog.KEY)

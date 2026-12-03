@@ -1097,7 +1097,7 @@ class PhoneCore(
                     }
                     actions[actions.lastIndex] = LocalActionResult(target.label, dispatched.outcome, closed,
                         resolved = if (closed == true) PhoneSelector.bind(PlanSelector.Id(frame.snapshot.id, target.id),
-                            frame.snapshot.id, frame.formatted) else null,
+                            frame.snapshot.id, frame.formatted)?.publicLiteral() else null,
                         packageName = observed.value.targetPackage.takeIf { closed == true },
                         traceIndex = observed.value.traceIndex.takeIf { closed == true })
                     localCheckpoint(actions)
@@ -1242,13 +1242,15 @@ class PhoneCore(
                 val message = if (retainReceipt || mainOpenReceipt && stop?.outcome == PlanOutcome.STOPPED)
                     joinReceipts(listOfNotNull(out.text, stop?.message).filter { it.isNotEmpty() }.distinct())
                 else stop?.message ?: readRefused?.message ?: out.text
-                val initial = RuntimeDispatch(stop?.outcome ?: when {
+                val outcome = stop?.outcome ?: when {
                     readRefused != null -> PlanOutcome.DENIED
                     observed.candidates.isNotEmpty() -> PlanOutcome.AMBIGUOUS
                     sensitiveResult -> PlanOutcome.SENSITIVE
                     else -> runtimeOutcome(out)
-                }, actual, message, observed.waitMs, observed.waitedFor,
-                    if (action is PlanAction.Collect && readRefused == null && !sensitiveResult && !out.error) out.text else null,
+                }
+                val initial = RuntimeDispatch(outcome, actual, message, observed.waitMs, observed.waitedFor,
+                    if (action is PlanAction.Collect && readRefused == null && !sensitiveResult &&
+                        (!out.error || out.decision == "timeout" && outcome == PlanOutcome.TIMEOUT)) out.text else null,
                     candidates,
                     observed.waitEventCount, observed.treeNodeVisits,
                     targetSensitive = out.targetSensitive, inputLabel = out.inputLabel.takeIf { readRefused == null && inputReadable && !sensitiveResult },
