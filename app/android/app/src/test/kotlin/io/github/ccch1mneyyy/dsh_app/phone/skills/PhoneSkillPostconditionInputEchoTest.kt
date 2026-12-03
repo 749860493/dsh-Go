@@ -386,6 +386,59 @@ class PhoneSkillPostconditionInputEchoTest {
         laterInputMustStillRejectTheRestoredEcho(observed, PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepared))
     }
 
+    @Test fun anEmbeddedNormalizedDisplayStillActivatesSourcesForAnExplicitCondition() {
+        val observed = scenario()
+        val embedded = "Note: " + java.text.Normalizer.normalize(observed.display, java.text.Normalizer.Form.NFKC)
+            .lowercase() + " complete"
+        assertFalse(embedded.contains(observed.display))
+        val after = fromNodes("s2", listOf(
+            UiNode(text = "Saved: $value", bounds = Box(20, 740, 400, 800)),
+            UiNode(desc = embedded, bounds = Box(20, 840, 400, 900)),
+        ))
+        val required = PlanCondition.Exists(PlanSelector.Literal(desc = embedded))
+        assertEquals(ConditionCheck.Met, RuntimeConditions.check(required, after, null))
+        val sources = PhoneSkillClippedSources.observePostconditions(observed.result.steps.last().observedPostconditions, after)
+        val actual = observed.copy(plan = observed.plan.copy(steps = observed.plan.steps.dropLast(1) +
+            observed.plan.steps.last().copy(expect = required)), result = observed.result.copy(steps = observed.result.steps.dropLast(1) +
+            observed.result.steps.last().copy(satisfiedExpect = required, postconditionClippedSources = sources)))
+        assertEquals(PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL,
+            PhoneSkillScriptCompiler.prepareRun(actual.plan, actual.result).record.rejection)
+        assertEquals(PhoneSkillScriptCompiler.Result.Rejected(PhoneSkillScriptCompiler.Reason.PRIVATE_LITERAL),
+            PhoneSkillScriptCompiler.compile(trace(actual), listOf(PhoneSkillScriptCompiler.Run(actual.plan, actual.result))))
+    }
+
+    @Test fun identicalDisplaysStillCheckEveryDistinctActualSource() {
+        val observed = learnableScenario()
+        val entered = "x".repeat(52) + "y".repeat(348)
+        val before = frame("s1", false)
+        val after = fromNodes("s2", listOf(
+            UiNode(text = "Saved: $value", viewId = "$pkg:id/public", bounds = Box(20, 740, 400, 800)),
+            UiNode(text = "Saved: $entered", viewId = "$pkg:id/private", bounds = Box(20, 840, 400, 900)),
+        ))
+        assertEquals(1, after.formatted.elements.map { it.label }.distinct().size)
+        val action = observed.plan.steps.last().action as PlanAction.Tap
+        val candidates = PhoneSkillPostconditions.observe(action, action.on as PlanSelector.Literal, null, before, after)
+        assertEquals(2, candidates.filterIsInstance<PlanCondition.Exists>().size)
+        assertTrue(PlanCondition.Changed in candidates)
+        val sources = PhoneSkillClippedSources.observePostconditions(candidates, after)
+        assertEquals(2, sources.size)
+        val actual = observed.copy(plan = observed.plan.copy(steps = observed.plan.steps.map { step ->
+            val input = step.action as? PlanAction.Type
+            if (input == null) step else step.copy(action = input.copy(text = entered))
+        }), result = observed.result.copy(steps = observed.result.steps.dropLast(1) +
+            observed.result.steps.last().copy(observedPostconditions = candidates, postconditionClippedSources = sources)))
+        val prepared = PhoneSkillScriptCompiler.prepareRun(actual.plan, actual.result)
+        assertNull(prepared.record.rejection)
+        assertEquals(2, prepared.clippedSources.size)
+        val records = PhoneSkillScriptCompiler.appendPrepared(emptyList(), prepared)
+        val compiled = PhoneSkillScriptCompiler.compilePrepared(trace(actual), records.map { it.record })
+        assertTrue(compiled.toString(), compiled is PhoneSkillScriptCompiler.Result.Ready)
+        assertSafeObservedCondition((compiled as PhoneSkillScriptCompiler.Result.Ready).script, observed.display)
+        val direct = PhoneSkillScriptCompiler.compile(trace(actual), listOf(PhoneSkillScriptCompiler.Run(actual.plan, actual.result)))
+        assertTrue(direct.toString(), direct is PhoneSkillScriptCompiler.Result.Ready)
+        assertSafeObservedCondition((direct as PhoneSkillScriptCompiler.Result.Ready).script, observed.display)
+    }
+
     private fun safeFirstCandidateBeforeALongUnusedCandidate(): Scenario {
         val stable = listOf(
             UiNode(className = "android.widget.EditText", text = value, hint = "Query", editable = true,
