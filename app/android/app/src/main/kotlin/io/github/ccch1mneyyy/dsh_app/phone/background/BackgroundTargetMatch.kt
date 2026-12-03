@@ -3,6 +3,10 @@ package io.github.ccch1mneyyy.dsh_app.phone.background
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.Box
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.DispatchTargetMatch
 import io.github.ccch1mneyyy.dsh_app.phone.a11y.ElementKind
+import io.github.ccch1mneyyy.dsh_app.phone.ScreenSnapshot
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PhoneSelector
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.PlanSelector
+import io.github.ccch1mneyyy.dsh_app.phone.runtime.SelectorResolution
 
 /** Ordinary native element identities. These fields never grant screenshot coordinates. */
 internal object BackgroundTargetMatch {
@@ -70,5 +74,15 @@ internal object BackgroundTargetMatch {
         return if ((role == null || role == candidate.role) && (label == null || label == candidate.label) &&
             (viewId == null || viewId == candidate.viewId)) DispatchTargetMatch.Result.Found(candidate)
         else DispatchTargetMatch.Result.Missing
+    }
+
+    fun literal(selector: PlanSelector.Literal, facts: List<BackgroundRuntime.Fact>, packageName: String,
+                complete: Boolean, omitted: Int): DispatchTargetMatch.Result<Element> {
+        val frame = BackgroundRuntime.frame(ScreenSnapshot("b0", "", null, packageName), facts, complete, omitted, null, null)
+        return when (val selected = PhoneSelector.resolve(selector, frame.formatted)) {
+            is SelectorResolution.Found -> DispatchTargetMatch.Result.Found(facts[selected.element.id - 1].element)
+            is SelectorResolution.Ambiguous -> DispatchTargetMatch.Result.Ambiguous(selected.candidates.size)
+            SelectorResolution.NotFound -> DispatchTargetMatch.Result.Missing
+        }
     }
 }

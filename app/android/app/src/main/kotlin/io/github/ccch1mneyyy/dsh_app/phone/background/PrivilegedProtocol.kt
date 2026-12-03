@@ -51,6 +51,12 @@ object Proto {
     const val EXPECT_BOUNDS = "expectBounds"
     const val EXPECT_KIND = "expectKind"
     const val EXPECT_CHECKED = "expectChecked"
+    const val DISPATCH_SELECTOR = "dispatchSelector"
+    const val DISPATCH_TARGET_AUTHORIZATION = "dispatchTargetAuthorization"
+    /** The peer has selected this current target but has not dispatched any input. */
+    const val DISPATCH_TARGET_RECHECK = "dispatchTargetRecheck"
+    const val DISPATCH_TARGET_INDEX = "dispatchTargetIndex"
+    const val DISPATCH_TARGET_FACTS = "dispatchTargetFacts"
     const val TEXT = "text"
     const val SUBMIT = "submit"
 
@@ -220,6 +226,8 @@ object Proto {
 /** Stable reason codes → one short Chinese sentence for the model (after Phase's set). */
 object Reasons {
     fun of(code: String?, detail: String?, textAccepted: Boolean = false, actionAttempted: Boolean? = null): String {
+        // Only this native matching failure supplies a complete, already masked sentence.
+        if (code == "targetMatchRefused" && !textAccepted && actionAttempted == false && detail != null) return detail
         if (textAccepted) {
             // l10n:keep agent input receipt
             if (code == "treeCleanupPending") return "输入框已接受文字请求，但树连接清理未确认。请先结束任务或重试清理，不要自动重复输入或提交。"
@@ -301,6 +309,10 @@ object Reasons {
         "frameNotReady" -> "画面尚未就绪；稍后仅重新读屏，不要重放刚才动作"
         // l10n:keep privileged protocol
         "staleSnapshot" -> "后台屏快照已过期，请重新观察后再操作"
+        // l10n:keep native target receipt
+        "targetMatchRefused" -> "目标已改变，这次没有执行；看新屏幕再选。"
+        // l10n:keep native target receipt
+        "dispatchTargetRecheck" -> "当前目标需要重新核对原有授权，这次尚未执行。"
         // l10n:keep privileged protocol
         "elementMissing" -> "该元素已不在后台屏当前界面上"
         // l10n:keep privileged protocol

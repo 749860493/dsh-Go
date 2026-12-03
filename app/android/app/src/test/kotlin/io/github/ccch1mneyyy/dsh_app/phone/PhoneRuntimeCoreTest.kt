@@ -4,6 +4,13 @@ import io.github.ccch1mneyyy.dsh_app.phone.a11y.*
 import io.github.ccch1mneyyy.dsh_app.phone.benchmark.ModelStep
 import io.github.ccch1mneyyy.dsh_app.phone.benchmark.ScriptedPhoneModel
 import io.github.ccch1mneyyy.dsh_app.phone.runtime.*
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundDispatchObservation
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundDispatchTarget
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundRuntime
+import io.github.ccch1mneyyy.dsh_app.phone.background.BackgroundTree
+import io.github.ccch1mneyyy.dsh_app.phone.background.Element as BackgroundElement
+import io.github.ccch1mneyyy.dsh_app.phone.background.Region as BackgroundRegion
+import io.github.ccch1mneyyy.dsh_app.phone.background.Proto
 import io.github.ccch1mneyyy.dsh_app.phone.skills.PhoneSkillScriptCompiler
 import java.time.ZoneId
 import java.util.concurrent.CountDownLatch
@@ -75,6 +82,7 @@ class PhoneRuntimeCoreTest {
             var actionReceipt: ActionResult? = null
             var dispatchCapture: (() -> RuntimeFrame?)? = null
             var reportDispatchObservation = true
+            var afterAcknowledgement: ((RuntimeWait?) -> Unit)? = null
             var localOcr: LocalOcrVisual.Output? = null
             var nativeVisualScope: VisualScope? = null
             var digestActionScreens = false
@@ -159,6 +167,7 @@ class PhoneRuntimeCoreTest {
                 waiting.current()?.request?.onBeforeDispatch?.let { it(runtimeBaseline()) }
                 actions += action
                 time.addAndGet(5)
+                afterAcknowledgement?.invoke(waiting.current()?.request)
                 afterAction(action)
                 actionReceipt?.let { return it }
                 val captured = publish()
@@ -1158,6 +1167,61 @@ class PhoneRuntimeCoreTest {
             assertFalse(out.text.contains("actual_native_name"))
             assertEquals(2, driver.reads)
             assertEquals(1, f.actions.size)
+        }
+    }
+
+    @Test fun aBackgroundAcknowledgementKeepsTheNativeInputNameInsteadOfTheDisplayedValue() {
+        Fixture().use { f ->
+            val driver = f.background
+            driver.nodes = listOf(input(text = "already entered"))
+            driver.resolvedTarget = { it.copy(inputLabel = "previous native name") }
+            driver.reportDispatchObservation = false
+            val viewId = "sample.app:id/query"
+            val name = BackgroundTree.inputLabel(null, "Actual field", "already entered", false, viewId)
+            val element = BackgroundElement(1, "输入框", BackgroundTree.label("already entered", name.orEmpty(), true, false, false),
+                BackgroundRegion.MIDDLE, packageName = "sample.app", isEditable = true, viewId = viewId, inputLabel = name)
+            val snapshot = ScreenSnapshot("b1:dispatch", BackgroundTree.render("b1:dispatch", "Sample", true, true,
+                listOf(element), background = true, poorTree = false), "Sample", "sample.app")
+            val frame = BackgroundRuntime.frame(snapshot, listOf(BackgroundRuntime.Fact(element, false, false, true)),
+                complete = true, hidden = 0, portrait = true, keyboardUp = true)
+            assertEquals("already entered", frame.formatted.element(1)!!.label)
+            assertEquals("Actual field", element.inputLabel)
+            val packet = mapOf<String, Any?>(
+                Proto.DISPATCH_OBSERVATION_VERSION to 1, Proto.TARGET_IDENTITY_VERSION to 1,
+                Proto.PKG to "sample.app", Proto.TARGET_UID to 10123,
+                Proto.TREE_COMPLETE to true, Proto.POOR to false, Proto.DISPATCH_HAS_SECRETS to false,
+                Proto.ELEMENT_OVERFLOW to 0, Proto.COUNT to 1, Proto.SECURE to false,
+                Proto.DISPATCH_READ_PACKAGES to arrayOf("sample.app"),
+                Proto.A_ROLE to arrayOf(element.role), Proto.A_LABEL to arrayOf(element.label),
+                Proto.A_STATES to arrayOf(""), Proto.A_VIEW_ID to arrayOf(element.viewId),
+                Proto.A_INPUT_LABEL to arrayOf(element.inputLabel),
+                Proto.A_FLAGS to intArrayOf(Proto.FLAG_EDITABLE or Proto.FLAG_FOCUSED),
+                Proto.A_REGION to intArrayOf(1), Proto.A_INDENT to intArrayOf(0), Proto.A_BOUNDS to IntArray(4))
+            val identity = PhoneAppIdentity("sample.app", 10123)
+            assertTrue(BackgroundDispatchObservation.valid(identity, packet::get))
+            val actual = TargetInfo("b1", element.id, element.role, element.label, element.packageName, "Sample",
+                element.isPassword, element.isSecretField, element.isEditable, element.viewId, element.inputLabel)
+            val received = checkNotNull(BackgroundDispatchTarget.target(BackgroundDispatchTarget.target(actual)))
+            var callbacks = 0
+            driver.afterAcknowledgement = { wait ->
+                assertEquals(1, f.actions.size)
+                val reads = driver.reads
+                val prompts = f.prompts.size
+                wait?.onDispatchTargetObserved?.invoke(received)
+                BackgroundDispatchObservation.accept(wait, identity, true, { packet }, { data, key -> data[key] }, { frame })
+                assertEquals(reads, driver.reads)
+                assertEquals(prompts, f.prompts.size)
+                callbacks++
+            }
+            val out = f.core.call(PhoneToolCatalog.RUN, mapOf("screen" to "background", "steps" to listOf(
+                mapOf("do" to "type", "on" to mapOf("view_id" to viewId), "text" to "replacement"))))
+            assertEquals(out.text, PlanOutcome.DONE, out.nativePlanResult!!.outcome)
+            assertEquals("Actual field", out.nativePlanResult!!.steps.single().inputLabel)
+            assertFalse(out.text, "Actual field" in out.text)
+            assertEquals(1, callbacks)
+            assertEquals(2, driver.reads)
+            assertEquals(1, f.actions.size)
+            assertEquals(1, f.prompts.size)
         }
     }
 
