@@ -523,6 +523,7 @@ internal object PhoneSkillScriptCompiler {
         return (plain.map(::privateValue) + plain.flatMap { input ->
             val encoded = URLEncoder.encode(input, Charsets.UTF_8.name())
             if (encoded == input) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
+                .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP)) }
                 .map(::privateValue)
         }).distinct()
     }
@@ -660,6 +661,7 @@ internal object PhoneSkillScriptCompiler {
         val encodedText = privateText.flatMap { value ->
             val encoded = URLEncoder.encode(value, Charsets.UTF_8.name())
             if (encoded == value) emptyList() else listOf(encoded, encoded.replace("+", "%20"))
+                .flatMap { listOf(it, ScreenFormat.clip(it, ScreenFormat.LABEL_CAP), ScreenFormat.clip(it, ScreenFormat.FULL_CAP)) }
         }.distinct()
         val privateMatches = (privateText + encodedText).map(::fold).distinct()
         val clippedSources = rows.flatMap { it.result.clippedSources }
