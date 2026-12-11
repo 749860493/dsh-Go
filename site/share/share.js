@@ -283,7 +283,8 @@
     if (typeof v !== 'string') return null;
     var t = v.replace(/\s+/g, ' ').trim();
     if (!t) return null;
-    return t.length <= max ? t : t.slice(0, max - 1) + '…';
+    var chars = Array.from(t);
+    return chars.length <= max ? t : chars.slice(0, max - 1).join('') + '…';
   }
 
   function sourceText(p) {
@@ -435,7 +436,13 @@
     if (appLink) { openBtn.href = appLink; openBtn.hidden = false; }
     if (typeof navigator !== 'undefined' && /MicroMessenger/i.test(navigator.userAgent || '')) note(tr('wechatHint'));
 
-    if (typeof DecompressionStream === 'undefined' || !window.crypto || !crypto.subtle) {
+    var canReadCode = typeof DecompressionStream !== 'undefined' && window.crypto && crypto.subtle;
+    if (canReadCode) {
+      // Older browsers expose the API but only support gzip and deflate.
+      try { new DecompressionStream('deflate-raw'); }
+      catch (_) { canReadCode = false; }
+    }
+    if (!canReadCode) {
       // Can't read it here; the app can.
       text($('title'), tr('shareTitle'));
       text($('sub'), tr('viewInApp'));
