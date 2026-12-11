@@ -172,7 +172,7 @@
   var FORMAT_VERSION = 1;
   var MAX_BODY = 1024 * 1024;
 
-  var LABELS = {
+  var LABELS = Object.assign(Object.create(null), {
     'agent-default-model': tr('defaultModel'),
     'agent-preset-registry': tr('defaultPreset'),
     'agent-loop': tr('agent'),
@@ -192,7 +192,7 @@
     'ui-theme': tr('webAppearance'),
     'ui-chat': tr('webChat'),
     'ui-conversation': tr('webInput')
-  };
+  });
 
   function $(id) { return document.getElementById(id); }
 
@@ -262,7 +262,7 @@
       headers: { Accept: 'application/vnd.github+json' },
       referrerPolicy: 'no-referrer',
       credentials: 'omit'
-    });
+    }).catch(function () { throw new Error('gist'); });
     if (!res.ok) throw new Error('gist');
     var gist = await res.json();
     var files = gist && gist.files ? Object.values(gist.files) : [];
