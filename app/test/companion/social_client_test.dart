@@ -199,6 +199,30 @@ void main() {
     });
   }
 
+  test('only the sending quota holds back later letters, not one full mailbox', () async {
+    for (final (code, cooling) in [('mailbox_full', false), ('rate_limited', true)]) {
+      final api = client((_) async => http.Response(jsonEncode({'error': code}), 429, headers: {'retry-after': '300'}));
+      await expectLater(api.postMail(self.fishId, Uint8List(1)), throwsA(isA<SocialClientException>()));
+      expect(api.mailCoolingDown, cooling, reason: code);
+    }
+  });
+
+  for (final value in ['invalid', '-1', '9223372036854775807', '8640000000001', '9999999999999999999999999999']) {
+    test('an unusable Retry-After value $value preserves the mail HTTP error', () async {
+      final api = client(
+        (_) async => http.Response('{"error":"rate_limited"}', 429, headers: {'retry-after': value}),
+      );
+      await expectLater(
+        api.postMail(self.fishId, Uint8List(1)),
+        throwsA(
+          isA<SocialClientException>()
+              .having((error) => error.code, 'code', 'rate_limited')
+              .having((error) => error.failure, 'failure', SocialFailure.rateLimited),
+        ),
+      );
+    });
+  }
+
   test('maps Worker and network failures while retaining the Worker error code', () async {
     for (final (status, code, failure) in [
       (413, 'mailbox_full', SocialFailure.rateLimited),
