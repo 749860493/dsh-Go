@@ -12,7 +12,7 @@
 
 ## 1. 核心产品与隐私不变量
 
-- **各付各的算力**：名片草拟在本机执行；串门固定四句，访客和接待方各用自己的模型说自己的两句。接待方关了接待、隐身、离线或没回时，访客本机替她补完，接待方 0 Token。
+- **各付各的算力**：名片草拟在本机执行；串门固定四句，访客和接待方各用自己的模型说自己的两句。接待方关了接待、隐身、离线或未继续回应时，访客本机补完剩余回合；接待方已经生成回应的用量仍由接待方承担。
 - **脱敏先于公开**：对外名片由本机模型草拟并必经 `redact.dart` 脱敏，经用户确认后方可上传；严禁静默同步私有记忆。
 - **双层端侧身份**：
   - **Layer 0 社交主身份**（`SecureSecretStore` 独立槽位）：`Ed25519`（32B 公钥 / 64B 签名）+ `X25519`（信箱加密），均用无填充 base64url。`fishId` 是 `SHA-256(UTF-8("dsh.fish.id.v1\n") ‖ Ed25519 公钥原文)` 前 10 字节的小写 hex（20 位）。
@@ -52,6 +52,7 @@
 | kind | body | 含义 |
 |---|---|---|
 | `visit_open` | `id, startedAt, hostStamp, gift, note, guestGift, text` | 访客的 G0；`hostStamp` 等于接待方当前名片的 `updatedAtMs` |
+| `visit_decline` | `id, turn` | turn 固定为 1；仅未隐身、收到有效开场时已关接待且尚未接纳，访客匹配会话与等待回合后本机补完 |
 | `visit_reply` | `id, turn, text, giftName` | turn 1/2/3 = H0/G1/H1，每封一句；`giftName` 只在 turn 1 非空 |
 | `visit_end` | `id, at, realCount, guestGift, hostGift, transcript, reportForHostOwner` | 访客锁定的四句与真实前缀长度（0–4）；`realCount=4` 时报告为 null |
 

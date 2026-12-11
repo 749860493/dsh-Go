@@ -36,6 +36,8 @@ SocialModel socialModel(Ref ref) {
     if (!transport.configured) throw const SocialException(SocialFailure.noModel);
     int? status;
     String? rejection;
+    ({Map<String, Object?> tokens, bool partial})? pendingUsage;
+    var definitelyNotSent = false;
     try {
       // A Host keeps request IDs across app launches, even when the wall clock repeats.
       final random = Random.secure();
@@ -56,9 +58,20 @@ SocialModel socialModel(Ref ref) {
           status = receipt.httpStatus;
           rejection = receipt.initialProviderRejection;
           if (ref.mounted) {
-            ref
-                .read(usageStatsProvider.notifier)
-                .tokenUsage(UsageTokenSource.companion, receipt.telemetry, partial: !receipt.complete);
+            var telemetry = receipt.telemetry;
+            if (raw['runtime_normalized_usage'] case [..., final Map<String, Object?> last]) {
+              // These events are cumulative snapshots, not separate calls.
+              final reported = last['reported'];
+              telemetry = reported is Map<String, Object?>
+                  ? reported
+                  : {
+                      // A legacy adapter's default zero does not prove a reported zero.
+                      for (final key in ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'])
+                        if (last[key] case final value? when value != 0) key: value,
+                    };
+            }
+            // A Host settles its receipt before its error can prove no model request was sent.
+            pendingUsage = (tokens: telemetry, partial: !receipt.complete);
           }
         },
       );
@@ -71,12 +84,20 @@ SocialModel socialModel(Ref ref) {
       // Her Host route changed mid-request (a reconnect): nothing to retry on its own.
       throw const SocialException(SocialFailure.offline);
     } on CompanionAuxiliaryError catch (error) {
+      definitelyNotSent = error.notSent;
       status ??= error.httpStatus;
       if (const {'companion/auxiliary-busy', 'RATE_LIMIT'}.contains(error.code) || status == 429 || rejection != null) {
         throw const SocialException(SocialFailure.rateLimited);
       }
       if (status == 413 || error.code == 'request-limit') throw const SocialReplyUnavailable();
       throw SocialException(error.configuration ? SocialFailure.noModel : SocialFailure.offline);
+    } finally {
+      final usage = pendingUsage;
+      if (usage != null && !definitelyNotSent && ref.mounted) {
+        ref
+            .read(usageStatsProvider.notifier)
+            .tokenUsage(UsageTokenSource.companion, usage.tokens, partial: usage.partial);
+      }
     }
   };
 }
