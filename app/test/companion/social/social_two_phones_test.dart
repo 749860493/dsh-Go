@@ -547,6 +547,23 @@ const _memorySupportPath = '/dsh-social-memory-test';
 const _memoryProviderPath = '$_memorySupportPath/companion';
 const _memorySourceKey = 'installed:social-visit';
 
+class _InterruptedVisitStore extends SocialStore {
+  _InterruptedVisitStore(super.db);
+  Object? interruptAfterStart;
+
+  @override
+  bool startVisit(SocialVisit value, {Uint8List? frame}) {
+    final started = super.startVisit(value, frame: frame);
+    final interruption = interruptAfterStart;
+    if (started && interruption != null) {
+      interruptAfterStart = null;
+      // The SQLite admission committed, but the caller cannot make another write.
+      throw interruption;
+    }
+    return started;
+  }
+}
+
 class _FinishStore extends SocialStore {
   _FinishStore(super.db);
   final failedWrite = Completer<int>();
@@ -1417,6 +1434,122 @@ void main() {
     await sending.container.read(socialClientProvider).postMail(receiving.id, frame);
     return frame;
   }
+
+  test('saved lone surrogates do not prevent reopening the porch and its journal', () async {
+    await pair();
+    const oldText = '旧文字\uD800';
+    final store = await phoneStore(guest);
+    final identity = await guest.container.read(socialIdentityProvider.future);
+    final saved = await guest.codec.sign(
+      guest.state.card!.copyWith(greetingLine: oldText),
+      identity,
+      updatedAtMs: worker.now.millisecondsSinceEpoch + 1,
+    );
+    store.savePublished(saved.card, saved.json);
+    final hostWire = (await host.codec.verify((await phoneStore(host)).ownWire!)).canonical;
+    final visitId = encodeSocialBase64(Uint8List(16));
+    expect(
+      store.startVisit(
+        SocialVisit(
+          id: visitId,
+          localKey: visitId,
+          selfRole: VisitSpeaker.guest,
+          guest: saved.card,
+          host: host.state.card!,
+          guestWire: saved.canonical,
+          hostWire: hostWire,
+          rosterGeneration: store.rosterGeneration,
+          admittedAt: worker.now,
+          startedAt: worker.now,
+          deadline: worker.now.add(const Duration(hours: 24)),
+          finishedAt: worker.now,
+          gift: VisitGift.none,
+          prefix: [
+            const VisitLine(VisitSpeaker.guest, oldText),
+            const VisitLine(VisitSpeaker.host, '坐一会吧。'),
+            const VisitLine(VisitSpeaker.guest, '谢谢你。'),
+            const VisitLine(VisitSpeaker.host, '下次见。'),
+          ],
+          phase: SocialVisitPhase.done,
+          realCount: 4,
+          report: oldText,
+        ),
+      ),
+      isTrue,
+    );
+    expect(
+      store.receivePostcard(
+        VisitPostcard(
+          id: 'saved-journal',
+          kind: PostcardKind.received,
+          guest: host.state.card!,
+          host: saved.card,
+          at: worker.now,
+          report: '旧报告\uDC00',
+          guestGift: '',
+          hostGift: '',
+          transcript: [const VisitLine(VisitSpeaker.guest, oldText)],
+        ),
+      ),
+      isTrue,
+    );
+
+    guest.restart();
+    await guest.actions.sync();
+    expect(guest.state.ready, isTrue);
+    expect(guest.state.card!.greetingLine, oldText);
+    expect(guest.state.postcards.single.report, '旧报告\uDC00');
+    expect(guest.state.postcards.single.transcript.single.text, oldText);
+    final restored = (await phoneStore(guest)).visit(visitId)!;
+    expect(restored.report, oldText);
+    expect(restored.prefix.first.text, oldText);
+    expect((await guest.codec.verify(jsonDecode(restored.guestWire))).canonical, saved.canonical);
+    expect(await guest.actions.createInvite(), isNotNull);
+  });
+
+  test('new malformed text is discarded without blocking good mail in the same batch', () async {
+    await pair();
+    final identity = await guest.container.read(socialIdentityProvider.future);
+    final original = guest.state.card!;
+    final badCard = await guest.codec.sign(
+      original.copyWith(greetingLine: '新名片\uD800'),
+      identity,
+      updatedAtMs: worker.now.millisecondsSinceEpoch + 1,
+    );
+    final to = await host.codec.verify((await phoneStore(host)).ownWire!);
+    await guest.container.read(socialClientProvider).postMail(
+      host.id,
+      sealSocialMail(
+        self: identity,
+        from: badCard,
+        to: to,
+        kind: 'card',
+        at: worker.now.millisecondsSinceEpoch,
+        body: const {},
+      ),
+    );
+    for (final (id, text) in [('bad-report', '新报告\uDC00'), ('good-report', '客人留下了茶。')]) {
+      await injectDialogueFrame('postcard', {
+        'id': id,
+        'at': worker.now.millisecondsSinceEpoch,
+        'reportForHostOwner': text,
+        'guestGift': '茶',
+        'hostGift': '',
+        'transcript': [
+          {'speaker': 'guest', 'text': '我带来了茶。'},
+        ],
+      });
+    }
+
+    expect(worker.mail[host.id], hasLength(3));
+    await host.actions.sync();
+    expect(worker.mail[host.id], isEmpty);
+    expect(host.state.neighbors.single.card.greetingLine, original.greetingLine);
+    expect(host.state.postcards.single.report, '客人留下了茶。');
+    expect((await phoneStore(host)).hasVisitReceipt('received.${guest.id}.bad-report'), isFalse);
+    await host.actions.sync();
+    expect(host.state.postcards, hasLength(1));
+  });
 
   test('asynchronous neighbors each speak twice and remember one matching visit', () async {
     final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
@@ -2485,6 +2618,117 @@ void main() {
     expect(guestRunner.calls, ['reply:0', 'reply:2']);
     expect(guest.state.outing!.waitingForReply, isTrue);
     expect(worker.mail[guest.id], isEmpty);
+  });
+
+  test('a missing host card stays in fallback after admission is interrupted', () async {
+    const watchdog = Duration(seconds: 10);
+    late _InterruptedVisitStore store;
+    final phone = _Phone(
+      worker,
+      '出门的小鱼',
+      openStore: (path) => store = _InterruptedVisitStore(sqlite3.open('$path/social.sqlite')),
+    );
+    addTearDown(phone.dispose);
+    final guestRunner = _DialogueRunner(VisitSpeaker.guest);
+    final hostRunner = _DialogueRunner(VisitSpeaker.host);
+    phone.visitModel = guestRunner;
+    host.visitModel = hostRunner;
+    host.restart();
+    await phone.publish();
+    await host.actions.sync();
+    final invite = (await host.actions.createInvite())!;
+    await phone.actions.acceptInvite(invite.link.toString());
+    await host.actions.sync();
+    await phone.actions.sync();
+    await host.actions.sync();
+    await host.actions.setHidden(true);
+    await pumpEventQueue();
+
+    final guestId = phone.id;
+    final hostId = host.id;
+    expect(phone.state.neighbors.single.card.fishId, hostId);
+    expect(worker.cards.containsKey(hostId), isFalse);
+    expect(worker.mail[hostId], isEmpty);
+    final posts = worker.mailPosts[hostId] ?? 0;
+    var cardReads = 0;
+    worker.beforeRequest = (request) async {
+      if (request.method == 'GET' && request.url.path == '/api/fish/v1/$hostId/card') cardReads++;
+    };
+    addTearDown(() => worker.beforeRequest = null);
+
+    final interruption = StateError('Stopped after the visit admission committed.');
+    store.interruptAfterStart = interruption;
+    await expectLater(
+      phone.actions.sendVisit(hostId, gift: VisitGift.tea),
+      throwsA(same(interruption)),
+    );
+    final admitted = store.pendingVisits().single;
+    expect(admitted.prefix, isEmpty);
+    expect(admitted.realCount, 0);
+    expect(store.pendingMail(), isEmpty);
+    expect(guestRunner.calls, isEmpty);
+    expect(hostRunner.calls, isEmpty);
+    expect(worker.mailPosts[hostId] ?? 0, posts);
+    expect(cardReads, 1);
+
+    final firstStep = Completer<String>();
+    guestRunner.beforeStep = (step) async {
+      if (!firstStep.isCompleted) firstStep.complete(step);
+    };
+    addTearDown(() => guestRunner.beforeStep = null);
+    // Reopen the actual committed database with the same identity, without
+    // another card lookup or a clock advance that could conceal lost fallback.
+    phone.restart();
+    await phone.actions.sync();
+    expect(await firstStep.future.timeout(watchdog), 'complete:0');
+    await worker.untilMailPosts(hostId, posts + 2);
+    await phone.actions.sync();
+
+    final completed = store.visit(admitted.localKey)!;
+    final sent = phone.state.postcards.single;
+    expect(completed.phase, SocialVisitPhase.done);
+    expect(completed.realCount, 0);
+    expect(completed.admittedAt, admitted.admittedAt);
+    expect(sent.id, admitted.id);
+    expect(phone.state.homecoming?.id, admitted.id);
+    expect(phone.state.outing, isNull);
+    expect(sent.transcript.map((line) => line.text), [
+      for (var i = 0; i < 4; i++) '补完的第 $i 句话。',
+    ]);
+    expect(guestRunner.calls, ['complete:0', 'summary']);
+    expect(guestRunner.oldRunCalls, 0);
+    expect(cardReads, 1);
+    expect(store.pendingVisits(), isEmpty);
+    expect(store.pendingMail(), isEmpty);
+
+    final identity = await SocialIdentity.load(host.identity);
+    final delivered = <SocialMail>[];
+    for (final frame in worker.mail[hostId]!) {
+      final mail = await openSocialMail(
+        identity,
+        base64Url.decode(base64Url.normalize(frame['body']! as String)),
+      );
+      delivered.add(mail);
+    }
+    expect(delivered.map((mail) => mail.kind), ['visit_end', 'postcard']);
+    expect(delivered.first.body['realCount'], 0);
+    for (final mail in delivered) {
+      expect(mail.from.card.fishId, guestId);
+      expect(mail.body['id'], admitted.id);
+      expect(mail.body['transcript'], [
+        for (final line in sent.transcript) {'speaker': line.speaker.name, 'text': line.text},
+      ]);
+    }
+
+    await host.actions.sync();
+    expect(
+      host.state.postcards.single.transcript.map((line) => line.text),
+      sent.transcript.map((line) => line.text),
+    );
+    expect(hostRunner.calls, isEmpty);
+    expect(hostRunner.oldRunCalls, 0);
+    expect((await phoneStore(host)).pendingVisits(), isEmpty);
+    expect(worker.mail[hostId], isEmpty);
   });
 
   test('a host opening after fallback keeps the guest report without another model call', () async {
