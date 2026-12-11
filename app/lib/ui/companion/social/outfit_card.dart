@@ -2,9 +2,11 @@
 // calling card. The porch shows it for confirming a draft, the neighbor sheet
 // shows a neighbor's. Tapping a line of one's own opens a one-field editor.
 
+import 'package:dsh_client/companion.dart' show companionGraphemePrefix;
 import 'package:flutter/material.dart';
 
 import '../../../companion/social/social_models.dart';
+import '../../../companion/social/social_public_text.dart';
 import '../../../l10n/l10n.dart';
 import '../../common/app_sheet.dart';
 import '../../common/pressable.dart';
@@ -104,25 +106,57 @@ class OutfitCard extends StatelessWidget {
               OutfitField.persona,
               Text(card.publicPersona, style: theme.textTheme.bodyLarge?.copyWith(height: 1.6, letterSpacing: 0.1)),
             ),
-          if (!drafting && card.tags.isNotEmpty) ...[
+          if (!drafting && (card.tags.isNotEmpty || onEdit != null)) ...[
             const SizedBox(height: 14),
             field(
               OutfitField.tags,
-              Wrap(spacing: 6, runSpacing: 6, children: [for (final tag in card.tags) _Tag(tag)]),
+              Wrap(
+                spacing: 6,
+                runSpacing: 6,
+                children: [
+                  if (card.tags.isEmpty) _AddField(l10n.porchEditTags),
+                  for (final tag in card.tags) _Tag(tag),
+                ],
+              ),
             ),
           ],
-          if (!drafting && card.greetingLine.isNotEmpty) ...[
+          if (!drafting && (card.greetingLine.isNotEmpty || onEdit != null)) ...[
             const SizedBox(height: 18),
             const DashedRule(),
             const SizedBox(height: 14),
             field(
               OutfitField.greeting,
-              Text(
-                '“${card.greetingLine}”',
-                style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant, height: 1.5),
-              ),
+              card.greetingLine.isEmpty
+                  ? _AddField(l10n.porchEditGreeting)
+                  : Text(
+                      '“${card.greetingLine}”',
+                      style: theme.textTheme.bodyMedium?.copyWith(color: scheme.onSurfaceVariant, height: 1.5),
+                    ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+}
+
+/// An empty line of her own card: a faint way in, not something on the card.
+class _AddField extends StatelessWidget {
+  const _AddField(this.label);
+
+  final String label;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = DshColors.of(context).textTertiary;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(AppIcons.add, size: 14, color: color),
+          const SizedBox(width: 4),
+          Text(label, style: Theme.of(context).textTheme.labelMedium?.copyWith(color: color)),
         ],
       ),
     );
@@ -193,7 +227,14 @@ class _FieldEditorState extends State<_FieldEditor> {
       OutfitField.ownerAlias => card.copyWith(ownerAlias: value),
       OutfitField.persona => card.copyWith(publicPersona: value),
       OutfitField.tags => card.copyWith(
-        tags: value.split(RegExp(r'[\s,，、]+')).where((t) => t.isNotEmpty).take(3).toList(),
+        tags: value
+            .split(RegExp(r'[\s,，、]+'))
+            // A clipped address or number no longer looks private: only public
+            // tags are clipped, the rest go whole to the publish check.
+            .map((tag) => socialPublicText(tag) == tag ? companionGraphemePrefix(tag, 12) : tag)
+            .where((t) => t.isNotEmpty)
+            .take(3)
+            .toList(),
       ),
       OutfitField.greeting => card.copyWith(greetingLine: value),
     });
