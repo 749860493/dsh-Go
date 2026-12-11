@@ -113,8 +113,12 @@ class _PorchPageState extends ConsumerState<PorchPage> {
     // The card already out is updated at once, on top of an edit still going out.
     final edited = edit(_publishing ?? state.card ?? card);
     setState(() => _publishing = edited);
-    await runPorchAction(context, () => ref.read(companionSocialProvider.notifier).publishCard(edited));
-    if (mounted && identical(_publishing, edited)) setState(() => _publishing = null);
+    final sent = await runPorchAction(context, () async {
+      await ref.read(companionSocialProvider.notifier).publishCard(edited);
+      return true;
+    });
+    // A failed send keeps the edit on screen, so the next try carries it.
+    if (sent == true && mounted && identical(_publishing, edited)) setState(() => _publishing = null);
   }
 
   void _openPostcard(VisitPostcard postcard) => unawaited(
@@ -173,7 +177,11 @@ class _PorchPageState extends ConsumerState<PorchPage> {
           drafting: state.drafting,
           base: base,
           onRedraft: () => porchAction(context, social.draftCard),
-          onWear: (card) => porchAction(context, () => social.publishCard(card)),
+          onWear: (card) {
+            // A new outfit replaces an edit that never went out.
+            setState(() => _publishing = null);
+            porchAction(context, () => social.publishCard(card));
+          },
           onEdit: (card, field) => unawaited(_edit(card, field)),
           onShowCode: () => unawaited(showPairSheet(context)),
         ),
