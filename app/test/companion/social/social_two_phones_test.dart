@@ -2007,6 +2007,114 @@ void main() {
     expect((await phoneStore(host)).pendingVisits(), isEmpty);
   });
 
+  test('the host daily cap admits one neighbor and sends the next visitor home to finish locally', () async {
+    final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
+    final otherRunner = _DialogueRunner(VisitSpeaker.guest);
+    final otherMemory = _VisitMemory('other-guest-scope');
+    final other = _Phone(worker, '小螺')
+      ..visitModel = otherRunner
+      ..visitMemory = otherMemory;
+    addTearDown(other.dispose);
+    other.restart();
+    await other.publish();
+    final invite = (await host.actions.createInvite())!;
+    await other.actions.acceptInvite(invite.link.toString());
+    await host.actions.sync();
+    await other.actions.sync();
+    await host.actions.sync();
+    expect(other.id, isNot(guest.id));
+    expect(other.state.neighbors.single.card.fishId, host.id);
+    expect(host.state.neighbors.map((neighbor) => neighbor.card.fishId), unorderedEquals([guest.id, other.id]));
+    expect(other.state.pendingPairs, isEmpty);
+
+    for (final phone in [guest, host, other]) {
+      final room = phone.container.listen(companionSocialProvider, (_, _) {});
+      addTearDown(room.close);
+      await phone.actions.sync();
+    }
+    expect(host.state.hostDailyCap, 5);
+    await host.actions.setHostDailyCap(1);
+    expect(host.state.hostDailyCap, 1);
+    expect(host.state.receiveGuests, isTrue);
+    expect(host.state.hidden, isFalse);
+    final sameDay = worker.now;
+    final hostStore = await phoneStore(host);
+
+    await openDialogue();
+    final firstId = guest.state.outing!.visitId!;
+    // Finish the opening's send before a later POST can satisfy a reply barrier.
+    await guest.actions.sync();
+    for (final (sender, receiver) in [(host, guest), (guest, host), (host, guest), (guest, host)]) {
+      await syncReply(sender, receiver);
+      await sender.actions.sync();
+    }
+    await guestMemory.written.future.timeout(const Duration(seconds: 10));
+    await host.actions.sync();
+    await hostMemory.written.future.timeout(const Duration(seconds: 10));
+    final first = (await phoneStore(guest)).visit(firstId)!;
+    final admitted = hostStore.visit('received.${guest.id}.$firstId')!;
+    expect((first.phase, first.realCount), (SocialVisitPhase.done, 4));
+    expect((admitted.phase, admitted.selfRole, admitted.realCount), (SocialVisitPhase.done, VisitSpeaker.host, 4));
+    expect(admitted.admittedAt, sameDay);
+    expect(guest.state.homecoming?.id, firstId);
+    for (final postcard in [guest.state.postcards.single, host.state.postcards.single]) {
+      expect(
+        postcard.transcript.map((line) => (line.speaker, line.text)),
+        _dialogueLines.map((line) => (line.speaker, line.text)),
+      );
+    }
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
+    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+    expect(hostMemory.captures, 1);
+    expect(hostMemory.rememberCalls, 1);
+    expect(worker.mail[guest.id], isEmpty);
+    expect(worker.mail[host.id], isEmpty);
+
+    final openingPosts = (worker.mailPosts[host.id] ?? 0) + 1;
+    await other.actions.sendVisit(host.id, gift: VisitGift.tea);
+    await worker.untilMailPosts(host.id, openingPosts);
+    await other.actions.sync();
+    final secondId = other.state.outing!.visitId!;
+    final terminalPosts = (worker.mailPosts[host.id] ?? 0) + 2;
+    await host.actions.sync();
+    final refusal = await openSocialMail(
+      await other.container.read(socialIdentityProvider.future),
+      base64Url.decode(base64Url.normalize(worker.mail[other.id]!.single['body']! as String)),
+    );
+    expect(refusal.from.card.fishId, host.id);
+    expect(refusal.kind, 'visit_decline');
+    expect(refusal.body, {'id': secondId, 'turn': 1});
+    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+    expect(hostMemory.captures, 1);
+
+    await other.actions.sync();
+    await other.until((state) => state.homecoming != null);
+    await worker.untilMailPosts(host.id, terminalPosts);
+    await otherMemory.written.future.timeout(const Duration(seconds: 10));
+    final second = (await phoneStore(other)).visit(secondId)!;
+    expect((second.phase, second.realCount), (SocialVisitPhase.done, 1));
+    expect(SocialStore.localDay(second.admittedAt), SocialStore.localDay(admitted.admittedAt));
+    expect(second.prefix.first.text, _dialogueLines.first.text);
+    expect(second.prefix, hasLength(4));
+    expect(other.state.outing, isNull);
+    expect(other.state.homecoming?.id, secondId);
+    expect(other.state.postcards.single.at, sameDay);
+    expect(otherRunner.calls, ['reply:0', 'complete:1', 'summary']);
+
+    await host.actions.sync();
+    expect(host.state.postcards, hasLength(2));
+    expect(hostStore.visit('received.${other.id}.$secondId'), isNull);
+    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+    expect(hostMemory.captures, 1);
+    expect(hostMemory.rememberCalls, 1);
+    expect(hostMemory.events, hasLength(1));
+    expect(guestRunner.oldRunCalls + otherRunner.oldRunCalls + hostRunner.oldRunCalls, 0);
+    expect(worker.now, sameDay);
+    expect(worker.mail[guest.id], isEmpty);
+    expect(worker.mail[other.id], isEmpty);
+    expect(worker.mail[host.id], isEmpty);
+  });
+
   test('closed reception brings the guest home after one inbox round trip without host model calls', () async {
     final (guestRunner, hostRunner, guestMemory, hostMemory) = await enableDialogues();
     final guestRoom = guest.container.listen(companionSocialProvider, (_, _) {});
@@ -2502,6 +2610,87 @@ void main() {
     expect(restored.ready, isTrue);
     expect(restored.card?.fishId, before.card!.fishId);
     expect(restored.neighbors.map((peer) => peer.card.fishId), before.neighbors.map((peer) => peer.card.fishId));
+  });
+
+  test('showing the room resumes a visit after a hidden sync finishes without another manual poll', () async {
+    const watchdog = Duration(seconds: 10);
+    final (guestRunner, hostRunner) = await enableRealVisitMemory();
+    final slim = guest.container.read(slimModeProvider.notifier);
+    await slim.ready;
+    final actions = guest.actions;
+    final room = guest.container.listen(companionSocialProvider.select((state) => state.visitFailure), (_, _) {});
+    addTearDown(room.close);
+    await guest.container.pump();
+    await actions.sync();
+    await openDialogue();
+    await actions.sync();
+    final guestId = guest.id;
+    final hostId = host.id;
+    final store = await phoneStore(guest);
+    final visitId = guest.state.outing!.visitId!;
+    final before = store.visit(visitId)!;
+    final postsBeforeHide = worker.mailPosts[hostId] ?? 0;
+    final automaticRead = Completer<void>();
+    var awaitingShow = false;
+    var hiddenReads = 0;
+    worker.beforeRequest = (request) async {
+      if (request.method != 'GET' || request.url.path != '/api/fish/v1/$guestId/mail') return;
+      if (!guest.container.read(slimModeProvider).shows(SlimFeature.companion)) {
+        hiddenReads++;
+      } else if (awaitingShow && !automaticRead.isCompleted) {
+        automaticRead.complete();
+      }
+    };
+    addTearDown(() => worker.beforeRequest = null);
+
+    await slim.show(SlimFeature.companion, false);
+    await guest.container.pump();
+    // The room listener keeps the rebuilt controller alive. Its captured sync
+    // completes while hidden; showing the feature must not reuse that future.
+    await actions.sync().timeout(watchdog);
+    await guest.container.pump();
+    expect(guest.container.read(slimModeProvider).shows(SlimFeature.companion), isFalse);
+    final replyPosts = (worker.mailPosts[guestId] ?? 0) + 1;
+    await host.actions.sync();
+    await worker.untilMailPosts(guestId, replyPosts);
+    expect(worker.mail[guestId], hasLength(1));
+    expect(guestRunner.calls, ['reply:0']);
+    expect(hiddenReads, 0);
+    expect(worker.mailPosts[hostId], postsBeforeHide);
+    final paused = store.visit(visitId)!;
+    expect(paused.phase, SocialVisitPhase.active);
+    expect(paused.revision, before.revision);
+    expect(paused.prefix.map((line) => line.text), before.prefix.map((line) => line.text));
+
+    awaitingShow = true;
+    await slim.show(SlimFeature.companion, true);
+    // No manual guest sync here: the real show setting must receive H0 and
+    // produce G1 through its existing automatic room entry.
+    await automaticRead.future.timeout(watchdog);
+    await worker.untilMailPosts(hostId, postsBeforeHide + 1);
+    expect(guestRunner.calls, ['reply:0', 'reply:2']);
+    expect(worker.mail[guestId], isEmpty);
+    expect(store.visit(visitId)!.prefix, hasLength(3));
+
+    await syncReply(host, guest);
+    await syncReply(guest, host);
+    await host.actions.sync();
+    await awaitMemoryAcknowledgement(guest);
+    await awaitMemoryAcknowledgement(host);
+    final visits = [store.visit(visitId)!, (await phoneStore(host)).visit('received.$guestId.$visitId')!];
+    expect(visits.map((visit) => visit.phase), everyElement(SocialVisitPhase.done));
+    expect(visits.map((visit) => visit.realCount), [4, 4]);
+    expect(guestRunner.calls, ['reply:0', 'reply:2', 'summary']);
+    expect(hostRunner.calls, ['reply:1', 'reply:3', 'summary']);
+    for (final phone in [guest, host]) {
+      expect(phone.state.postcards, hasLength(1));
+      expect(phone.state.postcards.single.transcript.map((line) => line.text), _dialogueLines.map((line) => line.text));
+      expect(phone.memoryOwner!.store.cards(), hasLength(1));
+      expect(phone.memoryOwner!.store.cards().single['text'], contains(_dialogueLines.last.text));
+      expect((await phoneStore(phone)).pendingVisitMemories(), isEmpty);
+    }
+    expect(worker.mail[guestId], isEmpty);
+    expect(worker.mail[hostId], isEmpty);
   });
 
   test('showing her again syncs a room that stayed open while she was put away', () async {
