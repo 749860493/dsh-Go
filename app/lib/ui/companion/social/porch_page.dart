@@ -83,6 +83,8 @@ class _PorchPageState extends ConsumerState<PorchPage> {
   /// The card already out, as last edited here: shown, and built on by the
   /// next edit, until the controller has published it.
   SocialCard? _publishing;
+  // The last edit that couldn't go out for want of a connection.
+  SocialCard? _unsent;
 
   /// First visit to the porch: she drafts her outfit card unasked, so the
   /// owner only ever reads and confirms.
@@ -113,12 +115,28 @@ class _PorchPageState extends ConsumerState<PorchPage> {
     // The card already out is updated at once, on top of an edit still going out.
     final edited = edit(_publishing ?? state.card ?? card);
     setState(() => _publishing = edited);
-    final sent = await runPorchAction(context, () async {
-      await ref.read(companionSocialProvider.notifier).publishCard(edited);
-      return true;
-    });
-    // A failed send keeps the edit on screen, so the next try carries it.
-    if (sent == true && mounted && identical(_publishing, edited)) setState(() => _publishing = null);
+    var sent = false, offline = false;
+    try {
+      await runPorchAction(context, () async {
+        try {
+          await ref.read(companionSocialProvider.notifier).publishCard(edited);
+          sent = true;
+        } on SocialException catch (e) {
+          offline = e.failure == SocialFailure.offline;
+          rethrow;
+        }
+      });
+    } finally {
+      // Sent: the stored card shows again. Offline: the edit stays for the
+      // next try. Rejected: back to the last edit waiting on a connection, if
+      // any, so a bad field doesn't ride along with later edits.
+      if (offline) {
+        _unsent = edited;
+      } else {
+        if (sent) _unsent = null;
+        if (mounted && identical(_publishing, edited)) setState(() => _publishing = sent ? null : _unsent);
+      }
+    }
   }
 
   void _openPostcard(VisitPostcard postcard) => unawaited(
@@ -179,7 +197,7 @@ class _PorchPageState extends ConsumerState<PorchPage> {
           onRedraft: () => porchAction(context, social.draftCard),
           onWear: (card) {
             // A new outfit replaces an edit that never went out.
-            setState(() => _publishing = null);
+            setState(() => _publishing = _unsent = null);
             porchAction(context, () => social.publishCard(card));
           },
           onEdit: (card, field) => unawaited(_edit(card, field)),
